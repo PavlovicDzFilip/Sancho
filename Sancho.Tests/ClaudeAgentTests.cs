@@ -1,6 +1,9 @@
 using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using Sancho.Console.Agents;
+using Sancho.Console.Input;
+using Sancho.Console.Orchestration;
+using Sancho.Console.Transcription;
 using Xunit;
 
 namespace Sancho.Tests;
@@ -116,5 +119,90 @@ public class ClaudeAgentTests
             Assert.Equal("sentence 2", JsonDocument.Parse(received[1]).RootElement.GetProperty("message").GetProperty("content").GetString());
         }
         finally { Directory.Delete(directory, true); }
+    }
+
+    [Fact]
+    public async Task TypedMessageIsDeliveredIntoResumedSession()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "sancho-typed-resume-" + Guid.NewGuid());
+        Directory.CreateDirectory(directory);
+        var script = Path.Combine(directory, "protocol.jsonl");
+        var capture = Path.Combine(directory, "launch.json");
+        var input = Path.Combine(directory, "input.jsonl");
+        const string resume = "11111111-1111-1111-1111-111111111111";
+        var steps = new List<object>
+        {
+            new { kind = "capture", value = capture },
+            new { kind = "read", value = input },
+            new { kind = "stdout", value = "{\"type\":\"result\",\"subtype\":\"success\",\"uuid\":\"typed-turn-result\"}" },
+            new { kind = "delay", value = "60000" }
+        };
+        await File.WriteAllLinesAsync(script, steps.Select(s => JsonSerializer.Serialize(s)), TestContext.Current.CancellationToken);
+
+        var options = new AgentLaunchOptions
+        {
+            Executable = "dotnet",
+            WorkingDirectory = directory,
+            Instructions = "test",
+            PrefixArguments = new[]
+            {
+                Path.Combine(AppContext.BaseDirectory, "process-test-host", "Sancho.ProcessTestHost.dll"),
+                "script", script
+            }
+        };
+        var agent = new ClaudeCodeAgentService(
+            "unused", directory, resume, NullLogger<ClaudeCodeAgentService>.Instance, options);
+
+        // Commit a typed draft exactly as the key handler does, then deliver it
+        // through the shared queue (the same path speech uses).
+        var draft = new DraftLine();
+        foreach (var c in "typed hello")
+            draft.Append(c);
+        var text = draft.Commit()!;
+        Assert.Equal("typed hello", text);
+
+        var queue = new AgentInputQueue();
+        queue.Add(text, Speaker.Me);
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+        var sent = false;
+        try
+        {
+            await foreach (var evt in agent.RunAsync(lifetime.Token))
+            {
+                if (evt is not AgentEvent.Ready) continue;
+                if (!sent)
+                {
+                    queue.MarkReady();
+                    Assert.NotNull(queue.TrySend(agent.Send));
+                    sent = true;
+                }
+                else
+                {
+                    lifetime.Cancel();
+                }
+            }
+
+            Assert.False(timeout.IsCancellationRequested);
+            Assert.True(sent);
+
+            using var launch = JsonDocument.Parse(await File.ReadAllTextAsync(capture, timeout.Token));
+            var arguments = launch.RootElement.GetProperty("arguments").EnumerateArray()
+                .Select(a => a.GetString()).ToArray();
+            Assert.Contains("--resume", arguments);
+            Assert.Contains(resume, arguments);
+
+            var received = await File.ReadAllLinesAsync(input, timeout.Token);
+            Assert.Single(received);
+            Assert.Equal(
+                "typed hello",
+                JsonDocument.Parse(received[0]).RootElement
+                    .GetProperty("message").GetProperty("content").GetString());
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
     }
 }

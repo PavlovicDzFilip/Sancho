@@ -173,14 +173,19 @@ public sealed class Display : IDisposable
 
         /// <param name="hint">
         /// Fallback line drawn on the bottom content row when there is no
-        /// queued text or live delta — the "start talking" cue sits exactly
-        /// where the next transcribed sentence will appear.
+        /// queued text, live delta or active draft — the "start talking" cue
+        /// sits exactly where the next transcribed sentence will appear.
+        /// </param>
+        /// <param name="draft">
+        /// The active typed draft, drawn on the bottom content row. An empty or
+        /// absent draft draws nothing, so the idle hint returns.
         /// </param>
         public void Set(
             IReadOnlyList<Line> queued,
             Line? currentDelta,
             string? hint = null,
-            HistoryColor? hintColor = null)
+            HistoryColor? hintColor = null,
+            Line? draft = null)
         {
             lock (_display._renderLock)
             {
@@ -209,20 +214,7 @@ public sealed class Display : IDisposable
 
                 var (left, top) = SaveCursorPosition();
 
-                // Build wrapped content lines. Wrap the plain text first, then
-                // colour each chunk, so ANSI codes never count toward width.
-                var lines = new List<string>();
-                foreach (var q in queued)
-                    lines.AddRange(ColorWrap($"  ⏳ {q.Text}", q.Color, width));
-                if (currentDelta is { } delta && delta.Text.Length > 0)
-                    lines.AddRange(ColorWrap($"  ▶ {delta.Text}", delta.Color, width));
-                else if (lines.Count == 0 && hint is { Length: > 0 })
-                {
-                    // The hint replaces itself in place: once a delta or
-                    // sentence lands, the same bottom row holds real text.
-                    lines.AddRange(ColorWrap(
-                        $"  {hint}", hintColor ?? HistoryColor.Dim, width));
-                }
+                var lines = BuildContentLines(queued, currentDelta, hint, hintColor, draft, width);
 
                 // Panel layout: content rows at the bottom, the plain
                 // separator bar above them, the status row at the top
@@ -306,6 +298,38 @@ public sealed class Display : IDisposable
         public void Clear()
         {
             Set(Array.Empty<Line>(), null);
+        }
+
+        /// <summary>
+        /// Builds the wrapped, coloured content lines shared by the pinned
+        /// panel: queued utterances, the live delta, then the active typed
+        /// draft (which owns the bottom row). When all three are empty, the
+        /// idle hint takes the bottom row. Wrap the plain text first, then
+        /// colour each chunk, so ANSI codes never count toward width.
+        /// </summary>
+        internal static List<string> BuildContentLines(
+            IReadOnlyList<Line> queued,
+            Line? currentDelta,
+            string? hint,
+            HistoryColor? hintColor,
+            Line? draft,
+            int width)
+        {
+            var lines = new List<string>();
+            foreach (var q in queued)
+                lines.AddRange(ColorWrap($"  ⏳ {q.Text}", q.Color, width));
+            if (currentDelta is { } delta && delta.Text.Length > 0)
+                lines.AddRange(ColorWrap($"  ▶ {delta.Text}", delta.Color, width));
+            if (draft is { Text.Length: > 0 } active)
+                lines.AddRange(ColorWrap($"  ⌨ {active.Text}▌", active.Color, width));
+            else if (lines.Count == 0 && hint is { Length: > 0 })
+            {
+                // The hint replaces itself in place: once a delta, sentence or
+                // draft lands, the same bottom row holds real text.
+                lines.AddRange(ColorWrap($"  {hint}", hintColor ?? HistoryColor.Dim, width));
+            }
+
+            return lines;
         }
 
         private static IEnumerable<string> ColorWrap(string text, HistoryColor color, int width)

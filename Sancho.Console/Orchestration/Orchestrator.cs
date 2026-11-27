@@ -1,9 +1,9 @@
-using System.Text;
 using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
 using Sancho.Console.Agents;
 using Sancho.Console.Audio;
 using Sancho.Console.Cli;
+using Sancho.Console.Input;
 using Sancho.Console.Transcription;
 
 namespace Sancho.Console.Orchestration;
@@ -32,9 +32,11 @@ public sealed class Orchestrator(
     /// <summary>True when <c>--meeting</c> was passed: mic + system output.</summary>
     private bool MeetingMode => cliArgs.Meeting;
 
-    private StreamWriter? _notes;
+    private NotesFile? _notes;
 
     private readonly AgentInputQueue _inputQueue = new();
+    private readonly TypedInputController _typedInput = new();
+    private readonly ConsoleKeyReader _keyReader = ConsoleKeyReader.Default;
     private string? _currentDelta;
 
     // The status bar shows the transcription state plus a live mic suffix;
@@ -83,24 +85,17 @@ public sealed class Orchestrator(
         }
         using var loopbackOwnership = loopback as IDisposable;
 
+        string? notesFileName = null;
         if (NotesMode)
         {
             var notesPath = Path.Combine(cliArgs.ResolveWorkingDirectory(),
                 $"sancho-notes-{DateTime.Now:yyyy-MM-dd}.md");
-            _notes = new StreamWriter(notesPath, append: true, Encoding.UTF8) { AutoFlush = true };
-            display.History.AppendLine(
-                $"📝 Transcribing to {Path.GetFileName(notesPath)} — the assistant is not involved.");
-            display.History.AppendLine("   Speak naturally. Press CTRL + C to stop.");
-        }
-        else
-        {
-            display.History.AppendLine("🎤 Live transcription + assistant started.");
-            display.History.AppendLine("   Flags: --continue / -c   pick a previous session to resume");
-            display.History.AppendLine("   Speak naturally. Press CTRL + C to stop.");
+            OpenNotes(notesPath);
+            notesFileName = Path.GetFileName(notesPath);
         }
 
-        if (MeetingMode)
-            display.History.AppendLine("🔊 Meeting mode — mic + system output, lines labeled Me/Others.");
+        foreach (var line in StartupText.For(NotesMode, MeetingMode, notesFileName))
+            display.History.AppendLine(line);
 
         if (agentService is { ContinueSession: true })
             PrintContinuedSession();
@@ -153,25 +148,10 @@ public sealed class Orchestrator(
         try
         {
             // Windows delivers Ctrl+C as a ReadKey keystroke; Unix delivers it
-            // as SIGINT (CancelKeyPress). Either path cancels the run.
-            var keyTask = Task.Run(async () =>
-            {
-                try
-                {
-                    while (true)
-                    {
-                        var key = System.Console.ReadKey(intercept: true);
-                        if (key.Key == ConsoleKey.C && (key.Modifiers & ConsoleModifiers.Control) > 0)
-                            return;
-                    }
-                }
-                catch (InvalidOperationException)
-                {
-                    // stdin is redirected (no console) — only SIGINT can end the run now.
-                    try { await Task.Delay(Timeout.Infinite, cts.Token); }
-                    catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
-                }
-            });
+            // as SIGINT (CancelKeyPress). Either path cancels the run. The
+            // reader returns its task immediately, so the blocked console read
+            // never delays startup or Unix shutdown.
+            var keyTask = _keyReader.RunAsync(OnKey, cts.Token);
 
             var cancelTask = Task.Delay(Timeout.Infinite, cts.Token);
             await Task.WhenAny(keyTask, cancelTask);
@@ -193,6 +173,61 @@ public sealed class Orchestrator(
 
         display.History.AppendLine("✅ Done.");
     }
+
+    /// <summary>
+    /// Applies one keystroke: edits the draft, commits it like a spoken
+    /// utterance, or returns <c>false</c> on Ctrl+C to stop reading.
+    /// </summary>
+    private bool OnKey(ConsoleKeyInfo key)
+    {
+        var outcome = _typedInput.Feed(key, out var committed);
+        switch (outcome)
+        {
+            case TypedKeyOutcome.Quit:
+                return false;
+            case TypedKeyOutcome.Committed:
+                Submit(committed!, Speaker.Me);
+                UpdateTranscript();
+                break;
+            case TypedKeyOutcome.Edited:
+                UpdateTranscript();
+                break;
+            // Ignored: nothing changed, no repaint needed.
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Opens (or replaces) the notes file and returns it, so notes routing can
+    /// be exercised without starting a run.
+    /// </summary>
+    internal NotesFile OpenNotes(string path)
+    {
+        _notes = new NotesFile(path);
+        return _notes;
+    }
+
+    /// <summary>
+    /// Delivers text through the same path speech uses: notes file in
+    /// <c>--notes</c> mode, otherwise the pending-utterance queue.
+    /// </summary>
+    internal void Submit(string text, Speaker speaker)
+    {
+        var line = AttributeLine(text, speaker, MeetingMode);
+        if (NotesMode)
+        {
+            AppendNote(line);
+            return;
+        }
+
+        _inputQueue.Add(line, speaker);
+        TryFlushBuffer();
+    }
+
+    /// <summary>Prefixes a meeting-mode line with its speaker; unchanged otherwise.</summary>
+    internal static string AttributeLine(string text, Speaker speaker, bool meetingMode) =>
+        meetingMode ? (speaker == Speaker.Me ? "Me: " : "Others: ") + text : text;
 
     private void PrintContinuedSession()
     {
@@ -325,18 +360,7 @@ public sealed class Orchestrator(
                     SetHint("🎤 Start talking…", Display.HistoryColor.Dim);
                     var sentence = completed.Transcript.Trim();
                     if (!string.IsNullOrWhiteSpace(sentence))
-                    {
-                        if (MeetingMode)
-                            sentence = (completed.SpokenBy == Speaker.Me ? "Me: " : "Others: ") + sentence;
-
-                        if (NotesMode)
-                            AppendNote(sentence);
-                        else
-                        {
-                            _inputQueue.Add(sentence, completed.SpokenBy);
-                            TryFlushBuffer();
-                        }
-                    }
+                        Submit(sentence, completed.SpokenBy);
 
                     UpdateTranscript();
                     SetStatus("transcription: connected", Display.HistoryColor.Ok);
@@ -393,7 +417,7 @@ public sealed class Orchestrator(
     {
         try
         {
-            _notes!.WriteLine(text);
+            _notes!.Append(text);
         }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException)
         {
@@ -492,7 +516,11 @@ public sealed class Orchestrator(
         var delta = _currentDelta is null
             ? (Display.TranscriptPanel.Line?)null
             : new Display.TranscriptPanel.Line(_currentDelta, Display.HistoryColor.User);
-        display.Transcript.Set(snapshot, delta, _hintText, _hintColor);
+        var draftText = _typedInput.Draft;
+        var draft = draftText.Length == 0
+            ? (Display.TranscriptPanel.Line?)null
+            : new Display.TranscriptPanel.Line(draftText, Display.HistoryColor.User);
+        display.Transcript.Set(snapshot, delta, _hintText, _hintColor, draft);
     }
 
     /// <summary>Maps the speaker carried by the transcription source to its display colour.</summary>
@@ -513,8 +541,8 @@ public sealed class Orchestrator(
         }
         catch (InvalidOperationException ex)
         {
-            logger.LogError(ex, "Assistant rejected buffered speech");
-            display.History.AppendLine($"⚠ Assistant could not accept speech: {ex.Message}", Display.HistoryColor.Error);
+            logger.LogError(ex, "Assistant rejected buffered input");
+            display.History.AppendLine($"⚠ Assistant could not accept input: {ex.Message}", Display.HistoryColor.Error);
             UpdateTranscript();
         }
     }

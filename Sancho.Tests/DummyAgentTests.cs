@@ -1,11 +1,58 @@
 using Sancho.Console.Agents;
+using Sancho.Console.Input;
 using Sancho.Console.Orchestration;
+using Sancho.Console.Transcription;
 using Xunit;
 
 namespace Sancho.Tests;
 
 public class DummyAgentTests
 {
+    [Fact]
+    public async Task TypedHelloProducesExactlyOneEchoTurn()
+    {
+        var controller = new TypedInputController();
+        foreach (var c in "hello")
+            controller.Feed(new ConsoleKeyInfo(c, ConsoleKey.NoName, false, false, false), out _);
+        Assert.Equal(
+            TypedKeyOutcome.Committed,
+            controller.Feed(new ConsoleKeyInfo('\r', ConsoleKey.Enter, false, false, false), out var text));
+        Assert.Equal("hello", text);
+
+        var agent = new DummyAgentService();
+        var queue = new AgentInputQueue();
+        queue.Add(text!, Speaker.Me);
+        using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var replies = new List<string>();
+        var turns = 0;
+        await foreach (var evt in agent.RunAsync(lifetime.Token))
+        {
+            switch (evt)
+            {
+                case AgentEvent.Ready:
+                    queue.MarkReady();
+                    queue.TrySend(agent.Send);
+                    break;
+                case AgentEvent.AssistantText(var reply):
+                    replies.Add(reply);
+                    break;
+                case AgentEvent.TurnComplete:
+                    turns++;
+                    Assert.Empty(queue.Snapshot());
+                    break;
+                case AgentEvent.Error(var message):
+                    Assert.Fail(message);
+                    break;
+            }
+
+            if (turns > 0)
+                break;
+        }
+
+        Assert.Equal(new[] { "hello" }, replies);
+        Assert.Equal(1, turns);
+    }
+
     [Fact]
     public async Task EchoesTwoSpeechTurnsExactlyThroughSharedQueue()
     {

@@ -6,9 +6,9 @@ Speech-to-text runs fully locally (sherpa-onnx whisper + silero VAD), so your vo
 
 ## What can you use it for?
 
-- **Hands-free agent sessions** — run `sancho` in a project and talk to your agent (Claude Code, Cursor, Hermes, or Codex) like a coworker: ask questions, request changes, talk through code while you keep your hands on the keyboard or away from it.
-- **Dictation** — `sancho --notes` skips the agent entirely and appends everything you say to a dated markdown file in the current directory (`sancho-notes-YYYY-MM-DD.md`). Good for docs, emails, commit messages, standup notes.
-- **Meeting transcripts** — `sancho --meeting` transcribes both your microphone and the system audio (the other participants on a call), labeling each line `Me:` / `Others:` (Windows and Linux).
+- **Hands-free agent sessions** — run `sancho` in a project and talk to your agent (Claude Code, Cursor, Hermes, or Codex) like a coworker: ask questions, request changes, talk through code while you keep your hands on the keyboard or away from it. You can also type a message instead of speaking.
+- **Dictation** — `sancho --notes` skips the agent entirely and appends everything you say to a dated markdown file in the current directory (`sancho-notes-YYYY-MM-DD.md`). Good for docs, emails, commit messages, standup notes. Typed messages are appended the same way.
+- **Meeting transcripts** — `sancho --meeting` transcribes both your microphone and the system audio (the other participants on a call), labeling each line `Me:` / `Others:` (Windows and Linux). Typed messages are attributed to `Me:`.
 - **Private by design** — the transcription engine is fully offline and on-device. Audio is processed locally and discarded; nothing is uploaded for speech-to-text.
 
 ## How it works
@@ -86,6 +86,8 @@ sancho --dir ./project # select a working directory (defaults to the current dir
 sancho --agent claude --dir ./project -- --dangerously-skip-permissions
 sancho --help
 ```
+
+While Sancho is running you can also type a message in the bottom line: press Enter to send it exactly like a spoken utterance, or Esc to discard it. This works in every mode — `--notes` appends the typed text to the notes file, `--meeting` attributes it to `Me:`, and the assistant modes use the same session and queue as speech. Ctrl+C still stops Sancho and discards any draft. Typing is available only on an interactive terminal, and the microphone keeps listening while you type.
 
 Agents: `claude`, `cursor`, `hermes`, `codex` — on a fresh install Sancho auto-detects whichever are on your PATH (picking one automatically, or asking if there are several) and saves your choice to the config. The first run of each model size downloads it, so give it a minute.
 

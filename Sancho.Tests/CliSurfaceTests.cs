@@ -60,6 +60,16 @@ public class CliSurfaceTests
     }
 
     [Fact]
+    public void HelpGainsNoTypedInputOption()
+    {
+        foreach (var help in new[] { HelpText.Render(), HelpText.Render("config"), HelpText.Render("config", "set") })
+        {
+            Assert.DoesNotContain("--type", help);
+            Assert.DoesNotContain("--typing", help);
+        }
+    }
+
+    [Fact]
     public async Task ConfigSetAndGetRoundTripThroughRealEntryPoint()
     {
         var directory = Path.Combine(Path.GetTempPath(), "sancho-cli-config-" + Guid.NewGuid());

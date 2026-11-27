@@ -1,5 +1,6 @@
 using Sancho.Console.Orchestration;
 using Sancho.Console.Agents;
+using Sancho.Console.Input;
 using Sancho.Console.Transcription;
 using Microsoft.Extensions.Logging.Abstractions;
 using System.Text.Json;
@@ -139,6 +140,59 @@ public class AgentInputQueueTests
         Assert.Equal(
             new[] { "pending request" },
             queue.Snapshot().Select(u => u.Text).ToArray());
+    }
+
+    [Fact]
+    public void TwoTypedCommitsDuringBusyTurnBatchIntoOneNextTurn()
+    {
+        var queue = new AgentInputQueue();
+        var sent = new List<string>();
+        queue.Add(Typed("first typed"), Speaker.Me);
+        Assert.Null(queue.TrySend(sent.Add));
+        queue.MarkReady();
+        Assert.NotNull(queue.TrySend(sent.Add));
+
+        queue.Add(Typed("follow up one"), Speaker.Me);
+        queue.Add(Typed("follow up two"), Speaker.Me);
+        Assert.Null(queue.TrySend(sent.Add));
+        Assert.Equal(
+            new[] { "follow up one", "follow up two" },
+            queue.Snapshot().Select(u => u.Text).ToArray());
+
+        queue.MarkReady();
+        Assert.NotNull(queue.TrySend(sent.Add));
+        Assert.Null(queue.TrySend(sent.Add));
+        Assert.Equal(
+            new[] { "first typed", "follow up one" + Environment.NewLine + "follow up two" },
+            sent);
+        Assert.Empty(queue.Snapshot());
+    }
+
+    [Fact]
+    public void MixedSpeechAndTypedAtReadyDeliveredInAppendOrder()
+    {
+        var queue = new AgentInputQueue();
+        var sent = new List<string>();
+        queue.Add("spoken sentence", Speaker.Me);
+        queue.Add(Typed("typed sentence"), Speaker.Me);
+
+        queue.MarkReady();
+        var batch = queue.TrySend(sent.Add);
+
+        Assert.NotNull(batch);
+        Assert.Equal(
+            "spoken sentence" + Environment.NewLine + "typed sentence",
+            sent[0]);
+        Assert.Equal(2, batch!.Length);
+        Assert.Empty(queue.Snapshot());
+    }
+
+    private static string Typed(string text)
+    {
+        var draft = new DraftLine();
+        foreach (var c in text)
+            draft.Append(c);
+        return draft.Commit()!;
     }
 
     [Fact]

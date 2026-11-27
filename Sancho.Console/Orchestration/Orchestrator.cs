@@ -150,11 +150,18 @@ public sealed class Orchestrator(
             // Windows delivers Ctrl+C as a ReadKey keystroke; Unix delivers it
             // as SIGINT (CancelKeyPress). Either path cancels the run. The
             // reader returns its task immediately, so the blocked console read
-            // never delays startup or Unix shutdown.
-            var keyTask = _keyReader.RunAsync(OnKey, cts.Token);
+            // never delays startup or Unix shutdown. An input-path error is
+            // reported and must not silently end a healthy run.
+            var keyTask = _keyReader.RunAsync(OnKey, cts.Token,
+                ex => logger.LogWarning(ex, "Typed input failed; typed input may be unavailable"));
 
             var cancelTask = Task.Delay(Timeout.Infinite, cts.Token);
             await Task.WhenAny(keyTask, cancelTask);
+
+            // Observe a faulted input task so no exception goes unobserved;
+            // the reader normally completes or waits for cancellation cleanly.
+            if (keyTask.IsFaulted)
+                logger.LogError(keyTask.Exception, "Typed input loop failed");
 
             await cts.CancelAsync();
             var shutdownTasks = new List<Task> { captureTask, transcribeTask, micTask };

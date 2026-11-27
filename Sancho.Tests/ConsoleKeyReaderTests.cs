@@ -61,6 +61,49 @@ public class ConsoleKeyReaderTests
     }
 
     [Fact]
+    public async Task HandlerFailureIsReportedAndDoesNotFaultTheLoop()
+    {
+        var observed = new List<Exception>();
+        var calls = 0;
+        var keys = new Queue<ConsoleKeyInfo>(new[] { Code('a'), Code('b') });
+        var reader = new ConsoleKeyReader(() => keys.Dequeue(), isInteractive: true);
+
+        var task = reader.RunAsync(key =>
+        {
+            calls++;
+            if (calls == 1)
+                throw new Exception("transient rendering failure");
+            return false;
+        }, CancellationToken.None, observed.Add);
+
+        await task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.False(task.IsFaulted);
+        Assert.Equal(2, calls);
+        Assert.Single(observed);
+        Assert.Equal("transient rendering failure", observed[0].Message);
+    }
+
+    [Fact]
+    public async Task UnusableInputIsReportedAndStopsReadingWithoutFaulting()
+    {
+        var reported = new TaskCompletionSource<Exception>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reader = new ConsoleKeyReader(() => Code('a'), isInteractive: true);
+        using var cts = new CancellationTokenSource();
+
+        var task = reader.RunAsync(
+            _ => throw new IOException("console gone"),
+            cts.Token,
+            ex => reported.TrySetResult(ex));
+
+        var observed = await reported.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Assert.IsType<IOException>(observed);
+        Assert.False(task.IsFaulted);
+
+        cts.Cancel();
+        await task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
     public async Task NonInteractiveReaderWaitsForCancellationWithoutReading()
     {
         var read = false;

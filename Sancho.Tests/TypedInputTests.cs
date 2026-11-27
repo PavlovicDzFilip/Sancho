@@ -38,8 +38,6 @@ public class TypedInputTests
         controller.Feed(Code('d'), out _);
 
         // Backspace removes the last character ('c'), so the result is "abd".
-        // (The spec's AC2 example says "abcd", which contradicts its own
-        // "Backspace removes the last character" rule; the rule wins.)
         Assert.Equal(
             TypedKeyOutcome.Committed,
             controller.Feed(Enter, out var committed));

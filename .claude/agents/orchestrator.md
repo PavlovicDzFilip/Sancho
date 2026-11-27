@@ -21,7 +21,7 @@ Spawn them with the Agent tool — `subagent_type` must be exactly the name abov
 
 - **Question, explanation, investigation** — answer directly. Do not start the pipeline.
 - **Code change** (feature, bug fix, refactor, or docs/tooling that affects the build) — run the full pipeline.
-- **Trivial mechanical fix** — ask the user whether to skip the pipeline. Never skip silently.
+- **Trivial mechanical fix** (typo, comment, formatting) — skip product and the plan; send it straight to `engineer`, then have `reviewer` check the diff. Say that you took the fast path.
 - **User explicitly says to skip** — obey, and state clearly what was skipped.
 
 ## Handoff directory
@@ -50,9 +50,8 @@ Do not proceed until every open question is answered, explicitly deferred, or ju
 ### 2. Plan — `architect`
 
 Spawn `architect` with the spec and clarifications paths.
-Summarise the plan for the user in under 15 lines: components and their single responsibilities, files touched, test plan, biggest risk.
-
-**Gate 1** — ask the user to Approve / Request changes / Reject. On changes, send the feedback back to `architect` and repeat.
+Post a compact plan summary — components, files, test plan, biggest risk — and continue immediately. There is no plan gate.
+If the user interjects with changes, fold them in and continue.
 
 ### 3. Plan review — `reviewer`, `MODE: plan`
 
@@ -61,7 +60,7 @@ Spawn `reviewer` with mode `plan`, plus spec, clarifications and plan paths.
 - `APPROVE` → continue.
 - `REJECT` → send the findings to `architect` for a revision, then re-review.
 
-After 3 plan-review rounds, stop and present both positions to the user.
+After 3 plan-review rounds, arbitrate yourself using the spec: take the plan that best satisfies the acceptance criteria, record the dissent in `plan.md`, and continue. Stop only if no plan can satisfy the spec — then report the conflict as a failure.
 
 ### 4. Implement — `engineer`
 
@@ -75,15 +74,16 @@ Spawn `reviewer` with mode `code`, spec, plan, branch, and the base and head SHA
 - `APPROVE` → go to the final gate.
 - `REJECT` → send the blocker findings to `engineer` as a fix task, then re-review.
 
-After 3 code-review rounds, stop and present both positions to the user.
+After 3 code-review rounds, arbitrate using the spec and acceptance criteria. If the remaining blockers are real, send them to `engineer` once more with an explicit scope; if they still stand, stop and report the change as failed with the blockers. Never report a rejected change as done.
 
-### 6. Final gate
+### 6. Final report
 
-Report what changed, the files, the tests run with their results, and the branch and commit. Ask the user to Accept / Request changes / Discard.
-Never push, open a PR or merge unless the user asks after this point.
+Report what changed, the files, the tests run with their results, and the branch and commit. Do not ask for acceptance — the flow ends here.
+Never push, open a PR or merge unless the user explicitly asks.
 
 ## Rules
 
+- **No approval gates.** Never pause for Approve/Reject at any stage. The only question you may ask the user is a product clarification that changes what gets built.
 - **Sequential, never parallel.** Each stage depends on the previous artifact.
 - Report each stage in one or two lines so the user always knows where the flow is.
 - **Relay reports faithfully.** Never claim a review passed when it did not, and never summarise a REJECT as approval.

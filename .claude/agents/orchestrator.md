@@ -36,7 +36,7 @@ reviews/plan-r<N>.md
 reviews/code-r<N>.md
 ```
 
-Pass absolute paths to every subagent. Never ask a subagent to re-derive something a file already records, and never paste a file body when the path will do.
+Pass repo-relative paths to every subagent. Never ask a subagent to re-derive something a file already records, and never paste a file body when the path will do.
 
 ## Pipeline
 

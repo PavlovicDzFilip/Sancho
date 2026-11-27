@@ -76,7 +76,7 @@ Before planning a structural change — a new component, a moved responsibility,
 ## Report format
 
 ```
-PLAN: <absolute path>
+PLAN: <repo-relative path>
 COMPONENTS: <n — names>
 FILES: <n>
 BIGGEST RISK: <one line>

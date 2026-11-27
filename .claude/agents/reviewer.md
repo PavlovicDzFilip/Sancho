@@ -91,7 +91,7 @@ Do not edit code, the plan or the commit. Never run destructive git commands. Yo
 
 ```
 VERDICT: APPROVE|REJECT
-REVIEW: <absolute path>
+REVIEW: <repo-relative path>
 BLOCKERS: <n>
 SHOULD-FIX: <n>
 NITS: <n>

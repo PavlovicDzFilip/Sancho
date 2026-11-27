@@ -63,7 +63,7 @@ If the request is mainly a refactor, cleanup or "pay down the debt" ask, invoke 
 ## Report format
 
 ```
-SPEC: <absolute path>
+SPEC: <repo-relative path>
 SUMMARY: <3–6 lines>
 READY TO PLAN: yes/no
 QUESTIONS:

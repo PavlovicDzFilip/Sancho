@@ -23,9 +23,17 @@ public abstract record TranscriptionEvent
 
     /// <summary>
     /// An utterance ended and its whisper decode has started — drives the
-    /// "transcribing…" hint until <see cref="Completed"/> arrives.
+    /// "transcribing…" hint until <see cref="Completed"/> or
+    /// <see cref="CandidateDropped"/> arrives.
     /// </summary>
     public sealed record Decoding : TranscriptionEvent;
+
+    /// <summary>
+    /// A decoded candidate was rejected (non-speech audio, empty, or
+    /// tag/punctuation only). Terminal for the preceding <see cref="Decoding"/>;
+    /// the UI returns to the idle listening prompt and nothing is forwarded.
+    /// </summary>
+    public sealed record CandidateDropped : TranscriptionEvent;
 
     /// <summary>The connection is up — transcription is live.</summary>
     public sealed record Connected : TranscriptionEvent;

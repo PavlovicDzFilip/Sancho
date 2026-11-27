@@ -7,6 +7,8 @@ riderModule.iml
 *.DotSettings.user
 .sancho.md
 .idea/
+# agent handoff artifacts are per-task scratch, never committed
+.claude/handoff/
 # nWave activation marker (keep .nwave/local-config.json trackable)
 .nwave/*
 !.nwave/local-config.json

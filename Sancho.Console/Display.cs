@@ -23,6 +23,8 @@ public sealed class Display : IDisposable
         public static readonly HistoryColor Error = new("\e[1;31m"); // bold red — fatal failures
         public static readonly HistoryColor Ok = new("\e[32m");       // green — healthy state
         public static readonly HistoryColor Warn = new("\e[33m");     // yellow — transient issues
+        public static readonly HistoryColor User = new("\e[38;5;120m");   // light green — local speaker
+        public static readonly HistoryColor Others = new("\e[38;5;81m");  // light cyan — other participants
         public string Ansi { get; }
         private HistoryColor(string ansi) => Ansi = ansi;
     }
@@ -166,14 +168,17 @@ public sealed class Display : IDisposable
 
         internal TranscriptPanel(Display display) => _display = display;
 
+        /// <summary>A transcript line with the colour already resolved by the caller.</summary>
+        public readonly record struct Line(string Text, HistoryColor Color);
+
         /// <param name="hint">
         /// Fallback line drawn on the bottom content row when there is no
         /// queued text or live delta — the "start talking" cue sits exactly
         /// where the next transcribed sentence will appear.
         /// </param>
         public void Set(
-            IReadOnlyList<string> queued,
-            string? currentDelta,
+            IReadOnlyList<Line> queued,
+            Line? currentDelta,
             string? hint = null,
             HistoryColor? hintColor = null)
         {
@@ -183,9 +188,9 @@ public sealed class Display : IDisposable
                 {
                     // No console to pin the panel to — fall back to plain lines.
                     foreach (var q in queued)
-                        System.Console.WriteLine($"  ⏳ {q}");
-                    if (currentDelta is { Length: > 0 })
-                        System.Console.WriteLine($"  ▶ {currentDelta}");
+                        System.Console.WriteLine(FormatLine($"  ⏳ {q.Text}", q.Color));
+                    if (currentDelta is { } pending && pending.Text.Length > 0)
+                        System.Console.WriteLine(FormatLine($"  ▶ {pending.Text}", pending.Color));
                     return;
                 }
 
@@ -204,18 +209,19 @@ public sealed class Display : IDisposable
 
                 var (left, top) = SaveCursorPosition();
 
-                // Build wrapped content lines
+                // Build wrapped content lines. Wrap the plain text first, then
+                // colour each chunk, so ANSI codes never count toward width.
                 var lines = new List<string>();
                 foreach (var q in queued)
-                    lines.AddRange(Wrap($"  ⏳ {q}", width));
-                if (currentDelta is { Length: > 0 })
-                    lines.AddRange(Wrap($"  ▶ {currentDelta}", width));
+                    lines.AddRange(ColorWrap($"  ⏳ {q.Text}", q.Color, width));
+                if (currentDelta is { } delta && delta.Text.Length > 0)
+                    lines.AddRange(ColorWrap($"  ▶ {delta.Text}", delta.Color, width));
                 else if (lines.Count == 0 && hint is { Length: > 0 })
                 {
                     // The hint replaces itself in place: once a delta or
                     // sentence lands, the same bottom row holds real text.
-                    lines.AddRange(Wrap(
-                        FormatLine($"  {hint}", hintColor ?? HistoryColor.Dim), width));
+                    lines.AddRange(ColorWrap(
+                        $"  {hint}", hintColor ?? HistoryColor.Dim, width));
                 }
 
                 // Panel layout: content rows at the bottom, the plain
@@ -299,8 +305,11 @@ public sealed class Display : IDisposable
 
         public void Clear()
         {
-            Set(Array.Empty<string>(), null);
+            Set(Array.Empty<Line>(), null);
         }
+
+        private static IEnumerable<string> ColorWrap(string text, HistoryColor color, int width)
+            => Wrap(text, width).Select(line => FormatLine(line, color));
 
         private static List<string> Wrap(string text, int width)
         {

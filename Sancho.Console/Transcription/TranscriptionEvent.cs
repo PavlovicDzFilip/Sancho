@@ -10,10 +10,10 @@ public abstract record TranscriptionEvent
     public sealed record Delta(string Text) : TranscriptionEvent;
 
     /// <summary>
-    /// A finalized utterance — the sentence to forward to Claude. In meeting
-    /// mode, <see cref="FromMic"/> tags which stream it came from.
+    /// A finalized utterance — the sentence to forward to Claude. The source
+    /// stream tags it with the <see cref="Speaker"/> who said it.
     /// </summary>
-    public sealed record Completed(string Transcript, bool FromMic = false) : TranscriptionEvent;
+    public sealed record Completed(string Transcript, Speaker SpokenBy = Speaker.Me) : TranscriptionEvent;
 
     /// <summary>
     /// Speech detected in the microphone via silero VAD — drives the

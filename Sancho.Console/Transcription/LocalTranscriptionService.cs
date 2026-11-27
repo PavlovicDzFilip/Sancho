@@ -82,8 +82,9 @@ public sealed class LocalTranscriptionService(
     /// <summary>
     /// Meeting mode: two independent whisper streams — the microphone and the
     /// system output (other participants) — sharing one recognizer.
-    /// <see cref="TranscriptionEvent.Completed"/> events are tagged with
-    /// <c>FromMic</c> so the caller can label the lines.
+    /// <see cref="TranscriptionEvent.Completed"/> events are tagged with the
+    /// <see cref="Speaker"/> of the stream they came from so the caller can
+    /// label and colour the lines.
     /// </summary>
     public async IAsyncEnumerable<TranscriptionEvent> TranscribeMeetingAsync(
         IAsyncEnumerable<byte[]> micInput,
@@ -128,7 +129,7 @@ public sealed class LocalTranscriptionService(
 
             using var recognizer = CreateRecognizer(modelDir);
             events.TryWrite(new TranscriptionEvent.Connected());
-            await RunStreamAsync(audioInput, modelDir, recognizer, events, ct, isMic: true);
+            await RunStreamAsync(audioInput, modelDir, recognizer, events, ct, Speaker.Me);
         }
         catch (OperationCanceledException)
         {
@@ -169,8 +170,8 @@ public sealed class LocalTranscriptionService(
 
             // Two streams, one recognizer: decodes serialize on _decodeLock.
             await Task.WhenAll(
-                RunStreamAsync(micInput, modelDir, recognizer, events, ct, isMic: true),
-                RunStreamAsync(loopbackInput, modelDir, recognizer, events, ct, isMic: false));
+                RunStreamAsync(micInput, modelDir, recognizer, events, ct, Speaker.Me),
+                RunStreamAsync(loopbackInput, modelDir, recognizer, events, ct, Speaker.Others));
         }
         catch (OperationCanceledException)
         {
@@ -199,7 +200,7 @@ public sealed class LocalTranscriptionService(
         OfflineRecognizer recognizer,
         ChannelWriter<TranscriptionEvent> events,
         CancellationToken ct,
-        bool isMic)
+        Speaker speaker)
     {
         try
         {
@@ -236,14 +237,14 @@ public sealed class LocalTranscriptionService(
                         events.TryWrite(new TranscriptionEvent.SpeechDetected());
                     }
 
-                    DecodeReadySegments(vad, recognizer, pending, events, ref hadSpeech, isMic);
+                    DecodeReadySegments(vad, recognizer, pending, events, ref hadSpeech, speaker);
                 }
             }
 
             // The channel completed without cancellation — force out the final
             // utterance so its text still reaches Claude on graceful shutdown.
             vad.Flush();
-            DecodeReadySegments(vad, recognizer, pending, events, ref hadSpeech, isMic);
+            DecodeReadySegments(vad, recognizer, pending, events, ref hadSpeech, speaker);
         }
         catch (OperationCanceledException)
         {
@@ -263,7 +264,7 @@ public sealed class LocalTranscriptionService(
         List<float> pending,
         ChannelWriter<TranscriptionEvent> events,
         ref bool hadSpeech,
-        bool isMic)
+        Speaker speaker)
     {
         while (!vad.IsEmpty())
         {
@@ -285,7 +286,7 @@ public sealed class LocalTranscriptionService(
 
             var text = transcript.Trim();
             if (!string.IsNullOrWhiteSpace(text) && !IsNoiseTranscript(text))
-                events.TryWrite(new TranscriptionEvent.Completed(text, isMic));
+                events.TryWrite(new TranscriptionEvent.Completed(text, speaker));
         }
     }
 

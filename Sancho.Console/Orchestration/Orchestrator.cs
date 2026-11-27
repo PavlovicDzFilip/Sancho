@@ -208,7 +208,7 @@ public sealed class Orchestrator(
         foreach (var (isUser, text) in messages)
         {
             if (isUser)
-                display.History.AppendLine($"💬 {text}");
+                display.History.AppendLine($"💬 {text}", Display.HistoryColor.User);
             else
                 display.History.AppendLine($"🤖 {text}", Display.HistoryColor.Claude);
         }
@@ -327,13 +327,13 @@ public sealed class Orchestrator(
                     if (!string.IsNullOrWhiteSpace(sentence))
                     {
                         if (MeetingMode)
-                            sentence = (completed.FromMic ? "Me: " : "Others: ") + sentence;
+                            sentence = (completed.SpokenBy == Speaker.Me ? "Me: " : "Others: ") + sentence;
 
                         if (NotesMode)
                             AppendNote(sentence);
                         else
                         {
-                            _inputQueue.Add(sentence);
+                            _inputQueue.Add(sentence, completed.SpokenBy);
                             TryFlushBuffer();
                         }
                     }
@@ -486,9 +486,18 @@ public sealed class Orchestrator(
 
     private void UpdateTranscript()
     {
-        var snapshot = _inputQueue.Snapshot();
-        display.Transcript.Set(snapshot, _currentDelta, _hintText, _hintColor);
+        var snapshot = _inputQueue.Snapshot()
+            .Select(u => new Display.TranscriptPanel.Line(u.Text, ColorFor(u.Speaker)))
+            .ToArray();
+        var delta = _currentDelta is null
+            ? (Display.TranscriptPanel.Line?)null
+            : new Display.TranscriptPanel.Line(_currentDelta, Display.HistoryColor.User);
+        display.Transcript.Set(snapshot, delta, _hintText, _hintColor);
     }
+
+    /// <summary>Maps the speaker carried by the transcription source to its display colour.</summary>
+    internal static Display.HistoryColor ColorFor(Speaker speaker) =>
+        speaker == Speaker.Me ? Display.HistoryColor.User : Display.HistoryColor.Others;
 
     // ── Buffer flush ───────────────────────────────────────────────
 
@@ -496,10 +505,10 @@ public sealed class Orchestrator(
     {
         try
         {
-            var combined = _inputQueue.TrySend(agentService!.Send);
-            if (combined is null) return;
-            foreach (var line in combined.Split(Environment.NewLine))
-                display.History.AppendLine($"💬 {line}");
+            var batch = _inputQueue.TrySend(agentService!.Send);
+            if (batch is null) return;
+            foreach (var utterance in batch)
+                display.History.AppendLine($"💬 {utterance.Text}", ColorFor(utterance.Speaker));
             UpdateTranscript();
         }
         catch (InvalidOperationException ex)

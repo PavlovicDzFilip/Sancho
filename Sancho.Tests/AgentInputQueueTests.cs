@@ -1,5 +1,6 @@
 using Sancho.Console.Orchestration;
 using Sancho.Console.Agents;
+using Sancho.Console.Transcription;
 using Microsoft.Extensions.Logging.Abstractions;
 using System.Text.Json;
 using Xunit;
@@ -64,7 +65,8 @@ public class AgentInputQueueTests
                 {
                     queue.MarkReady();
                     var batch = queue.TrySend(agent.Send);
-                    if (batch is not null) sent.Add(batch);
+                    if (batch is not null)
+                        sent.Add(string.Join(Environment.NewLine, batch.Select(u => u.Text)));
                     else if (sent.Count == 2) lifetime.Cancel();
                 }
                 if (evt is AgentEvent.TurnStart && sent.Count == 1)
@@ -92,15 +94,19 @@ public class AgentInputQueueTests
         queue.Add("first task");
         Assert.Null(queue.TrySend(sent.Add));
         queue.MarkReady();
-        Assert.Equal("first task", queue.TrySend(sent.Add));
+        Assert.NotNull(queue.TrySend(sent.Add));
         queue.Add("follow up one");
         queue.Add("follow up two");
         Assert.Null(queue.TrySend(sent.Add));
-        Assert.Equal(new[] { "follow up one", "follow up two" }, queue.Snapshot());
+        Assert.Equal(
+            new[] { "follow up one", "follow up two" },
+            queue.Snapshot().Select(u => u.Text).ToArray());
         queue.MarkReady();
-        Assert.Equal("follow up one" + Environment.NewLine + "follow up two", queue.TrySend(sent.Add));
+        Assert.NotNull(queue.TrySend(sent.Add));
         Assert.Null(queue.TrySend(sent.Add));
-        Assert.Equal(2, sent.Count);
+        Assert.Equal(
+            new[] { "first task", "follow up one" + Environment.NewLine + "follow up two" },
+            sent);
         Assert.Empty(queue.Snapshot());
     }
 
@@ -111,10 +117,14 @@ public class AgentInputQueueTests
         queue.Add("keep this request");
         queue.MarkReady();
         Assert.Throws<InvalidOperationException>(() => queue.TrySend(_ => throw new InvalidOperationException("closed")));
-        Assert.Equal(new[] { "keep this request" }, queue.Snapshot());
+        Assert.Equal(
+            new[] { "keep this request" },
+            queue.Snapshot().Select(u => u.Text).ToArray());
         Assert.Null(queue.TrySend(_ => Assert.Fail("must wait for Ready")));
         queue.MarkReady();
-        Assert.Equal("keep this request", queue.TrySend(_ => { }));
+        var batch = queue.TrySend(_ => { });
+        Assert.NotNull(batch);
+        Assert.Equal("keep this request", batch![0].Text);
     }
 
     [Fact]
@@ -126,6 +136,26 @@ public class AgentInputQueueTests
         queue.MarkReady();
         queue.Add("speech after capture stopped");
         Assert.Null(queue.TrySend(_ => Assert.Fail("stopped backend must not receive input")));
-        Assert.Equal(new[] { "pending request" }, queue.Snapshot());
+        Assert.Equal(
+            new[] { "pending request" },
+            queue.Snapshot().Select(u => u.Text).ToArray());
+    }
+
+    [Fact]
+    public void SpeakerTravelsThroughSnapshotAndSentBatch()
+    {
+        var queue = new AgentInputQueue();
+        queue.Add("me speaking", Speaker.Me);
+        queue.Add("others speaking", Speaker.Others);
+
+        var snapshot = queue.Snapshot();
+        Assert.Equal(new[] { Speaker.Me, Speaker.Others }, snapshot.Select(u => u.Speaker).ToArray());
+
+        queue.MarkReady();
+        var sent = new List<string>();
+        var batch = queue.TrySend(sent.Add);
+        Assert.NotNull(batch);
+        Assert.Equal("me speaking" + Environment.NewLine + "others speaking", sent[0]);
+        Assert.Equal(new[] { Speaker.Me, Speaker.Others }, batch!.Select(u => u.Speaker).ToArray());
     }
 }

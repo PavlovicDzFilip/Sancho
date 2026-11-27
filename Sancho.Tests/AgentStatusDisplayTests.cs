@@ -25,7 +25,9 @@ public class AgentStatusDisplayTests
         using var output = new StringWriter();
         using var lifetime = new CancellationTokenSource();
         var display = new Display();
-        var orchestrator = new Orchestrator(null!, null!, CliArgs.Parse([]), null, display, null!, NullLogger<Orchestrator>.Instance);
+        var orchestrator = new Orchestrator(
+            null!, null!, CliArgs.Parse([]), null, display, null!, NullLogger<Orchestrator>.Instance,
+            new PauseController(NullLogger<PauseController>.Instance));
         try
         {
             System.Console.SetOut(output);

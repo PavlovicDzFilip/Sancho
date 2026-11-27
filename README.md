@@ -21,6 +21,7 @@ mic → on-device whisper transcription → your agent CLI
 - The transcript is sent to the agent CLI running in the current directory, exactly as if you'd typed it.
 - The agent's system prompt comes from `.sancho.md` in that directory — created with a sensible default on first run, edit it to steer the agent for your project.
 - Sessions persist per agent, so `sancho --continue` picks up where you left off.
+- Press **F2** to pause and resume input in any mode. While paused nothing is transcribed, sent to the agent, or written to notes; the utterance in progress at the press is finished and delivered, and audio captured during the pause is discarded (never replayed). The key is inert when stdin is not an interactive terminal.
 
 ## How it was built
 

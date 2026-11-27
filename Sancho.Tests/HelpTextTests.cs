@@ -1,0 +1,15 @@
+using Sancho.Console.Cli;
+using Xunit;
+
+namespace Sancho.Tests;
+
+public class HelpTextTests
+{
+    [Fact]
+    public void DocumentsTheF2PauseKey()
+    {
+        Assert.Contains("F2", HelpText.Body);
+        Assert.Contains("Pause", HelpText.Body, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("paused", HelpText.Body, StringComparison.OrdinalIgnoreCase);
+    }
+}

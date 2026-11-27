@@ -37,6 +37,13 @@ public static class HelpText
           -h, --help                      Show this help
           -v, --version                   Show version
 
+        Keys:
+          F2                              Pause / resume input — nothing is transcribed,
+                                          queued, sent or written to notes while paused;
+                                          press again to resume (inert when stdin is not
+                                          an interactive terminal)
+          CTRL + C                        Stop Sancho
+
         Prompt:
           .sancho.md in the working directory selected by --dir
 

@@ -327,6 +327,7 @@ async Task<int> Run(LogFileWriter? logFile)
     services.AddSingleton<WhisperModelSpec>(whisperSpec); // resolved above: defaults < config < flags
     services.AddSingleton<LocalSttModels>();
     services.AddSingleton<LocalTranscriptionService>();
+    services.AddSingleton<PauseController>();
 
     services.AddSingleton(cliArgs);
     services.AddSingleton(new AgentLaunchOptions
@@ -346,7 +347,8 @@ async Task<int> Run(LogFileWriter? logFile)
             null,
             sp.GetRequiredService<Display>(),
             sp.GetRequiredService<MicLevelMonitor>(),
-            sp.GetRequiredService<ILogger<Orchestrator>>()));
+            sp.GetRequiredService<ILogger<Orchestrator>>(),
+            sp.GetRequiredService<PauseController>()));
     }
     else
     {

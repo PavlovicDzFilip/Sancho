@@ -53,19 +53,14 @@ public sealed class LocalTranscriptionService(
     /// </summary>
     private const int WhisperOverlapSamples = VadSampleRate; // 1 s — longer than almost any word
 
-    /// <param name="isPaused">
-    /// Sampled once per captured chunk. While paused, chunks are dropped and
-    /// the utterance in progress at the pause edge is flushed and decoded.
-    /// </param>
     public async IAsyncEnumerable<TranscriptionEvent> TranscribeAsync(
         IAsyncEnumerable<byte[]> audioInput,
-        [EnumeratorCancellation] CancellationToken ct = default,
-        Func<bool>? isPaused = null)
+        [EnumeratorCancellation] CancellationToken ct = default)
     {
         var events = Channel.CreateUnbounded<TranscriptionEvent>(
             new UnboundedChannelOptions { SingleWriter = true, SingleReader = true });
 
-        var producer = ProduceAsync(audioInput, events.Writer, ct, isPaused);
+        var producer = ProduceAsync(audioInput, events.Writer, ct);
 
         try
         {
@@ -93,13 +88,12 @@ public sealed class LocalTranscriptionService(
     public async IAsyncEnumerable<TranscriptionEvent> TranscribeMeetingAsync(
         IAsyncEnumerable<byte[]> micInput,
         IAsyncEnumerable<byte[]> loopbackInput,
-        [EnumeratorCancellation] CancellationToken ct = default,
-        Func<bool>? isPaused = null)
+        [EnumeratorCancellation] CancellationToken ct = default)
     {
         var events = Channel.CreateUnbounded<TranscriptionEvent>(
             new UnboundedChannelOptions { SingleWriter = false, SingleReader = true });
 
-        var producer = ProduceMeetingAsync(micInput, loopbackInput, events.Writer, ct, isPaused);
+        var producer = ProduceMeetingAsync(micInput, loopbackInput, events.Writer, ct);
 
         try
         {
@@ -116,8 +110,7 @@ public sealed class LocalTranscriptionService(
     private async Task ProduceAsync(
         IAsyncEnumerable<byte[]> audioInput,
         ChannelWriter<TranscriptionEvent> events,
-        CancellationToken ct,
-        Func<bool>? isPaused)
+        CancellationToken ct)
     {
         try
         {
@@ -135,7 +128,7 @@ public sealed class LocalTranscriptionService(
 
             using var recognizer = CreateRecognizer(modelDir);
             events.TryWrite(new TranscriptionEvent.Connected());
-            await RunStreamAsync(audioInput, modelDir, recognizer, events, ct, isMic: true, isPaused);
+            await RunStreamAsync(audioInput, modelDir, recognizer, events, ct, isMic: true);
         }
         catch (OperationCanceledException)
         {
@@ -159,8 +152,7 @@ public sealed class LocalTranscriptionService(
         IAsyncEnumerable<byte[]> micInput,
         IAsyncEnumerable<byte[]> loopbackInput,
         ChannelWriter<TranscriptionEvent> events,
-        CancellationToken ct,
-        Func<bool>? isPaused)
+        CancellationToken ct)
     {
         try
         {
@@ -177,8 +169,8 @@ public sealed class LocalTranscriptionService(
 
             // Two streams, one recognizer: decodes serialize on _decodeLock.
             await Task.WhenAll(
-                RunStreamAsync(micInput, modelDir, recognizer, events, ct, isMic: true, isPaused),
-                RunStreamAsync(loopbackInput, modelDir, recognizer, events, ct, isMic: false, isPaused));
+                RunStreamAsync(micInput, modelDir, recognizer, events, ct, isMic: true),
+                RunStreamAsync(loopbackInput, modelDir, recognizer, events, ct, isMic: false));
         }
         catch (OperationCanceledException)
         {
@@ -207,14 +199,11 @@ public sealed class LocalTranscriptionService(
         OfflineRecognizer recognizer,
         ChannelWriter<TranscriptionEvent> events,
         CancellationToken ct,
-        bool isMic,
-        Func<bool>? isPaused)
+        bool isMic)
     {
         try
         {
             using var vad = CreateVad(modelDir);
-            var pauseOps = new VadPauseOperations(vad);
-            var pauseFilter = new PauseTransitionFilter();
 
             // Pending accumulates the 24 kHz audio since the last utterance, so
             // every decode gets its full pre-roll for free (silero's onset
@@ -227,28 +216,6 @@ public sealed class LocalTranscriptionService(
 
             await foreach (var chunk in audioInput.WithCancellation(ct))
             {
-                var action = pauseFilter.Next(isPaused?.Invoke() ?? false);
-
-                if (action == PauseChunkAction.Drop)
-                    continue; // paused: discard without touching any buffer
-
-                if (action == PauseChunkAction.FlushAndDrop)
-                {
-                    // The pause edge: finish the in-progress utterance from the
-                    // audio already buffered, then drop the chunk captured after
-                    // the press. Nothing scored here is ever replayed.
-                    PauseFlush.Run(
-                        vadBatch,
-                        pending,
-                        ref hadSpeech,
-                        pauseOps,
-                        () => DecodeReadySegments(vad, recognizer, pending, events, ref hadSpeech, isMic));
-                    logger.LogDebug(
-                        "Pause flush on {Stream} — in-progress utterance decoded",
-                        isMic ? "mic" : "system");
-                    continue;
-                }
-
                 var samples = ToSamples(chunk);
                 pending.AddRange(samples);
                 if (!hadSpeech && pending.Count > SilencePreRollSamples)
@@ -282,15 +249,6 @@ public sealed class LocalTranscriptionService(
         {
             // Ctrl+C — stop without waiting for the engine to settle.
         }
-    }
-
-    /// <summary>Adapts the native VAD to the pause-flush seam (test-only interface).</summary>
-    private sealed class VadPauseOperations(VoiceActivityDetector vad) : IVadPauseOperations
-    {
-        public void AcceptWaveform(float[] samples) => vad.AcceptWaveform(samples);
-        public bool IsSpeechDetected() => vad.IsSpeechDetected();
-        public void Flush() => vad.Flush();
-        public void Reset() => vad.Reset();
     }
 
     /// <summary>

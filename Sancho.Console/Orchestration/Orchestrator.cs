@@ -67,8 +67,6 @@ public sealed class Orchestrator(
     private Display.HistoryColor _pausedHintColor = Display.HistoryColor.Dim;
     private bool _failedWhilePaused;
 
-    private TranscriptSink _sink = null!;
-
     public async Task RunAsync(CancellationToken ct)
     {
         display.Start();
@@ -119,11 +117,6 @@ public sealed class Orchestrator(
             display.History.AppendLine("   Speak naturally. Press F2 to pause, CTRL + C to stop.");
         }
 
-        // Route finalized transcripts without a pause branch: gating happens
-        // before a transcript exists, so a flushed pre-pause utterance is
-        // delivered normally and paused audio never reaches this sink.
-        _sink = new TranscriptSink(NotesMode ? AppendNote : null, _inputQueue);
-
         if (MeetingMode)
             display.History.AppendLine("🔊 Meeting mode — mic + system output, lines labeled Me/Others.");
 
@@ -151,13 +144,14 @@ public sealed class Orchestrator(
 
         // Resolve both sources and finish setup before starting either capture.
         // Missing loopback support must not leave an already-running microphone.
-        // The writers are pause-gated: paused chunks never enter the pipeline.
-        var micWriter = new PauseGatedWriter(channel.Writer, pauseController.Gate);
-        var captureTask = audioSource.CaptureAsync(micWriter, captureCts.Token);
+        // Each source is wrapped so a paused capture emits silence of the same
+        // chunk length; the rest of the pipeline is untouched.
+        var captureTask = new PauseAudioSource(audioSource, () => pauseController.IsPaused)
+            .CaptureAsync(channel.Writer, captureCts.Token);
         var loopbackTask = loopback is null
             ? null
-            : loopback.CaptureAsync(
-                new PauseGatedWriter(loopbackChannel!.Writer, pauseController.Gate), captureCts.Token);
+            : new PauseAudioSource(loopback, () => pauseController.IsPaused)
+                .CaptureAsync(loopbackChannel!.Writer, captureCts.Token);
         var agentEvents = agentService?.RunAsync(cts.Token);
         var agentTask = agentEvents is null ? null : ConsumeAgentEventsAsync(agentEvents, cts);
         var transcribeTask = MeetingMode
@@ -182,8 +176,8 @@ public sealed class Orchestrator(
         try
         {
             // Windows delivers Ctrl+C as a ReadKey keystroke; Unix delivers it
-            // as SIGINT (CancelKeyPress). Either path cancels the run; F2 is
-            // handled inside the controller after hold suppression.
+            // as SIGINT (CancelKeyPress). Either path cancels the run; the
+            // pause shortcut is handled inside the controller.
             var keyTask = Task.Run(() => pauseController.ListenAsync(cts.Token));
 
             var cancelTask = Task.Delay(Timeout.Infinite, cts.Token);
@@ -305,7 +299,7 @@ public sealed class Orchestrator(
     private async Task RunTranscriptionLoopAsync(
         IAsyncEnumerable<byte[]> audioInput, CancellationTokenSource captureCts, CancellationToken ct)
         => await ConsumeTranscriptionEvents(
-            transcriptionService.TranscribeAsync(audioInput, ct, () => pauseController.IsPaused),
+            transcriptionService.TranscribeAsync(audioInput, ct),
             captureCts, ct);
 
     /// <summary>Meeting mode: two sources, tagged events, same consumer.</summary>
@@ -315,8 +309,7 @@ public sealed class Orchestrator(
         CancellationTokenSource captureCts,
         CancellationToken ct)
         => await ConsumeTranscriptionEvents(
-            transcriptionService.TranscribeMeetingAsync(
-                micInput, loopbackInput, ct, () => pauseController.IsPaused),
+            transcriptionService.TranscribeMeetingAsync(micInput, loopbackInput, ct),
             captureCts, ct);
 
     private async Task ConsumeTranscriptionEvents(
@@ -346,9 +339,13 @@ public sealed class Orchestrator(
                         if (MeetingMode)
                             sentence = (completed.FromMic ? "Me: " : "Others: ") + sentence;
 
-                        _sink.Deliver(sentence);
-                        if (!NotesMode)
+                        if (NotesMode)
+                            AppendNote(sentence);
+                        else
+                        {
+                            _inputQueue.Add(sentence);
                             TryFlushBuffer();
+                        }
                     }
 
                     UpdateTranscript();
@@ -437,7 +434,7 @@ public sealed class Orchestrator(
     }
 
     /// <summary>
-    /// Handles an accepted F2 toggle on the key thread: snapshots or restores
+    /// Handles an accepted pause toggle on the key thread: snapshots or restores
     /// the live status/hint, appends one history line, and redraws both panels
     /// synchronously so the paused state appears well within 200 ms.
     /// </summary>
@@ -452,7 +449,7 @@ public sealed class Orchestrator(
             _pausedLevel = micMonitor.Level;
             _failedWhilePaused = false;
             _paused = true;
-            display.History.AppendLine(PauseController.PauseNotice, Display.HistoryColor.Warn);
+            display.History.AppendLine(PauseController.PauseNotice);
         }
         else
         {
@@ -465,7 +462,7 @@ public sealed class Orchestrator(
                 _hintColor = _pausedHintColor;
             }
 
-            display.History.AppendLine(PauseController.ResumeNotice, Display.HistoryColor.Ok);
+            display.History.AppendLine(PauseController.ResumeNotice);
         }
 
         RenderStatus();

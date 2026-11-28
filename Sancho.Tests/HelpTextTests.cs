@@ -6,7 +6,7 @@ namespace Sancho.Tests;
 public class HelpTextTests
 {
     [Fact]
-    public void DocumentsTheF2PauseKey()
+    public void DocumentsThePauseShortcut()
     {
         Assert.Contains("F2", HelpText.Body);
         Assert.Contains("Pause", HelpText.Body, StringComparison.OrdinalIgnoreCase);

@@ -3,31 +3,40 @@ using Microsoft.Extensions.Logging;
 namespace Sancho.Console.Orchestration;
 
 /// <summary>
-/// Owns the pause state and the interactive key loop: F2 toggles pause/resume,
-/// Ctrl+C returns so the orchestrator can drive shutdown. Public only because
-/// it is a public-constructor dependency of the public <see cref="Orchestrator"/>;
-/// the gate it owns stays internal and is reached through <see cref="Gate"/>.
+/// Owns the pause state and the interactive key loop: the pause shortcut
+/// toggles pause/resume, Ctrl+C returns so the orchestrator can drive
+/// shutdown. Public only because it is a public-constructor dependency of the
+/// public <see cref="Orchestrator"/>.
 /// </summary>
 public sealed class PauseController(ILogger<PauseController> logger)
 {
     internal const string PauseNotice = "Input paused — nothing is being transcribed.";
     internal const string ResumeNotice = "Input resumed.";
 
-    private readonly InputPauseGate _gate = new();
-    private readonly HoldSuppressor _suppressor = new();
+    /// <summary>The shortcut that toggles pause; the feature itself is simply "pause".</summary>
+    private const ConsoleKey PauseKey = ConsoleKey.F2;
 
-    /// <summary>The shared state read by the capture and transcription hot paths.</summary>
-    internal InputPauseGate Gate => _gate;
+    /// <summary>
+    /// Longer than the OS maximum initial key-repeat delay, so auto-repeat
+    /// events while the key is held are ignored. Trade-off: a deliberate
+    /// second toggle within this window is coalesced; the user presses again.
+    /// </summary>
+    private const long QuietWindowMs = 1100;
 
-    internal bool IsPaused => _gate.IsPaused;
+    private int _paused; // 0 = running, 1 = paused
+    private long _lastPressMs;
+    private bool _hasSeenPress;
 
-    /// <summary>Raised with the new paused state after each accepted F2 press.</summary>
+    /// <summary>True while input processing is paused; read from the audio path.</summary>
+    internal bool IsPaused => Volatile.Read(ref _paused) != 0;
+
+    /// <summary>Raised with the new paused state after each accepted press.</summary>
     internal Action<bool>? PausedChanged { get; set; }
 
     /// <summary>
-    /// Reads keys until Ctrl+C (returns) or cancellation. F2 toggles pause after
-    /// hold suppression; when stdin is not an interactive console the key is
-    /// inert and only cancellation/SIGINT ends the wait.
+    /// Reads keys until Ctrl+C (returns) or cancellation. The pause shortcut
+    /// toggles pause after hold suppression; when stdin is not an interactive
+    /// console the key is inert and only cancellation/SIGINT ends the wait.
     /// </summary>
     internal async Task ListenAsync(CancellationToken ct)
     {
@@ -44,7 +53,7 @@ public sealed class PauseController(ILogger<PauseController> logger)
                 var key = System.Console.ReadKey(intercept: true);
                 if (key.Key == ConsoleKey.C && (key.Modifiers & ConsoleModifiers.Control) > 0)
                     return;
-                if (key.Key == ConsoleKey.F2 && _suppressor.OnF2(Environment.TickCount64))
+                if (key.Key == PauseKey && IsFreshPress(Environment.TickCount64))
                     Toggle();
             }
         }
@@ -57,12 +66,31 @@ public sealed class PauseController(ILogger<PauseController> logger)
         }
     }
 
+    /// <summary>True for a fresh press, false for auto-repeat of a held key.</summary>
+    private bool IsFreshPress(long nowMs)
+    {
+        var accepted = !_hasSeenPress || nowMs - _lastPressMs >= QuietWindowMs;
+        _lastPressMs = nowMs;
+        _hasSeenPress = true;
+        return accepted;
+    }
+
     private void Toggle()
     {
-        var paused = _gate.Toggle();
-        logger.LogInformation("{Notice}", paused ? PauseNotice : ResumeNotice);
+        var paused = ToggleState();
         logger.LogDebug("Input pause state changed to {State}", paused ? "paused" : "running");
         PausedChanged?.Invoke(paused);
+    }
+
+    private bool ToggleState()
+    {
+        while (true)
+        {
+            var current = Volatile.Read(ref _paused);
+            var next = current == 0 ? 1 : 0;
+            if (Interlocked.CompareExchange(ref _paused, next, current) == current)
+                return next != 0;
+        }
     }
 
     private static async Task WaitForCancellationAsync(CancellationToken ct)

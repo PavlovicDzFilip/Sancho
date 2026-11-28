@@ -322,7 +322,7 @@ async Task<int> Run(LogFileWriter? logFile)
     services.AddSingleton<ConsoleFormatter, RawConsoleFormatter>();
     services.AddSingleton(stored);
     services.AddSingleton<Display>();
-    services.AddSingleton<MicLevelMonitor>();
+    services.AddSingleton<AudioLevelMonitor>();
     services.AddSingleton<AudioSourceFactory>();
     services.AddSingleton<WhisperModelSpec>(whisperSpec); // resolved above: defaults < config < flags
     services.AddSingleton<LocalSttModels>();
@@ -345,7 +345,7 @@ async Task<int> Run(LogFileWriter? logFile)
             sp.GetRequiredService<CliArgs>(),
             null,
             sp.GetRequiredService<Display>(),
-            sp.GetRequiredService<MicLevelMonitor>(),
+            sp.GetRequiredService<AudioLevelMonitor>(),
             sp.GetRequiredService<ILogger<Orchestrator>>()));
     }
     else

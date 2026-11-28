@@ -14,7 +14,7 @@ public sealed class Orchestrator(
     CliArgs cliArgs,
     AgentService? agentService,
     Display display,
-    MicLevelMonitor micMonitor,
+    AudioLevelMonitor micMonitor,
     ILogger<Orchestrator> logger)
 {
     // Most recent ~30 s of audio is kept in the channel: a disconnect outage
@@ -35,6 +35,7 @@ public sealed class Orchestrator(
     private StreamWriter? _notes;
 
     private readonly AgentInputQueue _inputQueue = new();
+    private readonly AudioLevelMonitor _othersMonitor = new();
     private string? _currentDelta;
 
     // The status bar shows the transcription state plus a live mic suffix;
@@ -48,6 +49,31 @@ public sealed class Orchestrator(
     // captured before the pause.
     private string? _hintText;
     private Display.HistoryColor _hintColor = Display.HistoryColor.Dim;
+
+    // Stream-aware cue wording. In single-stream modes these are exactly the
+    // strings the UI has always shown; in meeting mode they name the stream
+    // that is active and never tell the user to talk for the system output.
+    private string IdleHint => MeetingMode
+        ? "🎤 Me · 🔊 Others — listening…"
+        : "🎤 Start talking…";
+
+    private string ListeningHint(bool fromMic) => !MeetingMode
+        ? "🎤 Listening — I'll transcribe when you pause"
+        : fromMic
+            ? "🎤 Me — listening; I'll transcribe when you pause"
+            : "🔊 Others — listening; I'll transcribe when they pause";
+
+    private string TranscribingHint(bool fromMic) => !MeetingMode
+        ? "⏳ Transcribing…"
+        : fromMic
+            ? "⏳ Transcribing Me…"
+            : "⏳ Transcribing Others…";
+
+    /// <summary>The system-output stream's level tracker (test seam; no rendering side effects).</summary>
+    internal AudioLevelMonitor OthersMonitor => _othersMonitor;
+
+    /// <summary>The pending-speech queue (test seam; not production API).</summary>
+    internal AgentInputQueue InputQueue => _inputQueue;
 
     public async Task RunAsync(CancellationToken ct)
     {
@@ -72,7 +98,7 @@ public sealed class Orchestrator(
         Channel<byte[]>? loopbackChannel = null;
         if (MeetingMode)
         {
-            loopback = audioSourceFactory.CreateLoopback();
+            loopback = audioSourceFactory.CreateLoopback(_othersMonitor);
             loopbackChannel = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(
                 BufferedAudioSeconds * 1000 / AudioChunkMilliseconds)
             {
@@ -100,7 +126,7 @@ public sealed class Orchestrator(
         }
 
         if (MeetingMode)
-            display.History.AppendLine("🔊 Meeting mode — mic + system output, lines labeled Me/Others.");
+            display.History.AppendLine("🎤 Me + 🔊 Others — meeting mode, lines labeled Me/Others.");
 
         if (agentService is { ContinueSession: true })
             PrintContinuedSession();
@@ -109,7 +135,7 @@ public sealed class Orchestrator(
         display.Transcript.Clear();
         SetStatus("transcription: connecting…", Display.HistoryColor.Warn);
 
-        SetHint("🎤 Start talking…", Display.HistoryColor.Dim);
+        SetHint(IdleHint, Display.HistoryColor.Dim);
         UpdateTranscript();
 
         // The ALSA mixer knows for certain whether the mic-mute switch is on
@@ -302,7 +328,7 @@ public sealed class Orchestrator(
         => await ConsumeTranscriptionEvents(
             transcriptionService.TranscribeMeetingAsync(micInput, loopbackInput, ct), captureCts, ct);
 
-    private async Task ConsumeTranscriptionEvents(
+    internal async Task ConsumeTranscriptionEvents(
         IAsyncEnumerable<TranscriptionEvent> events,
         CancellationTokenSource captureCts,
         CancellationToken ct)
@@ -322,7 +348,7 @@ public sealed class Orchestrator(
 
                 case TranscriptionEvent.Completed completed:
                     _currentDelta = null;
-                    SetHint("🎤 Start talking…", Display.HistoryColor.Dim);
+                    SetHint(IdleHint, Display.HistoryColor.Dim);
                     var sentence = completed.Transcript.Trim();
                     if (!string.IsNullOrWhiteSpace(sentence))
                     {
@@ -333,7 +359,7 @@ public sealed class Orchestrator(
                             AppendNote(sentence);
                         else
                         {
-                            _inputQueue.Add(sentence);
+                            _inputQueue.Add(sentence, completed.FromMic);
                             TryFlushBuffer();
                         }
                     }
@@ -342,16 +368,16 @@ public sealed class Orchestrator(
                     SetStatus("transcription: connected", Display.HistoryColor.Ok);
                     break;
 
-                case TranscriptionEvent.SpeechDetected:
+                case TranscriptionEvent.SpeechDetected speech:
                     // Activity lives in the hint line — the status label only
                     // ever shows the connection state (connected/reconnecting/
                     // failed), so it stays untouched here.
-                    SetHint("🎤 Listening — I'll transcribe when you pause", Display.HistoryColor.Ok);
+                    SetHint(ListeningHint(speech.FromMic), Display.HistoryColor.Ok);
                     UpdateTranscript();
                     break;
 
-                case TranscriptionEvent.Decoding:
-                    SetHint("⏳ Transcribing…", Display.HistoryColor.Ok);
+                case TranscriptionEvent.Decoding decoding:
+                    SetHint(TranscribingHint(decoding.FromMic), Display.HistoryColor.Ok);
                     UpdateTranscript();
                     break;
 
@@ -360,13 +386,13 @@ public sealed class Orchestrator(
                     // nothing is shown, sent or appended, and the hint returns
                     // to the idle prompt instead of staying on "Transcribing…".
                     _currentDelta = null;
-                    SetHint("🎤 Start talking…", Display.HistoryColor.Dim);
+                    SetHint(IdleHint, Display.HistoryColor.Dim);
                     UpdateTranscript();
                     break;
 
                 case TranscriptionEvent.Connected:
                     SetStatus("transcription: connected", Display.HistoryColor.Ok);
-                    SetHint("🎤 Start talking…", Display.HistoryColor.Dim);
+                    SetHint(IdleHint, Display.HistoryColor.Dim);
                     UpdateTranscript();
                     break;
 
@@ -428,8 +454,8 @@ public sealed class Orchestrator(
         _hintColor = color;
     }
 
-    /// <summary>Redraws the status bar: transcription state + live mic level.</summary>
-    private void RenderStatus()
+    /// <summary>Redraws the status bar: transcription state + live stream levels.</summary>
+    internal void RenderStatus()
     {
         var clipped = micMonitor.IsClipped;
 
@@ -450,10 +476,14 @@ public sealed class Orchestrator(
             _clipWarned = false;
         }
 
-        // "mic:" and the meter color themselves (default/white, so the mic
-        // reads as normal text); the outer color applies to the connection
-        // label only, so it never changes with signal state.
-        var suffix = $"{Display.HistoryColor.Default.Ansi}   mic: {LevelMeter(micMonitor.Level)}";
+        // "me:" in meeting mode matches the hint vocabulary; single-stream
+        // mode keeps the long-standing "mic:" label. The meters color
+        // themselves (default/white); the outer color applies to the
+        // connection label only, so it never changes with signal state.
+        var meterLabel = MeetingMode ? "me:" : "mic:";
+        var suffix = $"{Display.HistoryColor.Default.Ansi}   {meterLabel} {LevelMeter(micMonitor.Level)}";
+        if (MeetingMode)
+            suffix += $"   others: {LevelMeter(_othersMonitor.Level)}";
         display.Transcript.SetStatus(_statusBase + suffix, _statusColor);
     }
 
@@ -495,20 +525,38 @@ public sealed class Orchestrator(
 
     private void UpdateTranscript()
     {
-        var snapshot = _inputQueue.Snapshot();
-        display.Transcript.Set(snapshot, _currentDelta, _hintText, _hintColor);
+        var lines = _inputQueue.Snapshot()
+            .Select(line => new Display.TranscriptLine(
+                line.Text, SpeakerColor(line.FromMic, MeetingMode)))
+            .ToArray();
+        display.Transcript.Set(lines, _currentDelta, _hintText, _hintColor);
     }
+
+    /// <summary>
+    /// Maps a stream identity to its transcript colour. Meeting mode gives each
+    /// speaker a stable colour; every other mode renders plain. The display
+    /// itself drops colour when stdout is redirected.
+    /// </summary>
+    internal static Display.HistoryColor? SpeakerColor(bool fromMic, bool meeting)
+        => meeting
+            ? (fromMic ? Display.HistoryColor.Me : Display.HistoryColor.Others)
+            : null;
 
     // ── Buffer flush ───────────────────────────────────────────────
 
-    private void TryFlushBuffer()
+    internal void TryFlushBuffer()
     {
         try
         {
-            var combined = _inputQueue.TrySend(agentService!.Send);
-            if (combined is null) return;
-            foreach (var line in combined.Split(Environment.NewLine))
-                display.History.AppendLine($"💬 {line}");
+            var batch = _inputQueue.TrySend(agentService!.Send);
+            if (batch is null) return;
+            // Colourise the whole batch only when meeting mode is on and the
+            // output is a real console; redirected history stays colour-free.
+            var colorize = MeetingMode && !Display.IsOutputRedirected;
+            foreach (var line in batch)
+                display.History.AppendLine(
+                    $"💬 {line.Text}",
+                    SpeakerColor(line.FromMic, colorize));
             UpdateTranscript();
         }
         catch (InvalidOperationException ex)

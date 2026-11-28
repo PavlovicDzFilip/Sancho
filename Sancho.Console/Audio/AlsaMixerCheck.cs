@@ -8,7 +8,7 @@ namespace Sancho.Console.Audio;
 /// The physical mic-mute button on many laptops toggles the mixer's Capture
 /// switch, so <c>[off]</c> there means the mic is muted. Non-Linux platforms
 /// and machines without amixer get an empty result — the live
-/// <see cref="MicLevelMonitor"/> is the cross-platform fallback.
+/// <see cref="AudioLevelMonitor"/> is the cross-platform fallback.
 /// </summary>
 public static class AlsaMixerCheck
 {

@@ -22,7 +22,7 @@ public sealed class FfmpegAudioSource : IAudioSource, IDisposable
     private readonly string[]? _fallbackInputArgs;
     private readonly ILogger<FfmpegAudioSource> _logger;
     private readonly Display _display;
-    private readonly MicLevelMonitor? _micMonitor;
+    private readonly AudioLevelMonitor? _levelMonitor;
 
     private Process? _process;
     private Task? _stderrTask;
@@ -33,14 +33,14 @@ public sealed class FfmpegAudioSource : IAudioSource, IDisposable
         string[]? fallbackInputArgs,
         ILogger<FfmpegAudioSource> logger,
         Display display,
-        MicLevelMonitor? micMonitor)
+        AudioLevelMonitor? levelMonitor)
     {
         _deviceDescription = deviceDescription;
         _inputArgs = inputArgs;
         _fallbackInputArgs = fallbackInputArgs;
         _logger = logger;
         _display = display;
-        _micMonitor = micMonitor;
+        _levelMonitor = levelMonitor;
     }
 
     /// <summary>
@@ -93,7 +93,7 @@ public sealed class FfmpegAudioSource : IAudioSource, IDisposable
     {
         try
         {
-            _display.History.AppendLine($"🎤 {_deviceDescription}", Display.HistoryColor.Default);
+            _display.History.AppendLine(_deviceDescription, Display.HistoryColor.Default);
 
             var captured = await TryCaptureAsync(_inputArgs, writer, ct).ConfigureAwait(false);
             if (!captured && _fallbackInputArgs is not null)
@@ -193,14 +193,7 @@ public sealed class FfmpegAudioSource : IAudioSource, IDisposable
             if (read == 0)
                 break; // ffmpeg closed stdout
 
-            var chunk = new byte[read];
-            Buffer.BlockCopy(buffer, 0, chunk, 0, read);
-            _micMonitor?.Update(chunk);
-
-            // TryWrite keeps the capture thread non-blocking, matching the
-            // behaviour when the channel is full.
-            if (!writer.TryWrite(chunk))
-                _logger.LogWarning("Dropped {Bytes} bytes — channel is full or completed", read);
+            HandleChunk(writer, buffer, read);
         }
 
         await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
@@ -210,6 +203,22 @@ public sealed class FfmpegAudioSource : IAudioSource, IDisposable
         // server) — worth trying the fallback. A clean exit or a long session
         // counts as "we captured audio".
         return process.ExitCode == 0 || started.ElapsedMilliseconds >= BackendStartupGraceMs;
+    }
+
+    /// <summary>
+    /// Copies one capture read into a right-sized chunk, feeds this stream's
+    /// level tracker and writes it to the channel. Test seam for the feed.
+    /// </summary>
+    internal void HandleChunk(ChannelWriter<byte[]> writer, byte[] buffer, int count)
+    {
+        var chunk = new byte[count];
+        Buffer.BlockCopy(buffer, 0, chunk, 0, count);
+        _levelMonitor?.Update(chunk);
+
+        // TryWrite keeps the capture thread non-blocking, matching the
+        // behaviour when the channel is full.
+        if (!writer.TryWrite(chunk))
+            _logger.LogWarning("Dropped {Bytes} bytes — channel is full or completed", count);
     }
 
     private async Task LogStderrAsync(Process process)

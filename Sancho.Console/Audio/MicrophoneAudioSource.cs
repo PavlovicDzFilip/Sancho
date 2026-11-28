@@ -16,11 +16,11 @@ public sealed class MicrophoneAudioSource : IAudioSource, IDisposable
     private const int SampleRate = 24000;
     private readonly ILogger<MicrophoneAudioSource> _logger;
     private readonly Display _display;
-    private readonly MicLevelMonitor _micMonitor;
+    private readonly AudioLevelMonitor _micMonitor;
     private WaveInEvent? _waveIn;
 
     public MicrophoneAudioSource(int deviceNumber, string deviceName,
-        ILogger<MicrophoneAudioSource> logger, Display display, MicLevelMonitor micMonitor)
+        ILogger<MicrophoneAudioSource> logger, Display display, AudioLevelMonitor micMonitor)
     {
         _deviceNumber = deviceNumber;
         _deviceName = deviceName;

@@ -1,13 +1,15 @@
 namespace Sancho.Console.Audio;
 
 /// <summary>
-/// Tracks the live microphone signal level, fed by the capture sources once
-/// per PCM chunk. Thread-safe: sources call <see cref="Update"/> from their
-/// capture threads, the UI reads <see cref="Level"/>/<see cref="IsSilent"/>
-/// from the render loop. Catches every cause of silence (muted switch, wrong
-/// device, unplugged) regardless of platform.
+/// Tracks one capture stream's live signal level, fed by that stream's
+/// capture source once per PCM chunk. Thread-safe: sources call
+/// <see cref="Update"/> from their capture threads, the UI reads
+/// <see cref="Level"/>/<see cref="IsSilent"/> from the render loop. Catches
+/// every cause of silence (muted switch, wrong device, unplugged) regardless
+/// of platform; microphone-only interpretation (clipping/mute warnings) lives
+/// at the caller.
 /// </summary>
-public sealed class MicLevelMonitor
+public sealed class AudioLevelMonitor
 {
     /// <summary>Peak below this counts as silence (about -48 dBFS).</summary>
     private const double SilenceThreshold = 0.004;
@@ -39,7 +41,7 @@ public sealed class MicLevelMonitor
     private int _seenSignal;
 
     /// <summary>Allows tests to inject a fake clock; defaults to the system tick counter.</summary>
-    public MicLevelMonitor(Func<long>? clock = null)
+    public AudioLevelMonitor(Func<long>? clock = null)
     {
         _clock = clock ?? (() => Environment.TickCount64);
     }

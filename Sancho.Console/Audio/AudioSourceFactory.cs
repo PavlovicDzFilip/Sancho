@@ -13,7 +13,7 @@ namespace Sancho.Console.Audio;
 public sealed class AudioSourceFactory(
     ILoggerFactory loggerFactory,
     Display display,
-    MicLevelMonitor micMonitor)
+    AudioLevelMonitor micMonitor)
 {
     public IAudioSource Create()
     {
@@ -32,17 +32,18 @@ public sealed class AudioSourceFactory(
     /// meeting participants), using WASAPI on Windows or the default output's
     /// PulseAudio/PipeWire monitor on Linux.
     /// </summary>
-    public IAudioSource CreateLoopback()
+    public IAudioSource CreateLoopback(AudioLevelMonitor levelMonitor)
     {
         if (OperatingSystem.IsWindows())
-            return new LoopbackAudioSource(loggerFactory.CreateLogger<LoopbackAudioSource>(), display);
+            return new LoopbackAudioSource(
+                loggerFactory.CreateLogger<LoopbackAudioSource>(), display, levelMonitor);
 
         if (OperatingSystem.IsLinux())
         {
             var monitor = LinuxLoopbackDevices.ResolveDefaultSinkMonitor();
-            return new FfmpegAudioSource($"System output: {monitor}",
+            return new FfmpegAudioSource($"🔊 System output: {monitor}",
                 ["-f", "pulse", "-i", monitor], fallbackInputArgs: null,
-                loggerFactory.CreateLogger<FfmpegAudioSource>(), display, micMonitor: null);
+                loggerFactory.CreateLogger<FfmpegAudioSource>(), display, levelMonitor: levelMonitor);
         }
 
         throw new PlatformNotSupportedException(
@@ -90,7 +91,7 @@ public sealed class AudioSourceFactory(
         var devices = FfmpegDevices.ListAvFoundationAudioDevices();
         var device = PickDevice(devices);
         return new FfmpegAudioSource(
-            $"Using device [{device.Index}]: {device.Name}",
+            $"🎤 Using device [{device.Index}]: {device.Name}",
             ["-f", "avfoundation", "-i", $":{device.Index}"],
             fallbackInputArgs: null,
             loggerFactory.CreateLogger<FfmpegAudioSource>(),
@@ -108,7 +109,7 @@ public sealed class AudioSourceFactory(
             return AnsiConsole.Prompt(prompt);
         });
         return new FfmpegAudioSource(
-            choice.Description, choice.InputArguments, choice.FallbackArguments,
+            $"🎤 {choice.Description}", choice.InputArguments, choice.FallbackArguments,
             loggerFactory.CreateLogger<FfmpegAudioSource>(),
             display, micMonitor);
     }

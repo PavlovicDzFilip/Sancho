@@ -233,7 +233,7 @@ public sealed class LocalTranscriptionService(
                     if (vad.IsSpeechDetected() && !hadSpeech)
                     {
                         hadSpeech = true;
-                        events.TryWrite(new TranscriptionEvent.SpeechDetected());
+                        events.TryWrite(new TranscriptionEvent.SpeechDetected(isMic));
                     }
 
                     DecodeReadySegments(vad, recognizer, pending, events, ref hadSpeech, isMic);
@@ -272,7 +272,7 @@ public sealed class LocalTranscriptionService(
             if (segment.Samples.Length < VadSampleRate / 2 || !hadSpeech)
                 continue; // shorter than 500 ms of speech: noise, not an utterance
 
-            events.TryWrite(new TranscriptionEvent.Decoding());
+            events.TryWrite(new TranscriptionEvent.Decoding(isMic));
 
             string transcript;
             float[] decodedAudio;
@@ -315,7 +315,7 @@ public sealed class LocalTranscriptionService(
             {
                 logger.LogDebug(
                     "Dropped transcript candidate ({Reason}): {Text}", Reason, Text);
-                return new TranscriptionEvent.CandidateDropped();
+                return new TranscriptionEvent.CandidateDropped(isMic);
             }
         }
 

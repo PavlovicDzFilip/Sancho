@@ -23,9 +23,18 @@ public sealed class Display : IDisposable
         public static readonly HistoryColor Error = new("\e[1;31m"); // bold red — fatal failures
         public static readonly HistoryColor Ok = new("\e[32m");       // green — healthy state
         public static readonly HistoryColor Warn = new("\e[33m");     // yellow — transient issues
+        public static readonly HistoryColor Me = new("\e[36m");       // cyan — the user's microphone
+        public static readonly HistoryColor Others = new("\e[35m");   // magenta — system output
         public string Ansi { get; }
         private HistoryColor(string ansi) => Ansi = ansi;
     }
+
+    /// <summary>
+    /// One queued transcript line plus the speaker styling to render it with.
+    /// <see cref="Color"/> is <c>null</c> outside meeting mode and whenever the
+    /// output path is plain, in which case the line renders uncoloured.
+    /// </summary>
+    public readonly record struct TranscriptLine(string Text, HistoryColor? Color = null);
 
     public Display()
     {
@@ -38,6 +47,9 @@ public sealed class Display : IDisposable
 
     /// <summary>True when stdout is redirected — no usable console to pin the TUI to.</summary>
     private static bool Redirected => System.Console.IsOutputRedirected;
+
+    /// <summary>True when stdout is redirected (test seam for the plain-output paths).</summary>
+    internal static bool IsOutputRedirected => Redirected;
 
     public void Start()
     {
@@ -169,13 +181,16 @@ public sealed class Display : IDisposable
 
         /// <summary>The hint last passed to <see cref="Set"/> (test seam; no rendering side effects).</summary>
         internal string? LastHint => _lastHint;
+
+        /// <summary>The status text last passed to <see cref="SetStatus"/> (test seam; no rendering side effects).</summary>
+        internal string? LastStatus => _statusText;
         /// <param name="hint">
         /// Fallback line drawn on the bottom content row when there is no
         /// queued text or live delta — the "start talking" cue sits exactly
         /// where the next transcribed sentence will appear.
         /// </param>
         public void Set(
-            IReadOnlyList<string> queued,
+            IReadOnlyList<TranscriptLine> queued,
             string? currentDelta,
             string? hint = null,
             HistoryColor? hintColor = null)
@@ -188,8 +203,10 @@ public sealed class Display : IDisposable
                 if (Redirected)
                 {
                     // No console to pin the panel to — fall back to plain lines.
+                    // Colour is deliberately dropped: redirected output stays a
+                    // single plain labelled line per utterance.
                     foreach (var q in queued)
-                        System.Console.WriteLine($"  ⏳ {q}");
+                        System.Console.WriteLine($"  ⏳ {q.Text}");
                     if (currentDelta is { Length: > 0 })
                         System.Console.WriteLine($"  ▶ {currentDelta}");
                     return;
@@ -211,18 +228,7 @@ public sealed class Display : IDisposable
                 var (left, top) = SaveCursorPosition();
 
                 // Build wrapped content lines
-                var lines = new List<string>();
-                foreach (var q in queued)
-                    lines.AddRange(Wrap($"  ⏳ {q}", width));
-                if (currentDelta is { Length: > 0 })
-                    lines.AddRange(Wrap($"  ▶ {currentDelta}", width));
-                else if (lines.Count == 0 && hint is { Length: > 0 })
-                {
-                    // The hint replaces itself in place: once a delta or
-                    // sentence lands, the same bottom row holds real text.
-                    lines.AddRange(Wrap(
-                        FormatLine($"  {hint}", hintColor ?? HistoryColor.Dim), width));
-                }
+                var lines = ComposeContent(queued, currentDelta, hint, hintColor, width);
 
                 // Panel layout: content rows at the bottom, the plain
                 // separator bar above them, the status row at the top
@@ -305,7 +311,41 @@ public sealed class Display : IDisposable
 
         public void Clear()
         {
-            Set(Array.Empty<string>(), null);
+            Set(Array.Empty<TranscriptLine>(), null);
+        }
+
+        /// <summary>
+        /// Builds the fully formatted interactive content rows: each queued line
+        /// wrapped and then coloured, then the live delta, or the hint when
+        /// nothing else is present. Pure seam — no console access, so tests can
+        /// assert the coloured frame while stdout is redirected.
+        /// </summary>
+        internal static IReadOnlyList<string> ComposeContent(
+            IReadOnlyList<TranscriptLine> queued,
+            string? currentDelta,
+            string? hint,
+            HistoryColor? hintColor,
+            int width)
+        {
+            var lines = new List<string>();
+            foreach (var q in queued)
+            {
+                foreach (var row in Wrap($"  ⏳ {q.Text}", width))
+                    lines.Add(q.Color is null ? row : FormatLine(row, q.Color));
+            }
+
+            if (currentDelta is { Length: > 0 })
+                lines.AddRange(Wrap($"  ▶ {currentDelta}", width));
+            else if (lines.Count == 0 && hint is { Length: > 0 })
+            {
+                // The hint replaces itself in place: once a delta or sentence
+                // lands, the same bottom row holds real text. Format before
+                // wrapping, exactly as the non-meeting path always has.
+                lines.AddRange(Wrap(
+                    FormatLine($"  {hint}", hintColor ?? HistoryColor.Dim), width));
+            }
+
+            return lines;
         }
 
         private static List<string> Wrap(string text, int width)

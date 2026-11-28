@@ -3,7 +3,7 @@ using Xunit;
 
 namespace Sancho.Tests;
 
-public class MicLevelMonitorTests
+public class AudioLevelMonitorTests
 {
     private static byte[] SilenceChunk() => new byte[2400 * 2]; // 100 ms of zeros
 
@@ -19,10 +19,10 @@ public class MicLevelMonitorTests
         return chunk;
     }
 
-    private static (MicLevelMonitor Monitor, Action<long> Advance) FakeClock()
+    private static (AudioLevelMonitor Monitor, Action<long> Advance) FakeClock()
     {
         long t = 0;
-        var monitor = new MicLevelMonitor(() => t);
+        var monitor = new AudioLevelMonitor(() => t);
         return (monitor, delta => t += delta);
     }
 
@@ -55,7 +55,7 @@ public class MicLevelMonitorTests
     [Fact]
     public void HasSeenSignal_LatchesForever()
     {
-        var m = new MicLevelMonitor(() => 0);
+        var m = new AudioLevelMonitor(() => 0);
 
         Assert.False(m.HasSeenSignal);
         m.Update(SignalChunk(short.MaxValue));
@@ -156,7 +156,7 @@ public class MicLevelMonitorTests
     [Fact]
     public void Level_DecaysAfterPeak()
     {
-        var m = new MicLevelMonitor(() => 0);
+        var m = new AudioLevelMonitor(() => 0);
 
         m.Update(SignalChunk(short.MaxValue));
         var peak = m.Level;

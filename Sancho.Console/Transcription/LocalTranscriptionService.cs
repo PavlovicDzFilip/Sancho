@@ -286,25 +286,32 @@ public sealed class LocalTranscriptionService(
 
             // The gate is pure and runs outside the decode lock so meeting
             // mode's other stream can decode while this candidate is judged.
-            var candidate = DecideCandidate(transcript, decodedAudio);
-            if (candidate.Rejection is { } rejection)
+            switch (DecideCandidate(transcript, decodedAudio))
             {
-                logger.LogDebug(
-                    "Dropped transcript candidate ({Reason}): {Text}", rejection, candidate.Text);
-                events.TryWrite(new TranscriptionEvent.CandidateDropped());
-            }
-            else
-            {
-                events.TryWrite(new TranscriptionEvent.Completed(candidate.Text, isMic));
+                case TranscriptCandidate.Accepted accepted:
+                    events.TryWrite(new TranscriptionEvent.Completed(accepted.Text, isMic));
+                    break;
+
+                case TranscriptCandidate.Rejected rejected:
+                    logger.LogDebug(
+                        "Dropped transcript candidate ({Reason}): {Text}",
+                        rejected.Reason, rejected.Text);
+                    events.TryWrite(new TranscriptionEvent.CandidateDropped());
+                    break;
             }
         }
     }
 
-    /// <summary>The gate's verdict for one decoded candidate (trimmed text + typed reasons).</summary>
-    internal readonly record struct TranscriptCandidate(
-        string Text, SpeechEvidenceRejection? AudioRejection, string? TextRejection)
+    /// <summary>The gate's verdict for one decoded candidate (trimmed text + typed reason).</summary>
+    internal abstract record TranscriptCandidate
     {
-        internal string? Rejection => AudioRejection?.ToString() ?? TextRejection;
+        private TranscriptCandidate() { }
+
+        /// <summary>A transcript to emit; <see cref="Text"/> is trimmed.</summary>
+        internal sealed record Accepted(string Text) : TranscriptCandidate;
+
+        /// <summary>A transcript to drop; <see cref="Text"/> is trimmed.</summary>
+        internal sealed record Rejected(string Text, CandidateRejection Reason) : TranscriptCandidate;
     }
 
     /// <summary>
@@ -315,12 +322,13 @@ public sealed class LocalTranscriptionService(
     internal static TranscriptCandidate DecideCandidate(string text, ReadOnlySpan<float> decoded16k)
     {
         var trimmed = text.Trim();
-        var evidence = SpeechEvidenceGate.Evaluate(decoded16k);
-        var textRejection =
-            string.IsNullOrWhiteSpace(trimmed) ? "empty"
-            : IsNoiseTranscript(trimmed) ? "noise-transcript"
-            : null;
-        return new TranscriptCandidate(trimmed, evidence.Rejection, textRejection);
+        if (SpeechEvidenceGate.Evaluate(decoded16k) is SpeechEvidence.Rejected audio)
+            return new TranscriptCandidate.Rejected(trimmed, audio.Reason);
+        if (string.IsNullOrWhiteSpace(trimmed))
+            return new TranscriptCandidate.Rejected(trimmed, CandidateRejection.EmptyText);
+        if (IsNoiseTranscript(trimmed))
+            return new TranscriptCandidate.Rejected(trimmed, CandidateRejection.NoiseTranscript);
+        return new TranscriptCandidate.Accepted(trimmed);
     }
 
     /// <summary>

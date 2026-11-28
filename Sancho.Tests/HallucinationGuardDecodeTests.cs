@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Sancho.Console.Config;
 using Sancho.Console.Transcription;
 using Xunit;
+using TranscriptCandidate = Sancho.Console.Transcription.LocalTranscriptionService.TranscriptCandidate;
 
 namespace Sancho.Tests;
 
@@ -35,9 +36,10 @@ public class HallucinationGuardDecodeTests
         Assert.True(events.Decoding >= 1, "the room tone must trip the VAD (non-vacuous)");
         Assert.Equal(events.Decoding, events.Dropped);
 
-        var seam = LocalTranscriptionService.DecideCandidate(
-            "Thank you.", LocalTranscriptionService.ResampleTo16k(SyntheticAudio.ToFloats(roomTone)));
-        Assert.NotNull(seam.AudioRejection);
+        var seam = Assert.IsType<TranscriptCandidate.Rejected>(
+            LocalTranscriptionService.DecideCandidate(
+                "Thank you.", LocalTranscriptionService.ResampleTo16k(SyntheticAudio.ToFloats(roomTone))));
+        Assert.Equal(CandidateRejection.TooQuiet, seam.Reason);
     }
 
     [Fact]
@@ -51,9 +53,10 @@ public class HallucinationGuardDecodeTests
         var events = await RunAsync(model, zeros, TestContext.Current.CancellationToken);
 
         Assert.Equal(0, events.Completed);
-        var seam = LocalTranscriptionService.DecideCandidate(
-            "Thank you.", LocalTranscriptionService.ResampleTo16k(SyntheticAudio.ToFloats(zeros)));
-        Assert.NotNull(seam.AudioRejection);
+        var seam = Assert.IsType<TranscriptCandidate.Rejected>(
+            LocalTranscriptionService.DecideCandidate(
+                "Thank you.", LocalTranscriptionService.ResampleTo16k(SyntheticAudio.ToFloats(zeros))));
+        Assert.Equal(CandidateRejection.TooQuiet, seam.Reason);
     }
 
     [Fact]
@@ -69,9 +72,10 @@ public class HallucinationGuardDecodeTests
         Assert.Equal(0, events.Completed);
         Assert.True(events.Decoding == 0 || events.Dropped == events.Decoding);
 
-        var seam = LocalTranscriptionService.DecideCandidate(
-            "Thank you.", LocalTranscriptionService.ResampleTo16k(SyntheticAudio.ToFloats(noise)));
-        Assert.Equal(SpeechEvidenceRejection.TooQuiet, seam.AudioRejection);
+        var seam = Assert.IsType<TranscriptCandidate.Rejected>(
+            LocalTranscriptionService.DecideCandidate(
+                "Thank you.", LocalTranscriptionService.ResampleTo16k(SyntheticAudio.ToFloats(noise))));
+        Assert.Equal(CandidateRejection.TooQuiet, seam.Reason);
     }
 
     [Fact]

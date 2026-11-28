@@ -15,54 +15,46 @@ public class SpeechEvidenceGateTests
     [Fact]
     public void DigitalSilence_IsRejectedAsTooQuiet()
     {
-        var evidence = SpeechEvidenceGate.Evaluate(new float[Rate * 2]);
-
-        Assert.Equal(SpeechEvidenceRejection.TooQuiet, evidence.Rejection);
+        Assert.Equal(CandidateRejection.TooQuiet, RejectionOf(new float[Rate * 2]));
     }
 
     [Fact]
     public void WhiteNoiseAtMinus50Dbfs_IsRejectedAsTooQuiet()
     {
-        var evidence = SpeechEvidenceGate.Evaluate(
-            SyntheticAudio.ToFloats(SyntheticAudio.WhiteNoise(Rate, 3, -50, 3)));
-
-        Assert.Equal(SpeechEvidenceRejection.TooQuiet, evidence.Rejection);
+        Assert.Equal(
+            CandidateRejection.TooQuiet,
+            RejectionOf(SyntheticAudio.ToFloats(SyntheticAudio.WhiteNoise(Rate, 3, -50, 3))));
     }
 
     [Fact]
     public void LowRoomTone_IsRejectedAsTooQuiet()
     {
-        var evidence = SpeechEvidenceGate.Evaluate(
-            SyntheticAudio.ToFloats(SyntheticAudio.RoomTone(
-                Rate, 3, -50, 3, lowPassHz: 120, hissDbfs: -70)));
-
-        Assert.Equal(SpeechEvidenceRejection.TooQuiet, evidence.Rejection);
+        Assert.Equal(
+            CandidateRejection.TooQuiet,
+            RejectionOf(SyntheticAudio.ToFloats(SyntheticAudio.RoomTone(
+                Rate, 3, -50, 3, lowPassHz: 120, hissDbfs: -70))));
     }
 
     [Fact]
     public void SteadyHumAtMinus50Dbfs_IsRejectedAsTooQuiet()
     {
-        var evidence = SpeechEvidenceGate.Evaluate(
-            SyntheticAudio.ToFloats(SyntheticAudio.Hum(Rate, 3, 240, 6, -50)));
-
-        Assert.Equal(SpeechEvidenceRejection.TooQuiet, evidence.Rejection);
+        Assert.Equal(
+            CandidateRejection.TooQuiet,
+            RejectionOf(SyntheticAudio.ToFloats(SyntheticAudio.Hum(Rate, 3, 240, 6, -50))));
     }
 
     [Fact]
     public void SteadyToneAtMinus50Dbfs_IsRejectedAsTooQuiet()
     {
-        var evidence = SpeechEvidenceGate.Evaluate(
-            SyntheticAudio.ToFloats(SyntheticAudio.PureTone(Rate, 3, 300, -50)));
-
-        Assert.Equal(SpeechEvidenceRejection.TooQuiet, evidence.Rejection);
+        Assert.Equal(
+            CandidateRejection.TooQuiet,
+            RejectionOf(SyntheticAudio.ToFloats(SyntheticAudio.PureTone(Rate, 3, 300, -50))));
     }
 
     [Fact]
     public void SpeechLikeSignal_IsAccepted()
     {
-        var samples = SyntheticAudio.ToFloats(SyntheticAudio.SpeechLike(Rate, 3, 220, 2.0));
-
-        Assert.True(SpeechEvidenceGate.Evaluate(samples).Accepted);
+        AssertAccepted(SyntheticAudio.ToFloats(SyntheticAudio.SpeechLike(Rate, 3, 220, 2.0)));
     }
 
     [Fact]
@@ -73,7 +65,7 @@ public class SpeechEvidenceGateTests
         var samples = SyntheticAudio.ToFloats(SyntheticAudio.SpeechLike(Rate, 3, 220, 2.0));
         var quiet = SyntheticAudio.Attenuate(samples, 20);
 
-        Assert.True(SpeechEvidenceGate.Evaluate(quiet).Accepted);
+        AssertAccepted(quiet);
     }
 
     [Theory]
@@ -84,7 +76,7 @@ public class SpeechEvidenceGateTests
     [InlineData(350)]
     public void ShortWordAtMinus40Dbfs_IsAccepted(int milliseconds)
     {
-        Assert.True(SpeechEvidenceGate.Evaluate(Word(milliseconds, -40)).Accepted);
+        AssertAccepted(Word(milliseconds, -40));
     }
 
     [Fact]
@@ -92,17 +84,13 @@ public class SpeechEvidenceGateTests
     {
         // 10 s of digital silence with one 120 ms word at -40 dBFS: the loudest
         // frame is what matters, so the word is never averaged away.
-        var word = Word(120, -40, bufferMilliseconds: 10000);
-
-        Assert.True(SpeechEvidenceGate.Evaluate(word).Accepted);
+        AssertAccepted(Word(120, -40, bufferMilliseconds: 10000));
     }
 
     [Fact]
     public void WordBelowThreshold_IsRejectedAsTooQuiet()
     {
-        Assert.Equal(
-            SpeechEvidenceRejection.TooQuiet,
-            SpeechEvidenceGate.Evaluate(Word(120, -50)).Rejection);
+        Assert.Equal(CandidateRejection.TooQuiet, RejectionOf(Word(120, -50)));
     }
 
     [Fact]
@@ -110,10 +98,7 @@ public class SpeechEvidenceGateTests
     {
         // A level threshold cannot distinguish a loud tone from speech. The
         // accepted residual is recorded in ADR-0006.
-        var evidence = SpeechEvidenceGate.Evaluate(
-            SyntheticAudio.ToFloats(SyntheticAudio.PureTone(Rate, 3, 300, -25)));
-
-        Assert.True(evidence.Accepted);
+        AssertAccepted(SyntheticAudio.ToFloats(SyntheticAudio.PureTone(Rate, 3, 300, -25)));
     }
 
     [Fact]
@@ -122,34 +107,32 @@ public class SpeechEvidenceGateTests
         var samples = SyntheticAudio.ToFloats(SyntheticAudio.SpeechLike(Rate, 3, 220, 2.0));
 
         Assert.Equal(
-            SpeechEvidenceGate.Evaluate(samples).Rejection,
-            SpeechEvidenceGate.Evaluate(samples).Rejection);
+            SpeechEvidenceGate.Evaluate(samples),
+            SpeechEvidenceGate.Evaluate(samples));
     }
 
     [Fact]
     public void EmptyAndSubFrameSpans_AreRejectedWithoutThrowing()
     {
-        Assert.Equal(
-            SpeechEvidenceRejection.TooShort,
-            SpeechEvidenceGate.Evaluate(ReadOnlySpan<float>.Empty).Rejection);
-        Assert.Equal(
-            SpeechEvidenceRejection.TooShort,
-            SpeechEvidenceGate.Evaluate(new float[399]).Rejection);
+        Assert.Equal(CandidateRejection.TooShort, RejectionOf(ReadOnlySpan<float>.Empty));
+        Assert.Equal(CandidateRejection.TooShort, RejectionOf(new float[399]));
     }
 
     [Fact]
     public void ZeroAndNaNInput_HaveNoUnexpectedAcceptance()
     {
-        Assert.Equal(
-            SpeechEvidenceRejection.TooQuiet,
-            SpeechEvidenceGate.Evaluate(new float[Rate]).Rejection);
+        Assert.Equal(CandidateRejection.TooQuiet, RejectionOf(new float[Rate]));
 
         var nan = new float[Rate];
         nan[Rate / 2] = float.NaN;
-        Assert.Equal(
-            SpeechEvidenceRejection.TooQuiet,
-            SpeechEvidenceGate.Evaluate(nan).Rejection);
+        Assert.Equal(CandidateRejection.TooQuiet, RejectionOf(nan));
     }
+
+    private static void AssertAccepted(ReadOnlySpan<float> samples)
+        => Assert.IsType<SpeechEvidence.Accepted>(SpeechEvidenceGate.Evaluate(samples));
+
+    private static CandidateRejection RejectionOf(ReadOnlySpan<float> samples)
+        => Assert.IsType<SpeechEvidence.Rejected>(SpeechEvidenceGate.Evaluate(samples)).Reason;
 
     /// <summary>
     /// A deterministic vowel-like burst of <paramref name="milliseconds"/> at the

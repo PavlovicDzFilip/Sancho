@@ -1,16 +1,31 @@
 namespace Sancho.Console.Transcription;
 
-/// <summary>Why a decoded candidate was rejected.</summary>
-internal enum SpeechEvidenceRejection
+/// <summary>Why a transcript candidate was rejected.</summary>
+internal enum CandidateRejection
 {
+    /// <summary>The decoded buffer was shorter than one 25 ms frame.</summary>
     TooShort,
+
+    /// <summary>No 25 ms frame reached <see cref="SpeechEvidenceGate.MinFrameLevelDb"/>.</summary>
     TooQuiet,
+
+    /// <summary>The transcript was empty or whitespace after trimming.</summary>
+    EmptyText,
+
+    /// <summary>The transcript was a whisper hallucination ("[SILENCE]", punctuation).</summary>
+    NoiseTranscript,
 }
 
 /// <summary>The gate's verdict for one decoded 16 kHz buffer.</summary>
-internal readonly record struct SpeechEvidence(SpeechEvidenceRejection? Rejection)
+internal abstract record SpeechEvidence
 {
-    internal bool Accepted => Rejection is null;
+    private SpeechEvidence() { }
+
+    /// <summary>The buffer contains speech: a 25 ms frame reached the threshold.</summary>
+    internal sealed record Accepted : SpeechEvidence;
+
+    /// <summary>The buffer contains no speech; <see cref="Reason"/> says why.</summary>
+    internal sealed record Rejected(CandidateRejection Reason) : SpeechEvidence;
 }
 
 /// <summary>
@@ -39,7 +54,7 @@ internal static class SpeechEvidenceGate
     internal static SpeechEvidence Evaluate(ReadOnlySpan<float> samples16k)
     {
         if (samples16k.Length < FrameSamples)
-            return Reject(SpeechEvidenceRejection.TooShort);
+            return new SpeechEvidence.Rejected(CandidateRejection.TooShort);
 
         var loudest = double.NegativeInfinity;
         for (var start = 0; start + FrameSamples <= samples16k.Length; start += HopSamples)
@@ -55,9 +70,7 @@ internal static class SpeechEvidenceGate
         }
 
         return double.IsFinite(loudest) && loudest >= MinFrameLevelDb
-            ? new SpeechEvidence(null)
-            : Reject(SpeechEvidenceRejection.TooQuiet);
+            ? new SpeechEvidence.Accepted()
+            : new SpeechEvidence.Rejected(CandidateRejection.TooQuiet);
     }
-
-    private static SpeechEvidence Reject(SpeechEvidenceRejection rejection) => new(rejection);
 }

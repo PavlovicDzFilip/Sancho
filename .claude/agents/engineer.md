@@ -31,6 +31,14 @@ Before committing, run the `simplify` skill on the full diff (`git diff <base>`)
 
 Apply the safe findings (dead code, unused helpers/types, duplicate logic, one-use wrappers) and re-run build and tests. If a finding is not applied, say which and why in the report. Simplification must preserve the spec's behaviour — never invent a simpler requirement.
 
+### State modelling — make invalid states unrepresentable
+
+A type must not use nullable or optional members to encode mutually exclusive variants. When a value has distinct outcomes and a field is meaningful only for one of them, model each outcome as its own subtype (closed union of sealed cases, or distinct result types), so every instance carries only valid data. `null` is reserved for genuinely absent values, not for "this field belongs to the other branch".
+
+Flag and fix: two or more nullable members that can disagree; a nullable member that is non-null only when another flag is set; a `bool` plus nullable payload pair (`ok` + `string? error`); a record whose invariants depend on which fields happen to be populated; a free-form `string` reason where the reason itself has known variants.
+
+Remedy: split into subtypes (e.g. `Accepted(text)` / `Rejected(text, reason)`), return the union, and make callers pattern-match. Do not add a factory, visitor or DI layer just to model two cases.
+
 ## Hard rules
 
 - **No scope creep.** No unplanned refactors, renames, dependency additions, formatting sweeps or "while I'm here" fixes. If the plan is wrong or blocked, stop and report — the architect revises, you do not improvise.

@@ -61,6 +61,8 @@ Before planning a structural change — a new component, a moved responsibility,
 - **One responsibility per component.** If the one-sentence description needs "and", split the component. No `Manager`, `Helper`, `Utils` or `Processor` grab-bags.
 - **No mixed concerns.** Capture, transcription, agent integration, CLI, config and logging stay in their own layers. New behaviour goes in the layer that owns the concern; it does not reach into another.
 - **KISS.** The fewest components that satisfy the spec. No speculative interfaces, no extension points with one implementation, no layering without a caller that needs it.
+- **Every abstraction must earn its place.** If an existing type or function can do the job, use it. No interface with one implementation, no wrapper that only forwards, no config for a value that never changes, no extension point without a second caller. When in doubt, plan the smaller shape and say why in the summary.
+- **Name for the domain behaviour, not the trigger or technology.** `PauseController`, not `F2Handler`; `MeetingCapture`, not `WASAPISource`. Technical names belong only at the adapter that truly binds the technology.
 - **Follow existing patterns first.** Reuse `IAudioSource`, `AgentService`, `SanchoPaths`/`ConfigStore`, the source-generated JSON context and the existing DI wiring before inventing anything.
 - **Cross-platform.** Windows-only code is allowed only inside the existing NAudio exception, and shell tooling comes in `.ps1` + `.sh` pairs.
 - **CLAUDE.md is binding.** `ILogger<T>` only (never Console), System.CommandLine for parsing, usage errors exit 2, offline-only.

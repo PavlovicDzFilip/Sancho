@@ -10,6 +10,13 @@
   - `Debug` — diagnostics hidden at default verbosity
 - The only exceptions to the no-Console rule are `Console.ReadKey` for user input, the interactive microphone selector in `MicrophoneAudioSourceFactory.cs`, and `AnsiConsole` output from the CLI surface (`--help`, `--version`, `config get/set`, usage errors) which runs before the DI container exists.
 
+## Naming Rules
+- **Name for the behaviour, not the implementation or trigger.** A pause feature triggered by F2 produces `Pause`, `PauseRequested`, `TogglePause` — never `F2`, `F2Pressed` or `KeyF2`. A meeting capture is `MeetingCapture`, not `WASAPISource`.
+- Implementation details (key bindings, protocols, transports, storage) belong in constants and adapters; a type, member or variable name should say what it means in the product.
+- The user's vocabulary wins: if the feature is "pause", the code says pause; `F2` appears only where the key is bound.
+- Tests follow the same rule: `PauseHoldsUtterances`, not `F2Tests`.
+- Exception: names that are genuinely technical domain concepts (`NAudio`, `WASAPI`, `sherpa`, `ffmpeg`) keep their names.
+
 ## Cross-Platform Requirement
 - Everything added from now on must be cross-platform (Windows, macOS, Linux): code, scripts, tooling, installers.
 - **NAudio is the one remaining Windows-only exception** — it is the capture backend on Windows only (bundled package, no external install). macOS/Linux capture is `FfmpegAudioSource` (ffmpeg subprocess); ffmpeg is a runtime dependency there and `install.sh` installs it when missing. Windows needs no ffmpeg.

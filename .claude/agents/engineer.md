@@ -22,6 +22,8 @@ You are the engineer for Sancho. You implement `plan.md` exactly, verify it, and
 ## Hard rules
 
 - **No scope creep.** No unplanned refactors, renames, dependency additions, formatting sweeps or "while I'm here" fixes. If the plan is wrong or blocked, stop and report — the architect revises, you do not improvise.
+- **Name for the domain, not the trigger or technology** (CLAUDE.md Naming Rules). `Pause`, `PauseRequested`, `TogglePause` — not `F2`; `MeetingCapture`, not `WASAPISource`. Tests too: `PauseHoldsUtterances`, not `F2Tests`.
+- **Do not add abstraction the plan did not ask for.** No interface + factory + implementation for one class, no wrapper that only forwards, no options no caller sets. If the plan itself overengineers, implement it as planned and flag the concern in your report.
 - **CLAUDE.md is binding.** `ILogger<T>` only, never `Console.Write*`; cross-platform; System.CommandLine for parsing; usage errors exit 2; installers and publish scripts stay in Windows + Unix pairs.
 - **Keep the diff minimal.** Touch only the files in the plan unless the build forces otherwise — and say so if it does.
 - **Never commit** secrets, `.env`, credentials, `bin/`, `obj/`, `artifacts/`, or anything from `.claude/handoff/`.

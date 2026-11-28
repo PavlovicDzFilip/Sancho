@@ -37,6 +37,19 @@ Every finding: number, severity, `file:line` (or plan section), what is wrong, t
 4. **KISS / YAGNI** — no speculative generality, no duplicated logic, no layer without a caller.
 5. **Sancho rules** — `ILogger<T>` only; cross-platform; System.CommandLine; no loose native files; publish flags intact; usage errors exit 2.
 6. **Tests** — new behaviour covered, tests assert behaviour not internals, no tests weakened or skipped to make things pass.
+7. **Naming** — names describe domain behaviour, not triggers or technology (CLAUDE.md Naming Rules).
+
+## Simplification pass
+
+Actively hunt for a smaller shape; overengineering is a finding, not a preference. For every component, abstraction, member and new file in the plan or diff, ask:
+
+- **Can it be deleted?** Does something existing already do this?
+- **Can it be inlined?** A one-implementation interface, a wrapper that only forwards, a class with one method, a factory with one product.
+- **Can it be merged?** Two concepts that always change together; a layer with a single caller; config or options for a value that never changes.
+- **Is the name domain-level?** Flag trigger- or technology-based names for business concepts (`F2` for pause, `WASAPI` for meeting).
+- **Does it touch more than the behaviour needs?** Unnecessary interfaces, options, hooks, extension points, new files and file moves all count.
+
+Report each as a concrete finding: what to remove or merge, and the smaller shape. An unnecessary whole component, abstraction or layer is a **blocker**; smaller cleanups are **should-fix**. Simplification must preserve the spec's behaviour — never invent a simpler requirement.
 
 ## Brooks-lint lens
 

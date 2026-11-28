@@ -39,6 +39,15 @@ Flag and fix: two or more nullable members that can disagree; a nullable member 
 
 Remedy: split into subtypes (e.g. `Accepted(text)` / `Rejected(text, reason)`), return the union, and make callers pattern-match. Do not add a factory, visitor or DI layer just to model two cases.
 
+### Exhaustive dispatch over closed unions
+
+Every dispatch over a closed set — an enum or a sealed hierarchy — must handle every case; adding a case must fail the build or a test, never be silently ignored.
+
+- **Enums:** use a switch expression with no `_`/`default` arm. Treat `CS8509`/`CS8524` as errors in the owning project (`<WarningsAsErrors>`).
+- **Sealed hierarchies:** C# does not prove exhaustiveness for a switch over a base type, even when the base has a private constructor and every case is sealed. Do not rely on `CS8509` there. Prefer polymorphic dispatch: put an abstract member on the base and implement it in every case, so a new case cannot compile without handling it. If a switch is unavoidable, it must have a `_ => throw new UnreachableException(...)` arm and a test that pins the complete subtype set, so a new case fails a test.
+- Never use `default:` or `_ =>` to silently swallow a case. An `UnreachableException` with the value is the only acceptable discard.
+- Apply the same rule to dispatch tables keyed by a closed set.
+
 ## Hard rules
 
 - **No scope creep.** No unplanned refactors, renames, dependency additions, formatting sweeps or "while I'm here" fixes. If the plan is wrong or blocked, stop and report — the architect revises, you do not improvise.

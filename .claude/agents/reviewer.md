@@ -63,6 +63,15 @@ Remedy: split into subtypes (e.g. `Accepted(text)` / `Rejected(text, reason)`), 
 
 Severity: **blocker** for a new or changed type with a reachable invalid state; **should-fix** for pre-existing code.
 
+### Exhaustive dispatch over closed unions
+
+Every dispatch over a closed set — an enum or a sealed hierarchy — must handle every case; adding a case must fail the build or a test, never be silently ignored.
+
+- **Enums:** use a switch expression with no `_`/`default` arm. The owning project must treat `CS8509` and `CS8524` as errors (`<WarningsAsErrors>`).
+- **Sealed hierarchies:** C# does not prove exhaustiveness for a switch over a base type, even with a private constructor and sealed cases. `CS8509` is not a guarantee there. Require polymorphic dispatch (an abstract member implemented by every case) or, if a switch is unavoidable, a `_ => throw new UnreachableException(...)` arm plus a test pinning the complete subtype set.
+- A `default:` or `_ =>` arm that silently swallows cases is a **blocker** when the union is new or changed in the diff; otherwise **should-fix**.
+- Apply the same rule to enum switches and dispatch tables keyed by a closed set.
+
 ## Brooks-lint lens
 
 The brooks-lint skills are a second opinion, not the verdict. They emit their own report and Health Score; you still produce the `VERDICT` line and your own severities.

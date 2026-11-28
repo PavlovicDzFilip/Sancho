@@ -286,19 +286,10 @@ public sealed class LocalTranscriptionService(
 
             // The gate is pure and runs outside the decode lock so meeting
             // mode's other stream can decode while this candidate is judged.
-            switch (DecideCandidate(transcript, decodedAudio))
-            {
-                case TranscriptCandidate.Accepted accepted:
-                    events.TryWrite(new TranscriptionEvent.Completed(accepted.Text, isMic));
-                    break;
-
-                case TranscriptCandidate.Rejected rejected:
-                    logger.LogDebug(
-                        "Dropped transcript candidate ({Reason}): {Text}",
-                        rejected.Reason, rejected.Text);
-                    events.TryWrite(new TranscriptionEvent.CandidateDropped());
-                    break;
-            }
+            // Dispatch lives on the candidate: a new outcome cannot compile
+            // without implementing ToTerminalEvent.
+            events.TryWrite(
+                DecideCandidate(transcript, decodedAudio).ToTerminalEvent(logger, isMic));
         }
     }
 
@@ -307,11 +298,27 @@ public sealed class LocalTranscriptionService(
     {
         private TranscriptCandidate() { }
 
+        /// <summary>Converts this outcome into the terminal transcription event.</summary>
+        internal abstract TranscriptionEvent ToTerminalEvent(ILogger logger, bool isMic);
+
         /// <summary>A transcript to emit; <see cref="Text"/> is trimmed.</summary>
-        internal sealed record Accepted(string Text) : TranscriptCandidate;
+        internal sealed record Accepted(string Text) : TranscriptCandidate
+        {
+            internal override TranscriptionEvent ToTerminalEvent(ILogger logger, bool isMic)
+                => new TranscriptionEvent.Completed(Text, isMic);
+        }
 
         /// <summary>A transcript to drop; <see cref="Text"/> is trimmed.</summary>
-        internal sealed record Rejected(string Text, CandidateRejection Reason) : TranscriptCandidate;
+        internal sealed record Rejected(string Text, CandidateRejection Reason) : TranscriptCandidate
+        {
+            internal override TranscriptionEvent ToTerminalEvent(ILogger logger, bool isMic)
+            {
+                logger.LogDebug(
+                    "Dropped transcript candidate ({Reason}): {Text}", Reason, Text);
+                return new TranscriptionEvent.CandidateDropped();
+            }
+        }
+
     }
 
     /// <summary>

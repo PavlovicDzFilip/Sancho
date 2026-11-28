@@ -60,6 +60,20 @@ public class CliSurfaceTests
     }
 
     [Fact]
+    public void RootOptions_AreExactlyTheExistingSet()
+    {
+        // Criterion 11: the gate adds no CLI option. Options only; subcommands
+        // are covered by CliArgsTests.
+        var root = CliSchema.CreateCommand([]);
+
+        var names = root.Options.Select(option => option.Name).OrderBy(name => name, StringComparer.Ordinal).ToArray();
+
+        Assert.Equal(
+            ["--agent", "--continue", "--dir", "--help", "--log", "--meeting", "--model", "--notes", "--version"],
+            names);
+    }
+
+    [Fact]
     public async Task ConfigSetAndGetRoundTripThroughRealEntryPoint()
     {
         var directory = Path.Combine(Path.GetTempPath(), "sancho-cli-config-" + Guid.NewGuid());

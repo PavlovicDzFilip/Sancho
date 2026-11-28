@@ -355,6 +355,15 @@ public sealed class Orchestrator(
                     UpdateTranscript();
                     break;
 
+                case TranscriptionEvent.CandidateDropped:
+                    // The decode finished but the audio was judged non-speech:
+                    // nothing is shown, sent or appended, and the hint returns
+                    // to the idle prompt instead of staying on "Transcribing…".
+                    _currentDelta = null;
+                    SetHint("🎤 Start talking…", Display.HistoryColor.Dim);
+                    UpdateTranscript();
+                    break;
+
                 case TranscriptionEvent.Connected:
                     SetStatus("transcription: connected", Display.HistoryColor.Ok);
                     SetHint("🎤 Start talking…", Display.HistoryColor.Dim);

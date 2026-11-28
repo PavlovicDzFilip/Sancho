@@ -275,18 +275,67 @@ public sealed class LocalTranscriptionService(
             events.TryWrite(new TranscriptionEvent.Decoding());
 
             string transcript;
+            float[] decodedAudio;
             lock (_decodeLock)
             {
-                transcript = Decode(recognizer, pending);
+                (transcript, decodedAudio) = Decode(recognizer, pending);
             }
 
             pending.Clear();
             hadSpeech = false;
 
-            var text = transcript.Trim();
-            if (!string.IsNullOrWhiteSpace(text) && !IsNoiseTranscript(text))
-                events.TryWrite(new TranscriptionEvent.Completed(text, isMic));
+            // The gate is pure and runs outside the decode lock so meeting
+            // mode's other stream can decode while this candidate is judged.
+            // Dispatch lives on the candidate: a new outcome cannot compile
+            // without implementing ToTerminalEvent.
+            events.TryWrite(
+                DecideCandidate(transcript, decodedAudio).ToTerminalEvent(logger, isMic));
         }
+    }
+
+    /// <summary>The gate's verdict for one decoded candidate (trimmed text + typed reason).</summary>
+    internal abstract record TranscriptCandidate
+    {
+        private TranscriptCandidate() { }
+
+        /// <summary>Converts this outcome into the terminal transcription event.</summary>
+        internal abstract TranscriptionEvent ToTerminalEvent(ILogger logger, bool isMic);
+
+        /// <summary>A transcript to emit; <see cref="Text"/> is trimmed.</summary>
+        internal sealed record Accepted(string Text) : TranscriptCandidate
+        {
+            internal override TranscriptionEvent ToTerminalEvent(ILogger logger, bool isMic)
+                => new TranscriptionEvent.Completed(Text, isMic);
+        }
+
+        /// <summary>A transcript to drop; <see cref="Text"/> is trimmed.</summary>
+        internal sealed record Rejected(string Text, CandidateRejection Reason) : TranscriptCandidate
+        {
+            internal override TranscriptionEvent ToTerminalEvent(ILogger logger, bool isMic)
+            {
+                logger.LogDebug(
+                    "Dropped transcript candidate ({Reason}): {Text}", Reason, Text);
+                return new TranscriptionEvent.CandidateDropped();
+            }
+        }
+
+    }
+
+    /// <summary>
+    /// Pure accept/drop decision: audio evidence from the gate plus the existing
+    /// text filter. Non-speech audio is rejected before the text is considered,
+    /// and empty or noise-only text is rejected even when the audio looks fine.
+    /// </summary>
+    internal static TranscriptCandidate DecideCandidate(string text, ReadOnlySpan<float> decoded16k)
+    {
+        var trimmed = text.Trim();
+        if (SpeechEvidenceGate.Evaluate(decoded16k) is SpeechEvidence.Rejected audio)
+            return new TranscriptCandidate.Rejected(trimmed, audio.Reason);
+        if (string.IsNullOrWhiteSpace(trimmed))
+            return new TranscriptCandidate.Rejected(trimmed, CandidateRejection.EmptyText);
+        if (IsNoiseTranscript(trimmed))
+            return new TranscriptCandidate.Rejected(trimmed, CandidateRejection.NoiseTranscript);
+        return new TranscriptCandidate.Accepted(trimmed);
     }
 
     /// <summary>
@@ -297,7 +346,8 @@ public sealed class LocalTranscriptionService(
     /// single transcript per utterance, so minutes of continuous speech arrive
     /// as one text, never split.
     /// </summary>
-    private static string Decode(OfflineRecognizer recognizer, List<float> samples)
+    private static (string Transcript, float[] DecodedAudio) Decode(
+        OfflineRecognizer recognizer, List<float> samples)
     {
         // Feed the model its native 16 kHz rate. whisper's 80-dim log-mel
         // features only span 0-8 kHz, so the linear 3:2 resampler's aliasing
@@ -306,7 +356,7 @@ public sealed class LocalTranscriptionService(
         // print a LOGE "Creating a resampler" message to stderr per decode.
         var samples16k = ResampleTo16k(samples.ToArray());
         if (samples16k.Length <= WhisperWindowSamples)
-            return DecodeWindow(recognizer, samples16k);
+            return (DecodeWindow(recognizer, samples16k), samples16k);
 
         var parts = new List<string>();
         for (var start = 0; start < samples16k.Length; start += WhisperWindowSamples - WhisperOverlapSamples)
@@ -317,7 +367,7 @@ public sealed class LocalTranscriptionService(
                 parts.Add(text);
         }
 
-        return JoinOverlappingParts(parts);
+        return (JoinOverlappingParts(parts), samples16k);
     }
 
     /// <summary>

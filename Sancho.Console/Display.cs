@@ -160,12 +160,15 @@ public sealed class Display : IDisposable
         private readonly Display _display;
         private string? _statusText;
         private HistoryColor? _statusColor;
+        private string? _lastHint;
         private string[] _lastFrame = new string[TranscriptRows];
         private int _lastWidth;
         private int _lastHeight;
 
         internal TranscriptPanel(Display display) => _display = display;
 
+        /// <summary>The hint last passed to <see cref="Set"/> (test seam; no rendering side effects).</summary>
+        internal string? LastHint => _lastHint;
         /// <param name="hint">
         /// Fallback line drawn on the bottom content row when there is no
         /// queued text or live delta — the "start talking" cue sits exactly
@@ -177,6 +180,9 @@ public sealed class Display : IDisposable
             string? hint = null,
             HistoryColor? hintColor = null)
         {
+            // Remember the hint before the redirected early return so a test can
+            // assert UI state without private-field reflection.
+            _lastHint = hint;
             lock (_display._renderLock)
             {
                 if (Redirected)

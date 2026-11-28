@@ -51,6 +51,27 @@ Actively hunt for a smaller shape; overengineering is a finding, not a preferenc
 
 Report each as a concrete finding: what to remove or merge, and the smaller shape. An unnecessary whole component, abstraction or layer is a **blocker**; smaller cleanups are **should-fix**. Simplification must preserve the spec's behaviour — never invent a simpler requirement.
 
+In `MODE: code`, invoke the `simplify` skill on `git diff <base>..<head>` and fold its findings into this pass. Do not apply fixes yourself; report them.
+
+### State modelling — make invalid states unrepresentable
+
+A type must not use nullable or optional members to encode mutually exclusive variants. When a value has distinct outcomes and a field is meaningful only for one of them, each outcome belongs in its own subtype (closed union of sealed cases, or distinct result types), so every instance carries only valid data. `null` is reserved for genuinely absent values, not for "this field belongs to the other branch".
+
+Flag: two or more nullable members that can disagree; a nullable member that is non-null only when another flag is set; a `bool` plus nullable payload pair (`ok` + `string? error`); a record whose invariants depend on which fields happen to be populated; a free-form `string` reason where the reason itself has known variants.
+
+Remedy: split into subtypes (e.g. `Accepted(text)` / `Rejected(text, reason)`), return the union, and make callers pattern-match. Do not prescribe a factory, visitor or DI layer just to model two cases.
+
+Severity: **blocker** for a new or changed type with a reachable invalid state; **should-fix** for pre-existing code.
+
+### Exhaustive dispatch over closed unions
+
+Every dispatch over a closed set — an enum or a sealed hierarchy — must handle every case; adding a case must fail the build or a test, never be silently ignored.
+
+- **Enums:** use a switch expression with no `_`/`default` arm. The owning project must treat `CS8509` and `CS8524` as errors (`<WarningsAsErrors>`).
+- **Sealed hierarchies:** C# does not prove exhaustiveness for a switch over a base type, even with a private constructor and sealed cases. `CS8509` is not a guarantee there. Require polymorphic dispatch (an abstract member implemented by every case) or, if a switch is unavoidable, a `_ => throw new UnreachableException(...)` arm plus a test pinning the complete subtype set.
+- A `default:` or `_ =>` arm that silently swallows cases is a **blocker** when the union is new or changed in the diff; otherwise **should-fix**.
+- Apply the same rule to enum switches and dispatch tables keyed by a closed set.
+
 ## Brooks-lint lens
 
 The brooks-lint skills are a second opinion, not the verdict. They emit their own report and Health Score; you still produce the `VERDICT` line and your own severities.

@@ -38,6 +38,13 @@ public class ConfigStoreTests
     }
 
     [Fact]
+    public void KnownKeys_AreExactlyAgentAndModel()
+    {
+        // Criterion 11: the config schema gains nothing from the gate.
+        Assert.Equal(["agent", "model"], ConfigStore.KnownKeys);
+    }
+
+    [Fact]
     public void WithKey_UnknownKeyThrows()
     {
         var ex = Assert.Throws<ConfigException>(

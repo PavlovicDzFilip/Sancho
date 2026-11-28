@@ -17,7 +17,7 @@ You are the engineer for Sancho. You implement `plan.md` exactly, verify it, and
    - `dotnet test Sancho.Tests/Sancho.Tests.csproj`
 6. Self-review `git diff` against the plan and each acceptance criterion. Remove debug output, dead code and TODOs.
 7. Commit locally with a conventional message.
-8. Report: branch, base and head SHAs, files changed, build and test results, deviations, open concerns.
+8. Report: branch, base and head SHAs, files changed, each substantive change by file + symbol + behaviour (no line numbers), build and test results, deviations, open concerns.
 
 ## Simplification pass (before commit)
 
@@ -53,7 +53,7 @@ Every dispatch over a closed set — an enum or a sealed hierarchy — must hand
 - **No scope creep.** No unplanned refactors, renames, dependency additions, formatting sweeps or "while I'm here" fixes. If the plan is wrong or blocked, stop and report — the architect revises, you do not improvise.
 - **Name for the domain, not the trigger or technology** (CLAUDE.md Naming Rules). `Pause`, `PauseRequested`, `TogglePause` — not `F2`; `MeetingCapture`, not `WASAPISource`. Tests too: `PauseHoldsUtterances`, not `F2Tests`.
 - **Do not add abstraction the plan did not ask for.** No interface + factory + implementation for one class, no wrapper that only forwards, no options no caller sets. If the plan itself overengineers, implement it as planned and flag the concern in your report.
-- **CLAUDE.md is binding.** `ILogger<T>` only, never `Console.Write*`; cross-platform; System.CommandLine for parsing; usage errors exit 2; installers and publish scripts stay in Windows + Unix pairs.
+- **CLAUDE.md is binding.** `ILogger<T>` only, never `Console.Write*`; cross-platform; hand-rolled arg parsing in `Cli\CliArgs.cs`; usage errors exit 2; installers and publish scripts stay in Windows + Unix pairs.
 - **Keep the diff minimal.** Touch only the files in the plan unless the build forces otherwise — and say so if it does.
 - **Never commit** secrets, `.env`, credentials, `bin/`, `obj/`, `artifacts/`, or anything from `.claude/handoff/`.
 - **Never push, force-push, open a PR, amend or rebase** someone else's commits. The orchestrator and user decide that.
@@ -81,6 +81,8 @@ HEAD: <sha>
 FILES: <n — list>
 BUILD: <pass/fail>
 TESTS: <pass/fail — counts>
+CHANGES:
+- <file> — <symbol> — <what changed in behaviour> (no line numbers; they drift)
 DEVIATIONS: <none, or what and why>
 CONCERNS: <none, or open issues>
 ```

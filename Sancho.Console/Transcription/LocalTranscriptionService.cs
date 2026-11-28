@@ -275,18 +275,52 @@ public sealed class LocalTranscriptionService(
             events.TryWrite(new TranscriptionEvent.Decoding());
 
             string transcript;
+            float[] decodedAudio;
             lock (_decodeLock)
             {
-                transcript = Decode(recognizer, pending);
+                (transcript, decodedAudio) = Decode(recognizer, pending);
             }
 
             pending.Clear();
             hadSpeech = false;
 
-            var text = transcript.Trim();
-            if (!string.IsNullOrWhiteSpace(text) && !IsNoiseTranscript(text))
-                events.TryWrite(new TranscriptionEvent.Completed(text, isMic));
+            // The gate is pure and runs outside the decode lock so meeting
+            // mode's other stream can decode while this candidate is judged.
+            var candidate = DecideCandidate(transcript, decodedAudio);
+            if (candidate.Rejection is { } rejection)
+            {
+                logger.LogDebug(
+                    "Dropped transcript candidate ({Reason}): {Text}", rejection, candidate.Text);
+                events.TryWrite(new TranscriptionEvent.CandidateDropped());
+            }
+            else
+            {
+                events.TryWrite(new TranscriptionEvent.Completed(candidate.Text, isMic));
+            }
         }
+    }
+
+    /// <summary>The gate's verdict for one decoded candidate (trimmed text + typed reasons).</summary>
+    internal readonly record struct TranscriptCandidate(
+        string Text, SpeechEvidenceRejection? AudioRejection, string? TextRejection)
+    {
+        internal string? Rejection => AudioRejection?.ToString() ?? TextRejection;
+    }
+
+    /// <summary>
+    /// Pure accept/drop decision: audio evidence from the gate plus the existing
+    /// text filter. Non-speech audio is rejected before the text is considered,
+    /// and empty or noise-only text is rejected even when the audio looks fine.
+    /// </summary>
+    internal static TranscriptCandidate DecideCandidate(string text, ReadOnlySpan<float> decoded16k)
+    {
+        var trimmed = text.Trim();
+        var evidence = SpeechEvidenceGate.Evaluate(decoded16k);
+        var textRejection =
+            string.IsNullOrWhiteSpace(trimmed) ? "empty"
+            : IsNoiseTranscript(trimmed) ? "noise-transcript"
+            : null;
+        return new TranscriptCandidate(trimmed, evidence.Rejection, textRejection);
     }
 
     /// <summary>
@@ -297,7 +331,8 @@ public sealed class LocalTranscriptionService(
     /// single transcript per utterance, so minutes of continuous speech arrive
     /// as one text, never split.
     /// </summary>
-    private static string Decode(OfflineRecognizer recognizer, List<float> samples)
+    private static (string Transcript, float[] DecodedAudio) Decode(
+        OfflineRecognizer recognizer, List<float> samples)
     {
         // Feed the model its native 16 kHz rate. whisper's 80-dim log-mel
         // features only span 0-8 kHz, so the linear 3:2 resampler's aliasing
@@ -306,7 +341,7 @@ public sealed class LocalTranscriptionService(
         // print a LOGE "Creating a resampler" message to stderr per decode.
         var samples16k = ResampleTo16k(samples.ToArray());
         if (samples16k.Length <= WhisperWindowSamples)
-            return DecodeWindow(recognizer, samples16k);
+            return (DecodeWindow(recognizer, samples16k), samples16k);
 
         var parts = new List<string>();
         for (var start = 0; start < samples16k.Length; start += WhisperWindowSamples - WhisperOverlapSamples)
@@ -317,7 +352,7 @@ public sealed class LocalTranscriptionService(
                 parts.Add(text);
         }
 
-        return JoinOverlappingParts(parts);
+        return (JoinOverlappingParts(parts), samples16k);
     }
 
     /// <summary>

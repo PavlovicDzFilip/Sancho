@@ -51,6 +51,8 @@ Actively hunt for a smaller shape; overengineering is a finding, not a preferenc
 
 Report each as a concrete finding: what to remove or merge, and the smaller shape. An unnecessary whole component, abstraction or layer is a **blocker**; smaller cleanups are **should-fix**. Simplification must preserve the spec's behaviour — never invent a simpler requirement.
 
+In `MODE: code`, invoke the `simplify` skill on `git diff <base>..<head>` and fold its findings into this pass. Do not apply fixes yourself; report them.
+
 ## Brooks-lint lens
 
 The brooks-lint skills are a second opinion, not the verdict. They emit their own report and Health Score; you still produce the `VERDICT` line and your own severities.

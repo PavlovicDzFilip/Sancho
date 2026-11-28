@@ -87,6 +87,8 @@ sancho --agent claude --dir ./project -- --dangerously-skip-permissions
 sancho --help
 ```
 
+While Sancho is listening, press **F2** to mute the microphone and again to unmute. In `--meeting` only your microphone is muted; other participants keep being transcribed.
+
 Agents: `claude`, `cursor`, `hermes`, `codex` — on a fresh install Sancho auto-detects whichever are on your PATH (picking one automatically, or asking if there are several) and saves your choice to the config. The first run of each model size downloads it, so give it a minute.
 
 `--dir` applies to the agent process, `.sancho.md`, session selection, and notes files. The directory must already exist; relative paths resolve from the current directory. All existing Sancho options remain available before `--`. Everything after the first `--` is forwarded as individual arguments without shell interpretation, including flags named `--model` or `--help`; use your shell's normal quoting for values containing spaces. Passthrough is not accepted with `config`, `--notes`, or the dummy backend. Caller options are applied to agent turns, not availability or login checks. Do not override the streaming/input/session options Sancho needs for its protocol. Native CLI errors and permission denials remain the caller's responsibility.

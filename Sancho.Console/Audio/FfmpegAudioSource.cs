@@ -23,6 +23,7 @@ public sealed class FfmpegAudioSource : IAudioSource, IDisposable
     private readonly ILogger<FfmpegAudioSource> _logger;
     private readonly Display _display;
     private readonly AudioLevelMonitor? _levelMonitor;
+    private readonly MicrophoneMute? _mute;
 
     private Process? _process;
     private Task? _stderrTask;
@@ -33,7 +34,8 @@ public sealed class FfmpegAudioSource : IAudioSource, IDisposable
         string[]? fallbackInputArgs,
         ILogger<FfmpegAudioSource> logger,
         Display display,
-        AudioLevelMonitor? levelMonitor)
+        AudioLevelMonitor? levelMonitor,
+        MicrophoneMute? mute = null)
     {
         _deviceDescription = deviceDescription;
         _inputArgs = inputArgs;
@@ -41,6 +43,7 @@ public sealed class FfmpegAudioSource : IAudioSource, IDisposable
         _logger = logger;
         _display = display;
         _levelMonitor = levelMonitor;
+        _mute = mute;
     }
 
     /// <summary>
@@ -206,18 +209,22 @@ public sealed class FfmpegAudioSource : IAudioSource, IDisposable
     }
 
     /// <summary>
-    /// Copies one capture read into a right-sized chunk, feeds this stream's
-    /// level tracker and writes it to the channel. Test seam for the feed.
+    /// Copies one capture read into a right-sized chunk and passes it through
+    /// the mute gate (or forwards it live when this stream is never gated,
+    /// e.g. system audio). Test seam for the feed.
     /// </summary>
     internal void HandleChunk(ChannelWriter<byte[]> writer, byte[] buffer, int count)
     {
         var chunk = new byte[count];
         Buffer.BlockCopy(buffer, 0, chunk, 0, count);
-        _levelMonitor?.Update(chunk);
+
+        var forwarded = _mute is null
+            ? MicrophoneMute.ForwardLive(chunk, writer, _levelMonitor)
+            : _mute.Forward(chunk, writer, _levelMonitor);
 
         // TryWrite keeps the capture thread non-blocking, matching the
         // behaviour when the channel is full.
-        if (!writer.TryWrite(chunk))
+        if (!forwarded)
             _logger.LogWarning("Dropped {Bytes} bytes — channel is full or completed", count);
     }
 

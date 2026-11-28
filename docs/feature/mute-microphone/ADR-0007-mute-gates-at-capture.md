@@ -1,0 +1,54 @@
+# ADR-0007: Mute is enforced at the microphone capture adapter
+
+- Status: Accepted
+- Date: 2026-11-28
+- Context: F4 mute-microphone — the user can switch the microphone off and back
+  on with one key while Sancho keeps running
+
+## Context
+
+The microphone feeds a bounded (~30 s) channel that the VAD/whisper transcriber
+consumes in real time. A mute that filtered decoded text would still capture,
+segment and decode the user's speech, and could still trip the meter, clipping
+warning and speech gate. The requirement is that nothing captured at or after
+the press is transcribed, displayed, queued, sent or metered, while capture
+itself never stops and `--meeting` keeps transcribing the system output.
+
+## Decision
+
+`MicrophoneMute` sits in the Audio layer and gates every captured chunk before
+it reaches the transcription channel:
+
+- **Live** (unmuted, budget spent): forward the chunk through the level tracker
+  and into the channel.
+- **Muting**: replace the first **2 s of captured audio with digital silence**,
+  then discard the rest. The budget is counted in bytes (96,000 = 24,000 Hz ×
+  2 bytes × 2 s), so irregular `ReadAsync` sizes on the ffmpeg path still sum to
+  the full gap; a chunk count would not. Two seconds exceeds silero's verified
+  1.5 s `MinSilenceDuration`, so the VAD closes the utterance that was in
+  progress at the press. Nothing captured after the press is written.
+- **Fast unmute**: on the first post-unmute chunk with budget left, emit the
+  remaining silence first, then forward the captured chunk unchanged. This
+  keeps pre- and post-mute speech as separate utterances without discarding
+  real post-unmute audio.
+
+Both capture adapters call the same gate (`MicrophoneAudioSource` on Windows,
+`FfmpegAudioSource` on macOS/Linux). `FfmpegAudioSource` is built without a mute
+for the loopback stream, so `Others:` is never gated. `AudioSourceFactory` is the
+single owner of the instance and hands it to every mic source; the orchestrator
+reads it from the factory, so `--notes` and the default run share one mute.
+
+Transcription stays mute-unaware: `LocalTranscriptionService` is unchanged, and
+mute acts before audio enters its input. No post-decode text filtering is used.
+
+## Consequences
+
+- Muted speech never reaches the decoder, the meter or the clipping detector.
+- The injection is size-agnostic and identical on both capture backends.
+- Silence emitted for the gap cannot itself produce a transcript (the VAD needs
+  speech to open a segment).
+- Repeat suppression lives in the key reader, not in the mute state: the mute
+  stays an unconditional flip and the key layer ignores held-key repeats within
+  a window above the OS repeat delay.
+- Mute is session-only; every run starts unmuted. There is no config key, CLI
+  flag or persistence.

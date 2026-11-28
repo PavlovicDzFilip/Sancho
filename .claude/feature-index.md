@@ -35,6 +35,14 @@ with silero VAD; no network and no OpenAI backend. Model size is selectable
 **Why it is there:** Sancho is meant to be fully offline — audio and text never leave
 the machine.
 
+### runtime-instance-management — planned
+**What it does now:** Not built. Intended: with focus on the sidebar, Up/Down move
+the highlight and Enter selects an instance; Delete removes the selected instance
+and its saved entry; a Ctrl+key adds a new one. Rename is under consideration.
+**Why it is there:** F7 gives a fixed set of instances defined at launch; the user
+wants basic management of that list from the sidebar without restarting. Idea
+recorded in `docs/feature/instance-management/idea.md`.
+
 ## Conflicts
 
 Cross-feature conflicts that needed a decision, so the next request does not relitigate

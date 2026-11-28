@@ -1,6 +1,6 @@
 # ADR-0005: Post-decode speech-evidence gate for phantom transcripts
 
-- Status: Accepted
+- Status: Accepted; decision superseded in part by ADR-0006 (level-only threshold)
 - Date: 2026-11-27
 - Context: phantom transcripts on silence/room tone (feature `whisper-hallucination-silence`)
 

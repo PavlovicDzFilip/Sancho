@@ -32,8 +32,10 @@ Who owns what, who calls whom, which way dependencies point. No cycles. One line
 ## Data flow
 The path from input to output for the behaviour being added or changed.
 
-## Changes by file
-- `path/to/file.cs` — what changes and why.
+## Interactions
+How the components collaborate for the behaviour being added: who calls whom,
+in what order, what each hands to the next, and what each owns at its boundary.
+File placement lives in the Components table; the exact edits are the engineer's job.
 
 ## Test plan
 Tests to add or update in `Sancho.Tests` (xunit.v3). Name the behaviour each test pins down.
@@ -61,11 +63,12 @@ Before planning a structural change — a new component, a moved responsibility,
 - **One responsibility per component.** If the one-sentence description needs "and", split the component. No `Manager`, `Helper`, `Utils` or `Processor` grab-bags.
 - **No mixed concerns.** Capture, transcription, agent integration, CLI, config and logging stay in their own layers. New behaviour goes in the layer that owns the concern; it does not reach into another.
 - **KISS.** The fewest components that satisfy the spec. No speculative interfaces, no extension points with one implementation, no layering without a caller that needs it.
+- **Components and interactions, not a work breakdown.** Say what each component is and how they collaborate. Do not enumerate per-file edits — the Components table names the files, and the engineer decides the changes.
 - **Every abstraction must earn its place.** If an existing type or function can do the job, use it. No interface with one implementation, no wrapper that only forwards, no config for a value that never changes, no extension point without a second caller. When in doubt, plan the smaller shape and say why in the summary.
 - **Name for the domain behaviour, not the trigger or technology.** `PauseController`, not `F2Handler`; `MeetingCapture`, not `WASAPISource`. Technical names belong only at the adapter that truly binds the technology.
 - **Follow existing patterns first.** Reuse `IAudioSource`, `AgentService`, `SanchoPaths`/`ConfigStore`, the source-generated JSON context and the existing DI wiring before inventing anything.
 - **Cross-platform.** Windows-only code is allowed only inside the existing NAudio exception, and shell tooling comes in `.ps1` + `.sh` pairs.
-- **CLAUDE.md is binding.** `ILogger<T>` only (never Console), System.CommandLine for parsing, usage errors exit 2, offline-only.
+- **CLAUDE.md is binding.** `ILogger<T>` only (never Console), hand-rolled arg parsing in `Cli\CliArgs.cs`, usage errors exit 2, offline-only.
 
 ## Rules
 

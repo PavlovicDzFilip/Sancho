@@ -45,3 +45,17 @@ edited, and the change is made through that agent's owner like any other edit.
 - **Targets:** architect (applied); reviewer (applied).
 - **Evidence:** n=1 observation (F1), one instance of a general class.
 - **Status:** approved (architect + reviewer).
+
+### R-3 — a concern was centralized at the wrong seam
+- **Observed:** F4's mute was moved from the capture adapters to a `ChannelWriter`
+  (`MuteGatedWriter`) because that was a shared boundary. The user wants it at the
+  audio source: mute is a capture policy, so gating at the publish/writer boundary
+  moved the responsibility downstream instead of centralizing it.
+- **Why:** the rule said "apply at a shared boundary" but did not require the boundary
+  to own the concern's stage. Any shared seam looked acceptable.
+- **Proposal:** add "apply the concern at the seam that owns it" — input/capture,
+  transform, output/observation, lifecycle — to the architect and reviewer rules
+  (applied 2026-11-29).
+- **Targets:** architect (applied); reviewer (applied).
+- **Evidence:** n=1 observation (F4).
+- **Status:** approved (architect + reviewer).

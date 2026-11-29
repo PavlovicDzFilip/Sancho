@@ -95,6 +95,15 @@ A responsibility lives with the component that changes for its own reason and no
 
 Record the scan in the review: the repeated items and files, or "none". This is a reading of the diff, not a call-graph analysis.
 
+**Apply the concern at the seam that owns it.** A shared boundary is necessary but not sufficient. When the same siblings share several boundaries — the interface they implement, the pipe/writer they publish to, the factory that creates them — choose the one whose responsibility matches the concern's decision:
+
+- **Input / capture policy** (mute, gain, device selection, resampling) → the input/capture boundary.
+- **Transform / processing** → the transform stage.
+- **Output / observation** (metering, logging, metrics, tracing) → the publish/output boundary.
+- **Lifecycle / coordination** (start/stop, ordering, disposal) → the composition root.
+
+Applying a concern at a different seam does not centralize it; it moves the responsibility. Name the stage that makes the decision and apply it there.
+
 Severity: **blocker** when the plan or diff introduces it; **should-fix** when it is pre-existing and the change does not make it worse. Remedy: move the responsibility to the component that owns it — a boundary wrapper, the composition root, or the correct layer.
 
 ## Brooks-lint lens

@@ -12,12 +12,8 @@ namespace Sancho.Console.Audio;
 /// </summary>
 public sealed class AudioSourceFactory(
     ILoggerFactory loggerFactory,
-    Display display,
-    MicrophoneMute mute)
+    Display display)
 {
-    /// <summary>The single process-wide mute shared by every source and the orchestrator.</summary>
-    internal MicrophoneMute Mute => mute;
-
     public IAudioSource Create()
     {
         if (OperatingSystem.IsWindows())
@@ -86,7 +82,7 @@ public sealed class AudioSourceFactory(
 
         return new MicrophoneAudioSource(selected, deviceName,
             loggerFactory.CreateLogger<MicrophoneAudioSource>(),
-            display, mute);
+            display);
     }
 
     private IAudioSource CreateMacOsSource()
@@ -98,7 +94,7 @@ public sealed class AudioSourceFactory(
             ["-f", "avfoundation", "-i", $":{device.Index}"],
             fallbackInputArgs: null,
             loggerFactory.CreateLogger<FfmpegAudioSource>(),
-            display, mute);
+            display);
     }
 
     private IAudioSource CreateLinuxSource()
@@ -114,7 +110,7 @@ public sealed class AudioSourceFactory(
         return new FfmpegAudioSource(
             $"🎤 {choice.Description}", choice.InputArguments, choice.FallbackArguments,
             loggerFactory.CreateLogger<FfmpegAudioSource>(),
-            display, mute);
+            display);
     }
 
     private static FfmpegDevices.Device PickDevice(IReadOnlyList<FfmpegDevices.Device> devices)

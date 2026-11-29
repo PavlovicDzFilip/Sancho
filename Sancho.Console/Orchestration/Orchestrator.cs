@@ -44,9 +44,9 @@ public sealed class Orchestrator(
     private readonly AudioLevelMonitor _othersMonitor = new();
     private string? _currentDelta;
 
-    // One process-wide mute, read from the factory (which also hands it to the
-    // capture sources). The null path only serves unit tests that pass null!.
-    private readonly MicrophoneMute _mute = audioSourceFactory?.Mute ?? new MicrophoneMute();
+    // One process-wide mute owned by this run. It gates microphone audio at the
+    // capture call site and drives the key toggle and status rendering.
+    private readonly MicrophoneMute _mute = new();
 
     // Test seam for the auto-repeat window; the real key reader uses the clock.
     internal Func<long> Clock { get; set; } = () => Environment.TickCount64;
@@ -189,10 +189,12 @@ public sealed class Orchestrator(
 
         // Resolve both sources and finish setup before starting either capture.
         // Missing loopback support must not leave an already-running microphone.
-        // Each stream's writer feeds that stream's level meter before publishing,
-        // so the adapters stay plain capture.
+        // Both adapters are plain capture: the mic writer applies the mute gate
+        // and then the level meter at the publish boundary, so the meter sees the
+        // gated stream; the loopback writer only meters.
         var captureTask = audioSource.CaptureAsync(
-            new LevelTrackedWriter(channel.Writer, micMonitor), captureCts.Token);
+            new MuteGatedWriter(new LevelTrackedWriter(channel.Writer, micMonitor), _mute),
+            captureCts.Token);
         var loopbackTask = loopback is null
             ? null
             : loopback.CaptureAsync(

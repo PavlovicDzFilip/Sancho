@@ -82,14 +82,7 @@ public sealed class MicrophoneMute
         if (silence is not null)
             forwarded = writer.TryWrite(silence);
         if (!muted)
-            forwarded &= ForwardLive(chunk, writer);
+            forwarded &= writer.TryWrite(chunk);
         return forwarded;
     }
-
-    /// <summary>
-    /// Writes a live chunk unchanged. Also the unmuted path for streams that
-    /// are never gated (system audio).
-    /// </summary>
-    internal static bool ForwardLive(byte[] chunk, ChannelWriter<byte[]> writer)
-        => writer.TryWrite(chunk);
 }

@@ -16,17 +16,15 @@ public sealed class MicrophoneAudioSource : IAudioSource, IDisposable
     private const int SampleRate = 24000;
     private readonly ILogger<MicrophoneAudioSource> _logger;
     private readonly Display _display;
-    private readonly MicrophoneMute _mute;
     private WaveInEvent? _waveIn;
 
     public MicrophoneAudioSource(int deviceNumber, string deviceName,
-        ILogger<MicrophoneAudioSource> logger, Display display, MicrophoneMute mute)
+        ILogger<MicrophoneAudioSource> logger, Display display)
     {
         _deviceNumber = deviceNumber;
         _deviceName = deviceName;
         _logger = logger;
         _display = display;
-        _mute = mute;
     }
 
     /// <inheritdoc />
@@ -51,7 +49,19 @@ public sealed class MicrophoneAudioSource : IAudioSource, IDisposable
 
         // NAudio fires DataAvailable on a background thread. The buffer
         // is reused between callbacks, so we copy before writing.
-        _waveIn.DataAvailable += (_, e) => HandleChunk(writer, e.Buffer, e.BytesRecorded);
+        _waveIn.DataAvailable += (_, e) =>
+        {
+            if (e.BytesRecorded <= 0)
+                return;
+
+            var chunk = new byte[e.BytesRecorded];
+            Array.Copy(e.Buffer, chunk, e.BytesRecorded);
+
+            // TryWrite returns false if the channel is full (bounded) or
+            // completed — skip the chunk to avoid blocking the capture thread.
+            if (!writer.TryWrite(chunk))
+                _logger.LogWarning("Dropped {Bytes} bytes — channel is full or completed", e.BytesRecorded);
+        };
 
         _waveIn.RecordingStopped += (_, e) =>
         {
@@ -76,23 +86,6 @@ public sealed class MicrophoneAudioSource : IAudioSource, IDisposable
 
         _waveIn.StartRecording();
         return tcs.Task;
-    }
-
-    /// <summary>
-    /// Copies one captured buffer into a right-sized chunk and passes it
-    /// through the mute gate. The NAudio buffer is reused between callbacks,
-    /// so it must be copied first. Test seam for the feed.
-    /// </summary>
-    internal void HandleChunk(ChannelWriter<byte[]> writer, byte[] buffer, int bytesRecorded)
-    {
-        if (bytesRecorded <= 0)
-            return;
-
-        var chunk = new byte[bytesRecorded];
-        Array.Copy(buffer, chunk, bytesRecorded);
-
-        if (!_mute.Forward(chunk, writer))
-            _logger.LogWarning("Dropped {Bytes} bytes — channel is full or completed", bytesRecorded);
     }
 
     /// <summary>

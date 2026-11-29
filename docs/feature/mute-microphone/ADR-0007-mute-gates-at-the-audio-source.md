@@ -1,4 +1,4 @@
-# ADR-0007: Mute is enforced at the microphone publish boundary
+# ADR-0007: Mute is enforced at the microphone audio-source boundary
 
 - Status: Accepted
 - Date: 2026-11-28
@@ -34,13 +34,14 @@ it reaches the transcription channel:
   keeps pre- and post-mute speech as separate utterances without discarding
   real post-unmute audio.
 
-The gate is a `ChannelWriter<byte[]>` decorator (`MuteGatedWriter`) applied once
-at the microphone publish boundary in the orchestrator, where the mic
-`CaptureAsync` is wired. It wraps the level tracker, so muted and injected-
-silence audio is what the meter sees, and the capture adapters stay plain
-capture. The loopback writer is never wrapped, so `Others:` remains ungated. One
-`MicrophoneMute` is owned by the orchestrator, so `--notes` and the default run
-use the same instance.
+The gate is an `IAudioSource` decorator (`MutedAudioSource`) wrapping the one
+microphone source the factory builds. It applies the gate to every captured
+chunk before the chunk reaches the publish-boundary writer, so muted and
+injected-silence audio is what the meter sees. Metering itself stays at the
+publish boundary in `LevelTrackedWriter`, and the capture adapters stay plain.
+`CreateLoopback` returns an unwrapped source, so `Others:` remains ungated. One
+`MicrophoneMute` is owned by the orchestrator and passed to the factory, so
+`--notes` and the default run use the same instance.
 
 Transcription stays mute-unaware: `LocalTranscriptionService` is unchanged, and
 mute acts before audio enters its input. No post-decode text filtering is used.

@@ -92,6 +92,8 @@ State in the plan which component owns each such responsibility, or why it is ge
 
 Applying a concern at a different seam does not centralize it; it moves the responsibility. Say in the plan which stage makes the decision.
 
+**Decorations belong in a decorator.** If a behaviour can be applied *around* a component — switched on/off, observed, or substituted — without changing the component's own code, it is a decoration. Plan it as **one decorator** at the seam whose stage owns it; do not distribute it into the component, its caller, or its siblings. Detection questions: *can this be turned on or off around the component? can it be implemented without editing the component or its caller?* If yes, it is a decoration, and exactly one wrapper should carry it.
+
 ## Rules
 
 - Name real files, types and members that exist. Never invent an API without verifying it in the code.

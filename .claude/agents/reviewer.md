@@ -104,6 +104,8 @@ Record the scan in the review: the repeated items and files, or "none". This is 
 
 Applying a concern at a different seam does not centralize it; it moves the responsibility. Name the stage that makes the decision and apply it there.
 
+**Decorations belong in a decorator.** If a behaviour can be applied *around* a component — switched on/off, observed, or substituted — without changing the component's own code, it is a decoration. Implement it as **one decorator** at the seam whose stage owns it; do not write it into the component, its caller, or its siblings. Detection questions: *can this be turned on or off around the component? can it be implemented without editing the component or its caller?* If yes, it is a decoration, and exactly one wrapper should carry it.
+
 Severity: **blocker** when the plan or diff introduces it; **should-fix** when it is pre-existing and the change does not make it worse. Remedy: move the responsibility to the component that owns it — a boundary wrapper, the composition root, or the correct layer.
 
 ## Brooks-lint lens

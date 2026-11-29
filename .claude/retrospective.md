@@ -59,3 +59,18 @@ edited, and the change is made through that agent's owner like any other edit.
 - **Targets:** architect (applied); reviewer (applied).
 - **Evidence:** n=1 observation (F4).
 - **Status:** approved (architect + reviewer).
+
+### R-4 — a decoration was implemented by hand instead of as a decorator
+- **Observed:** F4's mute was written into both capture adapters and threaded
+  through the factory/caller, then re-homed to a writer. Mute is orthogonal to
+  capture — a decoration — and should have been one `IAudioSource` decorator from
+  the start.
+- **Why:** no rule named "decoration" and asked the two questions that make it
+  obvious: can it be switched on/off around the component, and can it be built
+  without editing the component or its caller?
+- **Proposal:** add "decorations belong in a decorator" to the architect and reviewer
+  rules. Five wordings were tested against F4's original inline mute; all five
+  identified it and prescribed the audio-source decorator (applied 2026-11-29).
+- **Targets:** architect (applied); reviewer (applied).
+- **Evidence:** n=1 observation (F4); 5/5 rule-wordings caught it.
+- **Status:** approved (architect + reviewer).

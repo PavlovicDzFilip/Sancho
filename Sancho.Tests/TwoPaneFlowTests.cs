@@ -33,16 +33,19 @@ public class TwoPaneFlowTests
         new(character, ConsoleKey.NoName, shift: false, alt: false, control: false);
 
     [Fact]
-    public async Task QueuedEventsSurviveAFlush()
+    public async Task HeldEventsSurviveAFlush()
     {
         var agent = new RecordingAgent();
         var (orchestrator, _, output, _, _) = Create([], agent, interactive: false);
+        var clock = 0L;
+        orchestrator.Clock = () => clock;
 
         await Drive(orchestrator,
             new TranscriptionEvent.Completed("A"),
             new TranscriptionEvent.Completed("B"));
         orchestrator.InputQueue.MarkReady();
-        orchestrator.TryFlushBuffer();
+        clock = 4_000;
+        orchestrator.SendDueUtterances();
         await Drive(orchestrator, new TranscriptionEvent.Completed("C"));
 
         var text = output.ToString();
@@ -50,6 +53,7 @@ public class TwoPaneFlowTests
         Assert.Equal(1, Count(text, "💬 B"));
         Assert.Equal(1, Count(text, "💬 C"));
         Assert.Equal(3, Count(text, "💬"));
+        Assert.Equal("A" + Environment.NewLine + "B", Assert.Single(agent.Sent));
     }
 
     [Fact]
@@ -163,8 +167,8 @@ public class TwoPaneFlowTests
         var agent = new RecordingAgent();
         var (orchestrator, display, output, _, _) = Create([], agent, interactive: true);
 
-        orchestrator.InputQueue.Add("first");
-        orchestrator.InputQueue.Add("second");
+        orchestrator.InputQueue.EnqueueUtterances(
+            [new QueuedSpeech("first", true, 1), new QueuedSpeech("second", true, 2)]);
         orchestrator.InputQueue.MarkReady();
         orchestrator.TryFlushBuffer();
 

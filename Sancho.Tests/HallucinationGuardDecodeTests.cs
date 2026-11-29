@@ -34,7 +34,7 @@ public class HallucinationGuardDecodeTests
 
         Assert.Equal(0, events.Completed);
         Assert.True(events.Decoding >= 1, "the room tone must trip the VAD (non-vacuous)");
-        Assert.Equal(events.Decoding, events.Dropped);
+        Assert.Equal(events.Speech, events.Completed + events.Dropped);
 
         var seam = Assert.IsType<TranscriptCandidate.Rejected>(
             LocalTranscriptionService.DecideCandidate(
@@ -70,7 +70,7 @@ public class HallucinationGuardDecodeTests
         var events = await RunAsync(model, noise, TestContext.Current.CancellationToken);
 
         Assert.Equal(0, events.Completed);
-        Assert.True(events.Decoding == 0 || events.Dropped == events.Decoding);
+        Assert.Equal(events.Speech, events.Completed + events.Dropped);
 
         var seam = Assert.IsType<TranscriptCandidate.Rejected>(
             LocalTranscriptionService.DecideCandidate(
@@ -202,7 +202,7 @@ public class HallucinationGuardDecodeTests
             var events = await RunAsync(spec, roomTone, TestContext.Current.CancellationToken);
             Assert.Equal(0, events.Completed);
             Assert.True(events.Decoding >= 1, $"{size}: room tone did not trip the VAD");
-            Assert.Equal(events.Decoding, events.Dropped);
+            Assert.Equal(events.Speech, events.Completed + events.Dropped);
         }
 
         if (tested == 0)
@@ -266,7 +266,7 @@ public class HallucinationGuardDecodeTests
             : SyntheticAudio.Hum(24000, 10, 220, 8, -50, amHz: 3, amDepthDb: 15);
     }
 
-    private sealed record EventSummary(int Decoding, int Completed, int Dropped, List<string> Texts)
+    private sealed record EventSummary(int Speech, int Decoding, int Completed, int Dropped, List<string> Texts)
     {
         public List<TranscriptionEvent> Events { get; } = [];
     }
@@ -279,11 +279,14 @@ public class HallucinationGuardDecodeTests
         WhisperModelSpec spec, byte[] pcm, CancellationToken ct)
     {
         var service = CreateService(spec);
-        var summary = new EventSummary(0, 0, 0, []);
+        var summary = new EventSummary(0, 0, 0, 0, []);
         await foreach (var evt in service.TranscribeAsync(AudioFixture.Chunked(pcm, 2400), ct))
         {
             switch (evt)
             {
+                case TranscriptionEvent.SpeechDetected:
+                    summary = summary with { Speech = summary.Speech + 1 };
+                    break;
                 case TranscriptionEvent.Decoding:
                     summary = summary with { Decoding = summary.Decoding + 1 };
                     break;
@@ -309,11 +312,14 @@ public class HallucinationGuardDecodeTests
         WhisperModelSpec spec, byte[] pcm, int loops, CancellationToken ct)
     {
         var service = CreateService(spec);
-        var summary = new EventSummary(0, 0, 0, []);
+        var summary = new EventSummary(0, 0, 0, 0, []);
         await foreach (var evt in service.TranscribeAsync(Repeat(pcm, loops), ct))
         {
             switch (evt)
             {
+                case TranscriptionEvent.SpeechDetected:
+                    summary = summary with { Speech = summary.Speech + 1 };
+                    break;
                 case TranscriptionEvent.Decoding:
                     summary = summary with { Decoding = summary.Decoding + 1 };
                     break;

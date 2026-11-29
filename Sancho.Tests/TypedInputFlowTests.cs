@@ -43,11 +43,13 @@ public class TypedInputFlowTests
     }
 
     [Fact]
-    public void TypedLineDuringABusyTurnJoinsPendingSpeechInArrivalOrder()
+    public void TypedLineDuringABusyTurnSendsFirstAndIsNotMergedWithSpeech()
     {
         var agent = new StubAgent();
         var (orchestrator, display, _, _, _) = Create([], agent);
-        orchestrator.InputQueue.Add("spoken"); // a completed utterance while busy
+        var clock = 0L;
+        orchestrator.Clock = () => clock;
+        orchestrator.SubmitUtterance("spoken", fromMic: true); // held while busy
 
         Type(orchestrator, "typed");
 
@@ -59,11 +61,8 @@ public class TypedInputFlowTests
 
         orchestrator.HandleKey(EnterKey);
 
-        // It sits in the queued area with the speech marker and no extra colour
-        // outside meeting mode; the draft is not shown in chat until it is sent.
-        Assert.Equal(
-            new[] { "spoken", "typed" },
-            orchestrator.InputQueue.Snapshot().Select(line => line.Text));
+        // Only the typed commit enters the queue; the spoken line is still held.
+        Assert.Equal(new[] { "typed" }, orchestrator.InputQueue.Snapshot().Select(line => line.Text));
         Assert.Contains(display.CurrentState.Queue, cell => cell.Text == "typed" && cell.Ansi is null);
         Assert.Contains("⏳ typed", string.Join('\n', display.ComposeCurrentFrame()));
         Assert.DoesNotContain(display.CurrentState.Chat, cell => cell.Text.Contains("typed"));
@@ -71,8 +70,14 @@ public class TypedInputFlowTests
         orchestrator.InputQueue.MarkReady();
         orchestrator.TryFlushBuffer();
 
-        Assert.Empty(orchestrator.InputQueue.Snapshot());
-        Assert.Equal("spoken" + Environment.NewLine + "typed", Assert.Single(agent.Sent));
+        // Typed drains first and is never merged into the held spoken batch.
+        Assert.Equal(new[] { "typed" }, agent.Sent);
+
+        clock = UtteranceHold.SilenceMilliseconds;
+        orchestrator.InputQueue.MarkReady();
+        orchestrator.SendDueUtterances();
+
+        Assert.Equal(new[] { "typed", "spoken" }, agent.Sent);
         Assert.Contains(display.CurrentState.Chat, cell => cell.Text == "💬 typed");
     }
 
@@ -81,6 +86,8 @@ public class TypedInputFlowTests
     {
         var agent = new StubAgent();
         var (orchestrator, display, _, _, _) = Create(["--meeting"], agent);
+        var clock = 0L;
+        orchestrator.Clock = () => clock;
 
         Type(orchestrator, "hi");
         orchestrator.HandleKey(EnterKey);
@@ -95,11 +102,16 @@ public class TypedInputFlowTests
         Assert.Contains(display.CurrentState.Chat,
             cell => cell.Text == "💬 Me: hi" && cell.Ansi == Display.HistoryColor.Me.Ansi);
 
-        // The other speaker's line is unchanged by the typed path.
-        orchestrator.InputQueue.MarkReady();
+        // The other speaker's line still goes through the hold; typed input
+        // bypassing it does not change the spoken path.
         using var lifetime = new CancellationTokenSource();
         await Drive(orchestrator, lifetime,
             new TranscriptionEvent.Completed("other", FromMic: false));
+        Assert.Contains(display.CurrentState.Queue, cell => cell.Text == "Others: other");
+
+        clock = UtteranceHold.SilenceMilliseconds;
+        orchestrator.InputQueue.MarkReady();
+        orchestrator.SendDueUtterances();
 
         Assert.Contains("Others: other", agent.Sent);
         Assert.Contains(display.CurrentState.Chat,

@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -251,6 +252,48 @@ public sealed class LocalTranscriptionService(
         }
     }
 
+    /// <summary>How one VAD-closed segment should be handled.</summary>
+    internal enum SegmentDisposition
+    {
+        Silent,
+        TooShort,
+        Decode,
+    }
+
+    /// <summary>
+    /// Pure triage of a closed segment: no announced speech at all, announced
+    /// but below the 500 ms decode floor, or decodable.
+    /// </summary>
+    internal static SegmentDisposition ClassifySegment(int segmentSamples, bool speechAnnounced)
+        => !speechAnnounced ? SegmentDisposition.Silent
+            : segmentSamples < VadSampleRate / 2 ? SegmentDisposition.TooShort
+            : SegmentDisposition.Decode;
+
+    /// <summary>
+    /// Applies the triage. A too-short announced segment clears its pending
+    /// audio and returns the terminal event that closes the announced onset,
+    /// so every <see cref="TranscriptionEvent.SpeechDetected"/> has exactly one
+    /// <see cref="TranscriptionEvent.Completed"/> or
+    /// <see cref="TranscriptionEvent.CandidateDropped"/>. Returns null when the
+    /// caller should proceed to decode.
+    /// </summary>
+    internal static TranscriptionEvent? ApplySegmentDisposition(
+        SegmentDisposition disposition, bool isMic, List<float> pending, ref bool speechAnnounced)
+    {
+        switch (disposition)
+        {
+            case SegmentDisposition.Decode:
+            case SegmentDisposition.Silent:
+                return null;
+            case SegmentDisposition.TooShort:
+                pending.Clear();
+                speechAnnounced = false;
+                return new TranscriptionEvent.CandidateDropped(isMic);
+            default:
+                throw new UnreachableException($"Unhandled segment disposition: {disposition}");
+        }
+    }
+
     /// <summary>
     /// Decodes every segment the VAD has finished. The segment itself only
     /// marks the boundary — the audio sent to the recognizer is the pending
@@ -269,8 +312,17 @@ public sealed class LocalTranscriptionService(
         {
             var segment = vad.Front();
             vad.Pop();
-            if (segment.Samples.Length < VadSampleRate / 2 || !hadSpeech)
-                continue; // shorter than 500 ms of speech: noise, not an utterance
+            var disposition = ClassifySegment(segment.Samples.Length, hadSpeech);
+            if (ApplySegmentDisposition(disposition, isMic, pending, ref hadSpeech) is { } terminal)
+            {
+                // Announced but too short to decode: noise, but the onset must
+                // still be terminated so the consumer never waits forever.
+                events.TryWrite(terminal);
+                continue;
+            }
+
+            if (disposition is not SegmentDisposition.Decode)
+                continue;
 
             events.TryWrite(new TranscriptionEvent.Decoding(isMic));
 

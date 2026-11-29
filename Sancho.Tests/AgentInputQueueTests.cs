@@ -8,6 +8,9 @@ namespace Sancho.Tests;
 
 public class AgentInputQueueTests
 {
+    private static QueuedSpeech Line(string text, long sequence, bool fromMic = true) =>
+        new(text, fromMic, sequence);
+
     [Theory]
     [InlineData("claude")]
     [InlineData("codex")]
@@ -50,7 +53,7 @@ public class AgentInputQueueTests
             _ => new HermesAgentService(null, NullLogger<HermesAgentService>.Instance, options)
         };
         var queue = new AgentInputQueue();
-        queue.Add("first spoken request");
+        queue.EnqueueUtterances([Line("first spoken request", 1)]);
         var sent = new List<string>();
         var completed = 0;
         using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(15));
@@ -70,8 +73,7 @@ public class AgentInputQueueTests
                 }
                 if (evt is AgentEvent.TurnStart && sent.Count == 1)
                 {
-                    queue.Add("follow up one");
-                    queue.Add("follow up two");
+                    queue.EnqueueUtterances([Line("follow up one", 2), Line("follow up two", 3)]);
                     Assert.Null(queue.TrySend(agent.Send));
                 }
             }
@@ -90,12 +92,11 @@ public class AgentInputQueueTests
     {
         var queue = new AgentInputQueue();
         var sent = new List<string>();
-        queue.Add("first task");
+        queue.EnqueueUtterances([Line("first task", 1)]);
         Assert.Null(queue.TrySend(sent.Add));
         queue.MarkReady();
         Assert.Equal("first task", queue.TrySend(sent.Add)!.Single().Text);
-        queue.Add("follow up one");
-        queue.Add("follow up two");
+        queue.EnqueueUtterances([Line("follow up one", 2), Line("follow up two", 3)]);
         Assert.Null(queue.TrySend(sent.Add));
         Assert.Equal(new[] { "follow up one", "follow up two" }, queue.Snapshot().Select(line => line.Text));
         queue.MarkReady();
@@ -108,10 +109,46 @@ public class AgentInputQueueTests
     }
 
     [Fact]
+    public void TwoTypedCommitsAreTwoTurns()
+    {
+        var queue = new AgentInputQueue();
+        var sent = new List<string>();
+        queue.EnqueueCommit(Line("first", 1));
+        queue.EnqueueCommit(Line("second", 2));
+
+        queue.MarkReady();
+        Assert.Equal(new[] { "first" }, queue.TrySend(sent.Add)!.Select(line => line.Text));
+        queue.MarkReady();
+        Assert.Equal(new[] { "second" }, queue.TrySend(sent.Add)!.Select(line => line.Text));
+
+        Assert.Equal(new[] { "first", "second" }, sent);
+        Assert.Empty(queue.Snapshot());
+    }
+
+    [Fact]
+    public void TypedCommitDrainsAheadOfSpokenBatch()
+    {
+        var queue = new AgentInputQueue();
+        var sent = new List<string>();
+        queue.EnqueueUtterances([Line("spoken one", 1), Line("spoken two", 2)]);
+        queue.EnqueueCommit(Line("typed", 3));
+
+        queue.MarkReady();
+        Assert.Equal("typed", Assert.Single(queue.TrySend(sent.Add)!).Text);
+        queue.MarkReady();
+        Assert.Equal(
+            new[] { "spoken one", "spoken two" },
+            queue.TrySend(sent.Add)!.Select(line => line.Text));
+
+        Assert.Equal(new[] { "typed", "spoken one" + Environment.NewLine + "spoken two" }, sent);
+        Assert.Empty(queue.Snapshot());
+    }
+
+    [Fact]
     public void RejectedSendRetainsSpeechAndRequiresFreshReady()
     {
         var queue = new AgentInputQueue();
-        queue.Add("keep this request");
+        queue.EnqueueUtterances([Line("keep this request", 1)]);
         queue.MarkReady();
         Assert.Throws<InvalidOperationException>(() => queue.TrySend(_ => throw new InvalidOperationException("closed")));
         Assert.Equal(new[] { "keep this request" }, queue.Snapshot().Select(line => line.Text));
@@ -124,10 +161,10 @@ public class AgentInputQueueTests
     public void ClosedBackendKeepsPendingTranscriptAndCannotResumeSending()
     {
         var queue = new AgentInputQueue();
-        queue.Add("pending request");
+        queue.EnqueueUtterances([Line("pending request", 1)]);
         queue.Stop();
         queue.MarkReady();
-        queue.Add("speech after capture stopped");
+        Assert.False(queue.EnqueueCommit(Line("speech after capture stopped", 2)));
         Assert.Null(queue.TrySend(_ => Assert.Fail("stopped backend must not receive input")));
         Assert.Equal(new[] { "pending request" }, queue.Snapshot().Select(line => line.Text));
     }

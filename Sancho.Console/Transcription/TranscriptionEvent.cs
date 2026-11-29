@@ -26,16 +26,19 @@ public abstract record TranscriptionEvent
     /// <summary>
     /// An utterance ended and its whisper decode has started — drives the
     /// "transcribing…" hint until <see cref="Completed"/> or
-    /// <see cref="CandidateDropped"/> arrives. <see cref="FromMic"/> is
-    /// <c>true</c> for the microphone stream (<c>Me</c>), <c>false</c> for the
-    /// system output (<c>Others</c>).
+    /// <see cref="CandidateDropped"/> arrives. A segment too short to decode
+    /// skips this and emits <see cref="CandidateDropped"/> directly.
+    /// <see cref="FromMic"/> is <c>true</c> for the microphone stream
+    /// (<c>Me</c>), <c>false</c> for the system output (<c>Others</c>).
     /// </summary>
     public sealed record Decoding(bool FromMic) : TranscriptionEvent;
 
     /// <summary>
-    /// A decoded candidate was rejected (non-speech audio, empty, or
-    /// tag/punctuation only). Terminal for the preceding <see cref="Decoding"/>;
-    /// the UI returns to the idle listening prompt and nothing is forwarded.
+    /// A candidate was dropped (non-speech audio, empty, tag/punctuation only,
+    /// or speech announced but too short to decode). Terminal for the
+    /// preceding speech onset — a <see cref="Decoding"/> may not have been
+    /// emitted — so every announced onset has exactly one terminal event. The
+    /// UI returns to the idle listening prompt and nothing is forwarded.
     /// <see cref="FromMic"/> is <c>true</c> for the microphone stream
     /// (<c>Me</c>), <c>false</c> for the system output (<c>Others</c>).
     /// </summary>

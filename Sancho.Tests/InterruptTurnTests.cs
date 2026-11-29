@@ -7,6 +7,7 @@ using Sancho.Console.Agents;
 using Sancho.Console.Audio;
 using Sancho.Console.Cli;
 using Sancho.Console.Orchestration;
+using Sancho.Console.Transcription;
 using Xunit;
 
 namespace Sancho.Tests;
@@ -48,7 +49,7 @@ public class InterruptTurnTests
         Assert.False(session.LifetimeCancelled);
 
         // The stream still accepts the next turn.
-        session.Orchestrator.InputQueue.Add("next");
+        session.Orchestrator.InputQueue.EnqueueUtterances([new QueuedSpeech("next", true, 1)]);
         session.Orchestrator.InputQueue.MarkReady();
         session.Orchestrator.TryFlushBuffer();
         Assert.Equal(new[] { "first", "next" }, session.Agent!.Sent);
@@ -68,7 +69,8 @@ public class InterruptTurnTests
         // A different turn starts; its interrupt is a fresh first press. Speech
         // queued for that turn must survive both interruptions.
         session.Agent!.StartTurn("second");
-        session.Orchestrator.InputQueue.Add("queued during the interrupt");
+        session.Orchestrator.InputQueue.EnqueueUtterances(
+            [new QueuedSpeech("queued during the interrupt", true, 1)]);
         clock = 500;
         Assert.True(session.Orchestrator.HandleKey(CtrlC));
 
@@ -122,17 +124,20 @@ public class InterruptTurnTests
         await session.WaitForInitialReady();
 
         session.Agent!.StartTurn("first");
-        session.Orchestrator.InputQueue.Add("during");
+        session.Orchestrator.InputQueue.EnqueueUtterances([new QueuedSpeech("during", true, 1)]);
 
         clock = 100;
         Assert.True(session.Orchestrator.HandleKey(CtrlC));
 
-        session.Orchestrator.InputQueue.Add("after");
+        session.Orchestrator.InputQueue.EnqueueUtterances([new QueuedSpeech("after", true, 2)]);
         session.Agent!.Emit(AgentEvent.Ready.Instance);
 
         await WaitUntilAsync(() => session.Agent!.Sent.Count == 2);
+        session.Agent!.Emit(AgentEvent.Ready.Instance);
+        await WaitUntilAsync(() => session.Agent!.Sent.Count == 3);
         Assert.Equal("first", session.Agent!.Sent[0]);
-        Assert.Equal("during" + Environment.NewLine + "after", session.Agent!.Sent[1]);
+        Assert.Equal("during", session.Agent!.Sent[1]);
+        Assert.Equal("after", session.Agent!.Sent[2]);
         Assert.Equal(1, Count(string.Join('\n', session.Agent!.Sent), "first"));
     }
 
@@ -194,7 +199,7 @@ public class InterruptTurnTests
         Assert.Empty(session.Agent!.Sent);
         Assert.Empty(session.Orchestrator.InputQueue.Snapshot());
 
-        session.Orchestrator.InputQueue.Add("hello");
+        session.Orchestrator.InputQueue.EnqueueUtterances([new QueuedSpeech("hello", true, 1)]);
         session.Orchestrator.InputQueue.MarkReady();
         session.Orchestrator.TryFlushBuffer();
         Assert.Equal(new[] { "hello" }, session.Agent!.Sent);
@@ -323,9 +328,58 @@ public class InterruptTurnTests
         }
     }
 
+    [Fact]
+    public async Task EveryTranscriptionEventSubtypeIsHandledWithoutThrowing()
+    {
+        // One instance per concrete TranscriptionEvent subtype. The reflection
+        // check fails when a subtype is added without a sample; consuming the
+        // samples then fails with UnreachableException when one has no arm.
+        var samples = new Dictionary<Type, TranscriptionEvent>
+        {
+            [typeof(TranscriptionEvent.Delta)] = new TranscriptionEvent.Delta("partial"),
+            [typeof(TranscriptionEvent.Completed)] = new TranscriptionEvent.Completed("text", true),
+            [typeof(TranscriptionEvent.SpeechDetected)] = new TranscriptionEvent.SpeechDetected(true),
+            [typeof(TranscriptionEvent.Decoding)] = new TranscriptionEvent.Decoding(true),
+            [typeof(TranscriptionEvent.CandidateDropped)] = new TranscriptionEvent.CandidateDropped(true),
+            [typeof(TranscriptionEvent.Connected)] = new TranscriptionEvent.Connected(),
+            [typeof(TranscriptionEvent.Reconnecting)] = new TranscriptionEvent.Reconnecting("reconnecting"),
+            [typeof(TranscriptionEvent.Failed)] = new TranscriptionEvent.Failed("failed"),
+        };
+
+        var subtypes = typeof(TranscriptionEvent).Assembly.GetTypes()
+            .Where(t => t.IsSubclassOf(typeof(TranscriptionEvent)) && !t.IsAbstract)
+            .Select(t => t.Name)
+            .OrderBy(name => name)
+            .ToArray();
+        Assert.Equal(subtypes, samples.Keys.Select(t => t.Name).OrderBy(name => name).ToArray());
+
+        var previousOut = System.Console.Out;
+        System.Console.SetOut(new CapturedWriter());
+        try
+        {
+            var orchestrator = new Orchestrator(
+                audioSourceFactory: null!,
+                transcriptionService: null!,
+                cliArgs: CliArgs.Parse([]),
+                agentService: new StubAgent(),
+                display: new Display(),
+                micMonitor: new AudioLevelMonitor(),
+                logger: new ListLogger<Orchestrator>());
+
+            using var capture = new CancellationTokenSource();
+            using var lifetime = new CancellationTokenSource();
+            await orchestrator.ConsumeTranscriptionEvents(
+                AsStream(samples.Values), capture, lifetime.Token);
+        }
+        finally
+        {
+            System.Console.SetOut(previousOut);
+        }
+    }
+
     // ── Helpers ────────────────────────────────────────────────────
 
-    private static async IAsyncEnumerable<AgentEvent> AsStream(IEnumerable<AgentEvent> events)
+    private static async IAsyncEnumerable<T> AsStream<T>(IEnumerable<T> events)
     {
         foreach (var evt in events)
             yield return evt;

@@ -42,6 +42,23 @@ public sealed class Orchestrator(
     private StreamWriter? _notes;
 
     private readonly AgentInputQueue _inputQueue = new();
+    private readonly UtteranceHold _hold = new();
+
+    // Serializes the hold→queue handoff (peek/enqueue/commit) with the pending
+    // view, so a released batch can never be enqueued twice or reordered
+    // against a concurrent accept. Lock order is always this gate first.
+    private readonly object _pendingGate = new();
+    private long _nextPendingSequence;
+
+    // The wake loop's change signal. DropWrite coalesces bursts: the loop
+    // recomputes the deadline after every wake, so a dropped signal is safe.
+    private readonly Channel<bool> _holdChanged = Channel.CreateBounded<bool>(new BoundedChannelOptions(1)
+    {
+        FullMode = BoundedChannelFullMode.DropWrite,
+        SingleReader = true,
+        SingleWriter = false,
+    });
+
     private readonly AudioLevelMonitor _othersMonitor = new();
     private string? _currentDelta;
 
@@ -52,6 +69,14 @@ public sealed class Orchestrator(
     // Test seam for the auto-repeat window; the real key reader uses the clock.
     internal Func<long> Clock { get; set; } = () => Environment.TickCount64;
     private long? _lastMuteKeyTicks;
+
+    // Seam for the hold wake loop: production waits on Task.Delay, tests
+    // complete the returned task without sleeping.
+    internal Func<long, CancellationToken, Task> HoldDelay { get; set; } =
+        (milliseconds, ct) => Task.Delay(TimeSpan.FromMilliseconds(milliseconds), ct);
+
+    // Test seam (like Clock/ReadKey): counts waits on the hold signal.
+    internal int HoldLoopWaitCount;
 
     // The key reader used by the key loop. Tests replace it to simulate a
     // redirected stdin, where Console.ReadKey throws.
@@ -122,6 +147,9 @@ public sealed class Orchestrator(
 
     /// <summary>The pending-speech queue (test seam; not production API).</summary>
     internal AgentInputQueue InputQueue => _inputQueue;
+
+    /// <summary>The utterance hold (test seam; not production API).</summary>
+    internal UtteranceHold Hold => _hold;
 
     public async Task RunAsync(CancellationToken ct)
     {
@@ -217,6 +245,7 @@ public sealed class Orchestrator(
             : RunTranscriptionLoopAsync(
                 channel.Reader.ReadAllAsync(cts.Token), captureCts, cts.Token);
         var micTask = MonitorMicAsync(cts.Token);
+        var holdTask = agentService is null ? null : RunHoldLoopAsync(cts.Token);
 
         void OnCancelKeyPress(object? sender, System.ConsoleCancelEventArgs e)
         {
@@ -276,6 +305,7 @@ public sealed class Orchestrator(
 
             await cts.CancelAsync();
             var shutdownTasks = new List<Task> { captureTask, transcribeTask, micTask };
+            if (holdTask is not null) shutdownTasks.Add(holdTask);
             if (loopbackTask is not null) shutdownTasks.Add(loopbackTask);
             if (agentTask is not null) shutdownTasks.Add(agentTask);
             await Task.WhenAll(shutdownTasks);
@@ -288,6 +318,10 @@ public sealed class Orchestrator(
             System.Console.CancelKeyPress -= OnCancelKeyPress;
             restoreControlC();
             _notes?.Dispose();
+            // Complete only after the tasks (including the wake loop) are
+            // awaited; the loop also catches ChannelClosedException for an
+            // abnormal exit that reaches here first.
+            _holdChanged.Writer.TryComplete();
         }
 
         display.Complete();
@@ -492,22 +526,21 @@ public sealed class Orchestrator(
             return;
         }
 
-        if (SubmitUtterance(pending, fromMic: true))
+        if (SubmitUtterance(pending, fromMic: true, sendNow: true))
             display.Input.ClearDraft();
         else
             display.Input.SetAvailable(false);
-
-        UpdateTranscript();
     }
 
     /// <summary>
     /// The one delivery path for a completed utterance, spoken or typed:
-    /// meeting attribution, the plain-output line, the notes file, or the
-    /// queue plus a flush. <paramref name="fromMic"/> is <c>true</c> for the
+    /// meeting attribution, the plain-output line, the notes file, then either
+    /// an immediate typed commit or the hold that releases a spoken batch once
+    /// the user has finished. <paramref name="fromMic"/> is <c>true</c> for the
     /// user's own stream (microphone or typed), <c>false</c> for the system
     /// output. F7 will choose the target instance here.
     /// </summary>
-    internal bool SubmitUtterance(string text, bool fromMic)
+    internal bool SubmitUtterance(string text, bool fromMic, bool sendNow = false)
     {
         if (MeetingMode)
             text = (fromMic ? "Me: " : "Others: ") + text;
@@ -523,9 +556,21 @@ public sealed class Orchestrator(
             return true;
         }
 
-        var accepted = _inputQueue.Add(text, fromMic);
-        TryFlushBuffer();
-        return accepted;
+        var line = new QueuedSpeech(text, fromMic, Interlocked.Increment(ref _nextPendingSequence));
+
+        // A typed Enter is an explicit commit: it bypasses the hold and drains
+        // ahead of held speech, never merged into the pending spoken batch.
+        if (sendNow)
+        {
+            var accepted = _inputQueue.EnqueueCommit(line);
+            if (!TryFlushBuffer())
+                UpdateTranscript();
+            return accepted;
+        }
+
+        var held = _hold.Accept(line, Clock());
+        SignalHold();
+        return held;
     }
 
     /// <summary>
@@ -591,7 +636,7 @@ public sealed class Orchestrator(
                     case AgentEvent.Ready:
                         EndTurnLifecycle();
                         _inputQueue.MarkReady();
-                        TryFlushBuffer();
+                        SendDueUtterances();
                         break;
 
                     case AgentEvent.TurnStart:
@@ -662,6 +707,7 @@ public sealed class Orchestrator(
         {
             _suppressTurnOutput = false;
             _inputQueue.Stop();
+            CloseHold();
             // Nothing can be delivered now: show the box unavailable and keep
             // any draft instead of letting a commit vanish silently.
             display.Input.SetAvailable(false);
@@ -738,20 +784,27 @@ public sealed class Orchestrator(
                     // ever shows the connection state (connected/reconnecting/
                     // failed), so it stays untouched here.
                     SetHint(ListeningHint(speech.FromMic), Display.HistoryColor.Ok);
+                    _hold.NoteSpeechStarted(speech.FromMic);
+                    SignalHold();
                     UpdateTranscript();
                     break;
 
                 case TranscriptionEvent.Decoding decoding:
                     SetHint(TranscribingHint(decoding.FromMic), Display.HistoryColor.Ok);
+                    _hold.NoteSpeechEnded(decoding.FromMic, Clock());
+                    SignalHold();
                     UpdateTranscript();
                     break;
 
-                case TranscriptionEvent.CandidateDropped:
-                    // The decode finished but the audio was judged non-speech:
-                    // nothing is shown, sent or appended, and the hint returns
-                    // to the idle prompt instead of staying on "Transcribing…".
+                case TranscriptionEvent.CandidateDropped dropped:
+                    // The decode finished but the audio was judged non-speech
+                    // (or was too short to decode): nothing is shown, sent or
+                    // appended. The onset is closed and the silence restarts,
+                    // so a noise burst cannot send held speech early.
                     _currentDelta = null;
                     SetHint(IdleHint, Display.HistoryColor.Dim);
+                    _hold.NoteUtteranceDropped(dropped.FromMic, Clock());
+                    SignalHold();
                     UpdateTranscript();
                     break;
 
@@ -774,6 +827,9 @@ public sealed class Orchestrator(
                     logger.LogError("Transcription failed: {Message}", msg);
                     SetStatus("transcription: failed", Display.HistoryColor.Error);
                     SetHint(null, Display.HistoryColor.Dim);
+                    // A held batch stays visible but nothing more can be
+                    // finalized into it; typed input keeps working.
+                    CloseHold();
                     UpdateTranscript();
                     display.History.AppendLine($"🛑 {msg}", Display.HistoryColor.Error);
                     display.History.AppendLine(
@@ -781,6 +837,13 @@ public sealed class Orchestrator(
                         Display.HistoryColor.Dim);
                     captureCts.Cancel();
                     break;
+
+                default:
+                    // A new transcription event must be handled here; CS8509
+                    // does not protect switch statements, so this arm fails
+                    // loudly instead of dropping the event silently.
+                    throw new UnreachableException(
+                        $"Unhandled transcription event: {evt.GetType().Name}");
             }
         }
     }
@@ -914,10 +977,19 @@ public sealed class Orchestrator(
         if (display.IsPlain)
             return;
 
-        var lines = _inputQueue.Snapshot()
-            .Select(line => new Display.TranscriptLine(
-                line.Text, SpeakerColor(line.FromMic, MeetingMode)))
-            .ToArray();
+        Display.TranscriptLine[] lines;
+        lock (_pendingGate)
+        {
+            // Held and queued lines in one arrival-ordered view: a released
+            // older batch stays above newer held lines while the agent is busy.
+            lines = _hold.Snapshot()
+                .Concat(_inputQueue.Snapshot())
+                .OrderBy(line => line.Sequence)
+                .Select(line => new Display.TranscriptLine(
+                    line.Text, SpeakerColor(line.FromMic, MeetingMode)))
+                .ToArray();
+        }
+
         display.Transcript.Set(lines, _currentDelta, _hintText, _hintColor);
     }
 
@@ -933,12 +1005,12 @@ public sealed class Orchestrator(
 
     // ── Buffer flush ───────────────────────────────────────────────
 
-    internal void TryFlushBuffer()
+    internal bool TryFlushBuffer()
     {
         try
         {
             var batch = _inputQueue.TrySend(agentService!.Send);
-            if (batch is null) return;
+            if (batch is null) return false;
             // Plain mode already printed each utterance at finalize; echoing the
             // batch here would duplicate it. Interactive mode moves the queued
             // lines from the queue strip into the chat pane.
@@ -951,12 +1023,107 @@ public sealed class Orchestrator(
                         SpeakerColor(line.FromMic, colorize));
             }
             UpdateTranscript();
+            return true;
         }
         catch (InvalidOperationException ex)
         {
             logger.LogError(ex, "Assistant rejected buffered input");
             display.History.AppendLine($"⚠ Assistant could not accept input: {ex.Message}", Display.HistoryColor.Error);
-            UpdateTranscript();
+            // Callers repaint on a false return; repainting here would render twice.
+            return false;
         }
+    }
+
+    // ── Utterance hold ─────────────────────────────────────────────
+
+    /// <summary>
+    /// Moves every stream's due batch into the queue and sends the next
+    /// message when the agent is ready. Peek then commit means a line accepted
+    /// concurrently survives; <see cref="_pendingGate"/> keeps the two callers
+    /// (wake loop and Ready) from enqueuing the same batch twice.
+    /// </summary>
+    internal void SendDueUtterances()
+    {
+        if (agentService is null)
+            return; // --notes: nothing is sent
+
+        var now = Clock();
+        lock (_pendingGate)
+        {
+            // Mic first: a busy others stream never delays the user's batch.
+            if (ReleaseDue(true, now))
+                ReleaseDue(false, now);
+        }
+
+        if (!TryFlushBuffer())
+            UpdateTranscript();
+    }
+
+    /// <summary>Enqueues one stream's due batch; closes the hold if the queue has stopped.</summary>
+    private bool ReleaseDue(bool fromMic, long now)
+    {
+        if (_hold.PeekDue(fromMic, now) is not { } batch)
+            return true;
+        if (!_inputQueue.EnqueueUtterances(batch))
+        {
+            // The queue stopped: keep the lines visible and stop the loop
+            // instead of spinning on an overdue stream.
+            CloseHold();
+            return false;
+        }
+        _hold.CommitDue(fromMic, batch);
+        return true;
+    }
+
+    /// <summary>
+    /// Waits to the earliest hold deadline (or for a change signal) and sends
+    /// due batches. Computes before waiting and never sleeps for a negative
+    /// duration: an already-overdue deadline sends immediately. Test seams
+    /// (<see cref="HoldDelay"/>, <see cref="HoldLoopWaitCount"/>) replace the
+    /// real wait.
+    /// </summary>
+    internal async Task RunHoldLoopAsync(CancellationToken ct)
+    {
+        try
+        {
+            while (!ct.IsCancellationRequested && !_hold.IsClosed)
+            {
+                var deadline = _hold.NextDeadline;
+                if (deadline is null)
+                {
+                    Interlocked.Increment(ref HoldLoopWaitCount);
+                    // No drain: a signal buffered before the read is delivered,
+                    // and a stale one only costs one re-evaluation.
+                    await _holdChanged.Reader.ReadAsync(ct);
+                    continue;
+                }
+
+                var remaining = deadline.Value - Clock();
+                if (remaining > 0)
+                {
+                    await HoldDelay(remaining, ct);
+                    continue; // recompute; a mutation may have moved the deadline
+                }
+
+                SendDueUtterances(); // already overdue: never a negative delay
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+        catch (ChannelClosedException)
+        {
+            // The writer completed while the loop was waiting (abnormal exit).
+        }
+    }
+
+    /// <summary>Wakes the hold loop without blocking; a full channel drops the write.</summary>
+    private void SignalHold() => _holdChanged.Writer.TryWrite(true);
+
+    /// <summary>Closes the hold and wakes the loop so it stops instead of waiting.</summary>
+    internal void CloseHold()
+    {
+        _hold.Close();
+        SignalHold();
     }
 }

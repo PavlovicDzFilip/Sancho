@@ -11,7 +11,7 @@ public class DummyAgentTests
     {
         var agent = new DummyAgentService();
         var queue = new AgentInputQueue();
-        queue.Add("  first recognized sentence!  ");
+        queue.EnqueueUtterances([new QueuedSpeech("  first recognized sentence!  ", true, 1)]);
         using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         await using var events = agent.RunAsync(lifetime.Token).GetAsyncEnumerator(lifetime.Token);
         var replies = new List<string>();
@@ -34,8 +34,8 @@ public class DummyAgentTests
                     Assert.Throws<InvalidOperationException>(() => agent.Send("must not overlap"));
                     break;
                 case AgentEvent.TurnStart when sent == 1:
-                    queue.Add("follow up one");
-                    queue.Add("follow up two");
+                    queue.EnqueueUtterances(
+                        [new QueuedSpeech("follow up one", true, 2), new QueuedSpeech("follow up two", true, 3)]);
                     Assert.Null(queue.TrySend(agent.Send));
                     break;
                 case AgentEvent.AssistantText(var text): replies.Add(text); break;

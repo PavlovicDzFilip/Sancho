@@ -94,7 +94,7 @@ public class SpeakerStylingTests
         try
         {
             System.Console.SetOut(output);
-            orchestrator.InputQueue.Add("Others: hi", fromMic: false);
+            orchestrator.InputQueue.EnqueueCommit(new QueuedSpeech("Others: hi", false, 1));
             orchestrator.InputQueue.MarkReady();
             orchestrator.TryFlushBuffer();
         }

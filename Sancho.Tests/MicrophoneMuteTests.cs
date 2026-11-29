@@ -62,10 +62,13 @@ public class MicrophoneMuteTests
         mute.Toggle();
         var meter = new AudioLevelMonitor();
         var channel = Channel.CreateUnbounded<byte[]>();
+        var writer = new LevelTrackedWriter(channel.Writer, meter);
 
         for (var i = 0; i < 10; i++)
-            mute.Forward(Signal(4800), channel.Writer, meter);
+            mute.Forward(Signal(4800), writer);
 
+        // Only the injected silence reaches the publish boundary, so the
+        // muted speech never moves the meter.
         Assert.Equal(0, meter.Level);
     }
 
@@ -83,7 +86,7 @@ public class MicrophoneMuteTests
 
         while (total < MicrophoneMute.FlushBytes)
         {
-            Assert.True(mute.Forward(Signal(sizes[index++ % sizes.Length]), channel.Writer, null));
+            Assert.True(mute.Forward(Signal(sizes[index++ % sizes.Length]), channel.Writer));
             foreach (var chunk in Drain(channel.Reader))
             {
                 Assert.All(chunk, b => Assert.Equal(0, b));
@@ -94,7 +97,7 @@ public class MicrophoneMuteTests
         Assert.Equal(MicrophoneMute.FlushBytes, total);
 
         // The next captured chunk arrives after the budget and is discarded.
-        Assert.True(mute.Forward(Signal(4800), channel.Writer, null));
+        Assert.True(mute.Forward(Signal(4800), channel.Writer));
         Assert.Empty(Drain(channel.Reader));
     }
 
@@ -108,7 +111,7 @@ public class MicrophoneMuteTests
         // `FlushBytes / 480` reads of 480 bytes sum to exactly the budget.
         var reads = MicrophoneMute.FlushBytes / 480;
         for (var i = 0; i < reads; i++)
-            mute.Forward(Signal(480), channel.Writer, null);
+            mute.Forward(Signal(480), channel.Writer);
 
         var written = Drain(channel.Reader);
         Assert.Equal(MicrophoneMute.FlushBytes, written.Sum(c => c.Length));
@@ -125,7 +128,7 @@ public class MicrophoneMuteTests
 
         // Five minutes of capture at 10 chunks/s.
         for (var i = 0; i < 5 * 60 * 10; i++)
-            mute.Forward(chunk, channel.Writer, null);
+            mute.Forward(chunk, channel.Writer);
 
         var written = Drain(channel.Reader);
         Assert.Equal(MicrophoneMute.FlushBytes, written.Sum(c => c.Length));
@@ -138,20 +141,20 @@ public class MicrophoneMuteTests
         var mute = new MicrophoneMute();
         var meter = new AudioLevelMonitor();
         var channel = Channel.CreateUnbounded<byte[]>();
-        var writer = channel.Writer;
+        var writer = new LevelTrackedWriter(channel.Writer, meter);
 
         // Live audio captured before the press is forwarded as-is.
         var preMute = Signal(4800);
-        Assert.True(mute.Forward(preMute, writer, meter));
+        Assert.True(mute.Forward(preMute, writer));
 
         // Mute: one captured chunk becomes part of the silence budget.
         mute.Toggle();
-        Assert.True(mute.Forward(Signal(4800), writer, meter));
+        Assert.True(mute.Forward(Signal(4800), writer));
 
         // Unmute: the *rest* of the gap must be written before the live chunk.
         mute.Toggle();
         var postMute = Signal(4800);
-        Assert.True(mute.Forward(postMute, writer, meter));
+        Assert.True(mute.Forward(postMute, writer));
 
         var written = Drain(channel.Reader);
 

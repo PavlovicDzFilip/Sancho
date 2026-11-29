@@ -30,4 +30,15 @@ edited, and the change is made through that agent's owner like any other edit.
 
 ## Entries
 
-_(none yet)_
+### R-1 — cross-cutting concerns threaded into every audio adapter
+- **Observed:** F1 (meeting-others-display) added the level-tracker update to each
+  capture source (`MicrophoneAudioSource`, `LoopbackAudioSource`, `FfmpegAudioSource`)
+  and passed the monitor through the factory, instead of observing at the shared
+  writer seam. Code review passed it.
+- **Why:** no rule told the architect or reviewer to prefer a decorator, so the
+  anti-pattern looked like a normal per-source change.
+- **Proposal:** add "cross-cutting concerns — observe at the seam" to the reviewer
+  checklist, design checks and both modes (applied 2026-11-29).
+- **Targets:** reviewer (applied); architect (candidate).
+- **Evidence:** n=1 observation (F1).
+- **Status:** approved (reviewer); proposed (architect).

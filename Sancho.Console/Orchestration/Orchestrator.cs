@@ -160,7 +160,10 @@ public sealed class Orchestrator(
         if (MeetingMode)
             display.History.AppendLine("🎤 Me + 🔊 Others — meeting mode, lines labeled Me/Others.");
 
-        display.History.AppendLine("   Press F2 to mute or unmute the microphone.", Display.HistoryColor.Dim);
+        // The gesture is only usable with a console to read keys from; a
+        // redirected run has no mute and should not advertise one.
+        if (!System.Console.IsInputRedirected)
+            display.History.AppendLine("   Press F2 to mute or unmute the microphone.", Display.HistoryColor.Dim);
 
         if (agentService is { ContinueSession: true })
             PrintContinuedSession();
@@ -289,10 +292,15 @@ public sealed class Orchestrator(
         if (key.Key == MuteKey)
         {
             var now = Clock();
-            if (_lastMuteKeyTicks is { } last && now - last < MuteRepeatWindowMilliseconds)
-                return true; // auto-repeat from a held key
-
+            var repeating = _lastMuteKeyTicks is { } last
+                            && now - last < MuteRepeatWindowMilliseconds;
+            // Slide the window on every F2 event, ignored or not: a held key
+            // keeps arriving faster than the window, so it toggles exactly once
+            // instead of again every window-length.
             _lastMuteKeyTicks = now;
+            if (repeating)
+                return true;
+
             _mute.Toggle();
             RenderMuteChange();
         }

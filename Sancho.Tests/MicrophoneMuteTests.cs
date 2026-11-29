@@ -70,7 +70,7 @@ public class MicrophoneMuteTests
     }
 
     [Fact]
-    public void FlushBudgetIsTwoSecondsAcrossIrregularChunkSizes()
+    public void FlushBudgetSumsExactlyAcrossIrregularChunkSizes()
     {
         var mute = new MicrophoneMute();
         mute.Toggle();
@@ -105,8 +105,9 @@ public class MicrophoneMuteTests
         mute.Toggle();
         var channel = Channel.CreateUnbounded<byte[]>();
 
-        // 200 reads of 480 bytes = exactly 96,000 bytes (2 s).
-        for (var i = 0; i < 200; i++)
+        // `FlushBytes / 480` reads of 480 bytes sum to exactly the budget.
+        var reads = MicrophoneMute.FlushBytes / 480;
+        for (var i = 0; i < reads; i++)
             mute.Forward(Signal(480), channel.Writer, null);
 
         var written = Drain(channel.Reader);
@@ -137,19 +138,34 @@ public class MicrophoneMuteTests
         var mute = new MicrophoneMute();
         var meter = new AudioLevelMonitor();
         var channel = Channel.CreateUnbounded<byte[]>();
+        var writer = channel.Writer;
 
-        mute.Toggle();
-        var muted = Signal(4800);
-        Assert.True(mute.Forward(muted, channel.Writer, meter));
-        Assert.Equal(0, meter.Level); // muted audio never reaches the meter
+        // Live audio captured before the press is forwarded as-is.
+        var preMute = Signal(4800);
+        Assert.True(mute.Forward(preMute, writer, meter));
 
+        // Mute: one captured chunk becomes part of the silence budget.
         mute.Toggle();
-        var live = Signal(4800);
-        Assert.True(mute.Forward(live, channel.Writer, meter));
+        Assert.True(mute.Forward(Signal(4800), writer, meter));
+
+        // Unmute: the *rest* of the gap must be written before the live chunk.
+        mute.Toggle();
+        var postMute = Signal(4800);
+        Assert.True(mute.Forward(postMute, writer, meter));
 
         var written = Drain(channel.Reader);
-        Assert.Equal(MicrophoneMute.FlushBytes, written.Sum(c => c.Length) - live.Length);
-        Assert.Equal(1, written.Count(c => c.SequenceEqual(live)));
+
+        // Order: pre-mute live, then zeros summing to the full silence gap, then
+        // the post-mute live chunk last. Discharge-after-forward would fail here.
+        Assert.True(written.Count >= 3);
+        Assert.Same(preMute, written[0]);
+        Assert.Same(postMute, written[^1]);
+
+        var middle = written[1..^1];
+        Assert.All(middle, chunk => Assert.All(chunk, b => Assert.Equal(0, b)));
+        Assert.Equal(MicrophoneMute.FlushBytes, middle.Sum(c => c.Length));
+
+        Assert.Equal(1, written.Count(c => ReferenceEquals(c, postMute)));
         Assert.True(meter.Level > 0.5, "the live post-unmute chunk must move the meter");
     }
 }

@@ -90,7 +90,7 @@ public class MicrophoneMuteCaptureTests
     }
 
     [Fact]
-    public void MuteFlushSumsToTwoSecondsAcrossIrregularFfmpegReads()
+    public void MuteFlushSumsExactlyAcrossIrregularFfmpegReads()
     {
         var mute = new MicrophoneMute();
         mute.Toggle();

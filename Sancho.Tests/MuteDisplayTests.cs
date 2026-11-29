@@ -128,15 +128,22 @@ public class MuteDisplayTests
     public void HeldMuteKeyWritesOneLine()
     {
         var (orchestrator, _) = Create([]);
-        orchestrator.Clock = () => 500; // both events inside the repeat window
+        var clock = 0L;
+        orchestrator.Clock = () => clock;
 
         var original = System.Console.Out;
         using var output = new StringWriter();
         try
         {
             System.Console.SetOut(output);
-            orchestrator.HandleKey(MuteKey);
-            orchestrator.HandleKey(MuteKey);
+            // A held key repeats every ~500 ms, each longer than it takes to
+            // cross the 700 ms window measured from the *previous* event — the
+            // window must slide, or a repeat at ~1000 ms toggles again.
+            foreach (var tick in new long[] { 0, 500, 1000, 1500, 2000 })
+            {
+                clock = tick;
+                orchestrator.HandleKey(MuteKey);
+            }
         }
         finally
         {

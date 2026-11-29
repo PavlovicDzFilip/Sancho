@@ -4,7 +4,7 @@ namespace Sancho.Console.Audio;
 
 /// <summary>
 /// Owns the process-wide microphone mute state and gates every captured
-/// microphone chunk. While muted the first two seconds are replaced with
+/// microphone chunk. While muted the first few seconds are replaced with
 /// digital silence — enough to close the silero VAD's in-progress utterance —
 /// and everything after that is discarded, so nothing captured after the press
 /// is transcribed. Capture keeps running; the system-audio stream is never
@@ -14,11 +14,13 @@ namespace Sancho.Console.Audio;
 public sealed class MicrophoneMute
 {
     /// <summary>
-    /// Two seconds of PCM16 mono at 24 kHz (24,000 samples/s × 2 bytes × 2 s),
+    /// Three seconds of PCM16 mono at 24 kHz (24,000 samples/s × 2 bytes × 3 s),
     /// measured in bytes so irregular capture reads still sum to the full gap.
-    /// Exceeds silero's 1.5 s <c>MinSilenceDuration</c>.
+    /// Verified against the real silero pipeline: two seconds of silence did not
+    /// reliably close the open segment (its 1.5 s <c>MinSilenceDuration</c> plus
+    /// decay and 500 ms batching), three seconds does.
     /// </summary>
-    internal const int FlushBytes = 96_000;
+    internal const int FlushBytes = 144_000;
 
     private readonly object _gate = new();
     private int _flushRemainingBytes;

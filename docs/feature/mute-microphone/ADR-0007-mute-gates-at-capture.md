@@ -21,11 +21,13 @@ it reaches the transcription channel:
 
 - **Live** (unmuted, budget spent): forward the chunk through the level tracker
   and into the channel.
-- **Muting**: replace the first **2 s of captured audio with digital silence**,
-  then discard the rest. The budget is counted in bytes (96,000 = 24,000 Hz ×
-  2 bytes × 2 s), so irregular `ReadAsync` sizes on the ffmpeg path still sum to
-  the full gap; a chunk count would not. Two seconds exceeds silero's verified
-  1.5 s `MinSilenceDuration`, so the VAD closes the utterance that was in
+- **Muting**: replace the first **3 s of captured audio with digital silence**,
+  then discard the rest. The budget is counted in bytes (144,000 = 24,000 Hz ×
+  2 bytes × 3 s), so irregular `ReadAsync` sizes on the ffmpeg path still sum to
+  the full gap; a chunk count would not. Two seconds — enough in theory to
+  exceed silero's 1.5 s `MinSilenceDuration` — did not reliably close the
+  segment through the real pipeline (decay plus 500 ms batching), so three
+  seconds is what the VAD actually needs; it closes the utterance that was in
   progress at the press. Nothing captured after the press is written.
 - **Fast unmute**: on the first post-unmute chunk with budget left, emit the
   remaining silence first, then forward the captured chunk unchanged. This

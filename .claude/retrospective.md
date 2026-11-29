@@ -37,8 +37,11 @@ edited, and the change is made through that agent's owner like any other edit.
   writer seam. Code review passed it.
 - **Why:** no rule told the architect or reviewer to prefer a decorator, so the
   anti-pattern looked like a normal per-source change.
-- **Proposal:** add "cross-cutting concerns — observe at the seam" to the reviewer
-  checklist, design checks and both modes (applied 2026-11-29).
-- **Targets:** reviewer (applied); architect (candidate).
-- **Evidence:** n=1 observation (F1).
-- **Status:** approved (reviewer); proposed (architect).
+- **Proposal:** generalize beyond this instance to **responsibility placement** — a
+  responsibility lives where it changes for its own reason (reason to change, one
+  reason many places, locality, ownership, dependency direction) — and add it to the
+  architect's design rules and the reviewer's checklist, design checks and both modes
+  (applied 2026-11-29). The earlier narrow "cross-cutting concerns" item is replaced.
+- **Targets:** architect (applied); reviewer (applied).
+- **Evidence:** n=1 observation (F1), one instance of a general class.
+- **Status:** approved (architect + reviewer).

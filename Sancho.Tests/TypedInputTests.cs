@@ -112,7 +112,7 @@ public class TypedInputTests
     [Fact]
     public void TypingIsAcceptedOnTheInputPaneAtStartup()
     {
-        var (orchestrator, display, _, _, _) = Create();
+        var (orchestrator, display, _) = Create();
         Assert.Equal(FocusPane.Input, display.CurrentFocus);
 
         orchestrator.HandleKey(Char('h'));
@@ -130,7 +130,7 @@ public class TypedInputTests
     [Fact]
     public void TypingWhileAnotherPaneIsFocusedLeavesTheDraftUntouched()
     {
-        var (orchestrator, display, _, _, _) = Create();
+        var (orchestrator, display, _) = Create();
 
         orchestrator.HandleKey(TabKey); // input -> sidebar
         Assert.Equal(FocusPane.Sidebar, display.CurrentFocus);
@@ -145,7 +145,7 @@ public class TypedInputTests
     [Fact]
     public void EscapeWithAnEmptyBoxDoesNothing()
     {
-        var (orchestrator, display, _, _, _) = Create();
+        var (orchestrator, display, _) = Create();
 
         Assert.True(orchestrator.HandleKey(EscapeKey));
         Assert.Equal("", display.Input.Draft);
@@ -155,7 +155,7 @@ public class TypedInputTests
     [Fact]
     public void CtrlCInterruptKeepsTheDraftAndSecondPressDiscardsIt()
     {
-        var (orchestrator, display, _, _, _) = Create();
+        var (orchestrator, display, _) = Create();
         var clock = 0L;
         orchestrator.Clock = () => clock;
 
@@ -175,13 +175,15 @@ public class TypedInputTests
     [Fact]
     public void TypingNeverTogglesMuteOrCyclesFocus()
     {
-        var (orchestrator, display, _, mute, _) = Create();
-        Assert.False(mute.IsMuted);
+        var (orchestrator, display, _) = Create();
+        orchestrator.RenderStatus();
+        Assert.DoesNotContain("🔇 muted", display.Transcript.LastMeters);
 
         orchestrator.HandleKey(Char('a'));
         orchestrator.HandleKey(new ConsoleKeyInfo('\0', ConsoleKey.UpArrow, false, false, false));
 
-        Assert.False(mute.IsMuted);
+        orchestrator.RenderStatus();
+        Assert.DoesNotContain("🔇 muted", display.Transcript.LastMeters);
         Assert.Equal(FocusPane.Input, display.CurrentFocus);
         Assert.Equal("a", display.Input.Draft);
     }
@@ -190,7 +192,7 @@ public class TypedInputTests
     public async Task HandlerFailureIsReportedAndDoesNotFaultTheLoop()
     {
         var agent = new StubAgent { OnSend = _ => throw new NotSupportedException("backend failed") };
-        var (orchestrator, _, _, _, logger) = Create(agent);
+        var (orchestrator, _, logger) = Create(agent);
         orchestrator.InputQueue.MarkReady();
 
         var keys = new Queue<ConsoleKeyInfo>([Char('x'), EnterKey]);
@@ -215,14 +217,13 @@ public class TypedInputTests
     private static ConsoleKeyInfo Char(char character) =>
         new(character, ConsoleKey.NoName, shift: false, alt: false, control: false);
 
-    private static (Orchestrator Orchestrator, Display Display, StubAgent Agent,
-        MicrophoneMute Mute, ListLogger<Orchestrator> Logger) Create(StubAgent? agent = null)
+    private static (Orchestrator Orchestrator, Display Display, ListLogger<Orchestrator> Logger)
+        Create(StubAgent? agent = null)
     {
         agent ??= new StubAgent();
         var display = new Display(TextWriter.Null, () => (120, 40), interactive: true);
         var mic = new AudioLevelMonitor();
-        var mute = new MicrophoneMute();
-        var factory = new AudioSourceFactory(NullLoggerFactory.Instance, display, mic, mute);
+        var factory = new AudioSourceFactory(NullLoggerFactory.Instance, display);
         var logger = new ListLogger<Orchestrator>();
         var orchestrator = new Orchestrator(
             audioSourceFactory: factory,
@@ -232,7 +233,7 @@ public class TypedInputTests
             display: display,
             micMonitor: mic,
             logger: logger);
-        return (orchestrator, display, agent, mute, logger);
+        return (orchestrator, display, logger);
     }
 }
 

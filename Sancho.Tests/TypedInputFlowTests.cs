@@ -29,7 +29,7 @@ public class TypedInputFlowTests
     public void TypedLineQueuesAndFlushesExactlyLikeSpeech()
     {
         var agent = new StubAgent();
-        var (orchestrator, display, output, _, _) = Create([], agent);
+        var (orchestrator, display, output, _) = Create([], agent);
         orchestrator.InputQueue.MarkReady();
 
         Type(orchestrator, "hi");
@@ -46,7 +46,7 @@ public class TypedInputFlowTests
     public void TypedLineDuringABusyTurnJoinsPendingSpeechInArrivalOrder()
     {
         var agent = new StubAgent();
-        var (orchestrator, display, _, _, _) = Create([], agent);
+        var (orchestrator, display, _, _) = Create([], agent);
         orchestrator.InputQueue.Add("spoken"); // a completed utterance while busy
 
         Type(orchestrator, "typed");
@@ -80,7 +80,7 @@ public class TypedInputFlowTests
     public async Task TypedLineIsLabelledMeInMeetingMode()
     {
         var agent = new StubAgent();
-        var (orchestrator, display, _, _, _) = Create(["--meeting"], agent);
+        var (orchestrator, display, _, _) = Create(["--meeting"], agent);
 
         Type(orchestrator, "hi");
         orchestrator.HandleKey(EnterKey);
@@ -110,7 +110,7 @@ public class TypedInputFlowTests
     public async Task NotesModeTypedLineIsOneFileLineAndNoChatLine()
     {
         var path = Path.Combine(Path.GetTempPath(), "sancho-notes-" + Guid.NewGuid() + ".md");
-        var (orchestrator, display, _, _, _) = Create(["--notes"], agent: null);
+        var (orchestrator, display, _, _) = Create(["--notes"], agent: null);
         var writer = new StreamWriter(path, append: false) { AutoFlush = true };
         try
         {
@@ -137,7 +137,7 @@ public class TypedInputFlowTests
     public void NotesWriteFailureWarnsAndKeepsTheRunAlive()
     {
         var path = Path.Combine(Path.GetTempPath(), "sancho-notes-" + Guid.NewGuid() + ".md");
-        var (orchestrator, display, _, _, logger) = Create(["--notes"], agent: null);
+        var (orchestrator, display, _, logger) = Create(["--notes"], agent: null);
         var writer = new StreamWriter(path, append: false) { AutoFlush = true };
         writer.Dispose();
         SetNotes(orchestrator, writer);
@@ -162,7 +162,7 @@ public class TypedInputFlowTests
     public void WhitespaceOnlyEnterSendsNothingAndClears()
     {
         var agent = new StubAgent();
-        var (orchestrator, display, _, _, _) = Create([], agent);
+        var (orchestrator, display, _, _) = Create([], agent);
         orchestrator.InputQueue.MarkReady();
 
         Type(orchestrator, "   ");
@@ -178,7 +178,7 @@ public class TypedInputFlowTests
     public void UnavailableInputRefusesCommitAndKeepsTheDraft()
     {
         var agent = new StubAgent();
-        var (orchestrator, display, _, _, _) = Create([], agent);
+        var (orchestrator, display, _, _) = Create([], agent);
         display.Input.SetAvailable(false); // redirected stdin, queue still alive
 
         Type(orchestrator, "keep");
@@ -193,7 +193,7 @@ public class TypedInputFlowTests
     public void TypedLinePrintsOnceInPlainOutput()
     {
         var agent = new StubAgent();
-        var (orchestrator, _, output, _, _) = Create([], agent, interactive: false);
+        var (orchestrator, _, output, _) = Create([], agent, interactive: false);
         orchestrator.InputQueue.MarkReady();
 
         Type(orchestrator, "hi");
@@ -209,16 +209,18 @@ public class TypedInputFlowTests
     public void TypedInputWorksWhileMuted()
     {
         var agent = new StubAgent();
-        var (orchestrator, _, _, mute, _) = Create([], agent);
+        var (orchestrator, display, _, _) = Create([], agent);
         orchestrator.InputQueue.MarkReady();
 
         orchestrator.HandleKey(MuteKey);
-        Assert.True(mute.IsMuted);
+        orchestrator.RenderStatus();
+        Assert.Contains("🔇 muted", display.Transcript.LastMeters);
 
         Type(orchestrator, "hi");
         orchestrator.HandleKey(EnterKey);
 
-        Assert.True(mute.IsMuted);
+        orchestrator.RenderStatus();
+        Assert.Contains("🔇 muted", display.Transcript.LastMeters);
         Assert.Equal(new[] { "hi" }, agent.Sent);
     }
 
@@ -226,7 +228,7 @@ public class TypedInputFlowTests
     public async Task TypedInputStillReachesTheAgentAfterTranscriptionFails()
     {
         var agent = new StubAgent();
-        var (orchestrator, _, _, _, _) = Create([], agent);
+        var (orchestrator, _, _, _) = Create([], agent);
         orchestrator.InputQueue.MarkReady();
 
         await DriveFailure(orchestrator, "boom");
@@ -241,7 +243,7 @@ public class TypedInputFlowTests
     public async Task StoppedAssistantKeepsTheDraftAndSendsNothing()
     {
         var agent = new StubAgent();
-        var (orchestrator, display, _, _, _) = Create([], agent);
+        var (orchestrator, display, _, _) = Create([], agent);
 
         using var lifetime = new CancellationTokenSource();
         await orchestrator.ConsumeAgentEventsAsync(EmptyEvents(), lifetime);
@@ -273,15 +275,13 @@ public class TypedInputFlowTests
         Orchestrator Orchestrator,
         Display Display,
         StringWriter Output,
-        MicrophoneMute Mute,
         ListLogger<Orchestrator> Logger) Create(
         string[] args, StubAgent? agent, bool interactive = true)
     {
         var writer = new StringWriter();
         var display = new Display(writer, () => (120, 40), interactive);
         var mic = new AudioLevelMonitor();
-        var mute = new MicrophoneMute();
-        var factory = new AudioSourceFactory(NullLoggerFactory.Instance, display, mic, mute);
+        var factory = new AudioSourceFactory(NullLoggerFactory.Instance, display);
         var logger = new ListLogger<Orchestrator>();
         var orchestrator = new Orchestrator(
             audioSourceFactory: factory,
@@ -291,7 +291,7 @@ public class TypedInputFlowTests
             display: display,
             micMonitor: mic,
             logger: logger);
-        return (orchestrator, display, writer, mute, logger);
+        return (orchestrator, display, writer, logger);
     }
 
     private static async Task Drive(Orchestrator orchestrator, CancellationTokenSource lifetime,

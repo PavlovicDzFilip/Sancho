@@ -43,6 +43,20 @@ and its saved entry; a Ctrl+key adds a new one. Rename is under consideration.
 wants basic management of that list from the sidebar without restarting. Idea
 recorded in `docs/feature/instance-management/idea.md`.
 
+### audio-device-recovery — planned
+**What it does now:** Not built. Today a disconnected or powered-off microphone stops
+capture: NAudio logs "Recording stopped with error" and the stream completes, with no
+automatic retry or device switch.
+**Why it is there:** Bluetooth headphones power off on their own, so Sancho can go
+deaf mid-session; the user wants the drop handled deliberately and capture resumed.
+Idea recorded in `docs/feature/audio-device-recovery/idea.md`.
+
+### spoken-agent-replies — planned
+**What it does now:** Not built. Agent replies are text only.
+**Why it is there:** The user wants the agent's replies read aloud through the
+headphones, so they can step away and listen. Idea recorded in
+`docs/feature/spoken-agent-replies/idea.md`.
+
 ## Conflicts
 
 Cross-feature conflicts that needed a decision, so the next request does not relitigate

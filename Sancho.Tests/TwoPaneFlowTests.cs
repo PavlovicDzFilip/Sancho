@@ -29,7 +29,7 @@ public class TwoPaneFlowTests
     public async Task QueuedEventsSurviveAFlush()
     {
         var agent = new RecordingAgent();
-        var (orchestrator, _, output, _, _) = Create([], agent, interactive: false);
+        var (orchestrator, _, output, _) = Create([], agent, interactive: false);
 
         await Drive(orchestrator,
             new TranscriptionEvent.Completed("A"),
@@ -49,7 +49,7 @@ public class TwoPaneFlowTests
     public async Task EachUtterancePrintsExactlyOnce()
     {
         var agent = new RecordingAgent();
-        var (orchestrator, _, output, _, _) = Create(["--meeting"], agent, interactive: false);
+        var (orchestrator, _, output, _) = Create(["--meeting"], agent, interactive: false);
 
         await Drive(orchestrator,
             new TranscriptionEvent.Completed("a", FromMic: true),
@@ -67,7 +67,7 @@ public class TwoPaneFlowTests
     public async Task NotesModePlainPrintsEachUtteranceOnce()
     {
         var path = Path.Combine(Path.GetTempPath(), "sancho-notes-" + Guid.NewGuid() + ".md");
-        var (orchestrator, _, output, _, _) = Create(["--notes"], agent: null, interactive: false);
+        var (orchestrator, _, output, _) = Create(["--notes"], agent: null, interactive: false);
         var writer = new StreamWriter(path, append: false) { AutoFlush = true };
         try
         {
@@ -93,7 +93,7 @@ public class TwoPaneFlowTests
     [Fact]
     public async Task LivePartialDeltasAreNotPrinted()
     {
-        var (orchestrator, _, output, _, _) = Create([], new RecordingAgent(), interactive: false);
+        var (orchestrator, _, output, _) = Create([], new RecordingAgent(), interactive: false);
 
         await Drive(orchestrator,
             new TranscriptionEvent.Delta("par"),
@@ -107,7 +107,7 @@ public class TwoPaneFlowTests
     [Fact]
     public async Task MeterIsNeverEmitted()
     {
-        var (orchestrator, _, output, _, mic) = Create([], new RecordingAgent(), interactive: false);
+        var (orchestrator, _, output, mic) = Create([], new RecordingAgent(), interactive: false);
         await Drive(orchestrator, new TranscriptionEvent.Connected());
 
         mic.Update(SignalChunk());
@@ -121,7 +121,7 @@ public class TwoPaneFlowTests
     [Fact]
     public async Task RepeatedStatusIsNotReemitted()
     {
-        var (orchestrator, _, output, _, mic) = Create([], new RecordingAgent(), interactive: false);
+        var (orchestrator, _, output, mic) = Create([], new RecordingAgent(), interactive: false);
         await Drive(orchestrator, new TranscriptionEvent.Connected());
 
         for (var i = 0; i < 5; i++)
@@ -136,7 +136,7 @@ public class TwoPaneFlowTests
     [Fact]
     public async Task RedirectedOutputContainsNoEscapeByte()
     {
-        var (orchestrator, display, output, _, _) = Create([], new RecordingAgent(), interactive: false);
+        var (orchestrator, display, output, _) = Create([], new RecordingAgent(), interactive: false);
         display.History.AppendLine("🤖 assistant", Display.HistoryColor.Claude);
 
         await Drive(orchestrator,
@@ -154,7 +154,7 @@ public class TwoPaneFlowTests
     public void QueuedMessagesMoveToTheMainPaneWhenTheTurnIsSent()
     {
         var agent = new RecordingAgent();
-        var (orchestrator, display, output, _, _) = Create([], agent, interactive: true);
+        var (orchestrator, display, output, _) = Create([], agent, interactive: true);
 
         orchestrator.InputQueue.Add("first");
         orchestrator.InputQueue.Add("second");
@@ -171,14 +171,17 @@ public class TwoPaneFlowTests
     [Fact]
     public void TabCyclesFocusWithoutTogglingMute()
     {
-        var (orchestrator, display, _, mute, _) = Create([], new RecordingAgent(), interactive: true);
+        var (orchestrator, display, _, _) = Create([], new RecordingAgent(), interactive: true);
         Assert.Equal(FocusPane.Input, display.CurrentFocus);
-        Assert.False(mute.IsMuted);
+
+        orchestrator.RenderStatus();
+        Assert.DoesNotContain("🔇 muted", display.Transcript.LastMeters);
 
         orchestrator.HandleKey(TabKey);
 
         Assert.Equal(FocusPane.Sidebar, display.CurrentFocus);
-        Assert.False(mute.IsMuted);
+        orchestrator.RenderStatus();
+        Assert.DoesNotContain("🔇 muted", display.Transcript.LastMeters);
     }
 
     [Fact]
@@ -236,7 +239,7 @@ public class TwoPaneFlowTests
     [Fact]
     public async Task RedirectedStdinKeyLoopWaitsAndQuits()
     {
-        var (orchestrator, _, _, _, _) = Create([], new RecordingAgent(), interactive: false);
+        var (orchestrator, _, _, _) = Create([], new RecordingAgent(), interactive: false);
         orchestrator.ReadKey = () => throw new InvalidOperationException("stdin is redirected");
 
         using var cts = new CancellationTokenSource();
@@ -267,7 +270,7 @@ public class TwoPaneFlowTests
 
     private static void ExerciseLegendAction(LegendAction action)
     {
-        var (orchestrator, display, _, mute, _) = Create([], new RecordingAgent(), interactive: true);
+        var (orchestrator, display, _, _) = Create([], new RecordingAgent(), interactive: true);
         var clock = 0L;
         orchestrator.Clock = () => clock;
 
@@ -279,9 +282,10 @@ public class TwoPaneFlowTests
                 Assert.Equal(FocusPane.Sidebar, display.CurrentFocus);
                 break;
             case LegendAction.Mute:
-                Assert.False(mute.IsMuted);
+                orchestrator.RenderStatus();
+                Assert.DoesNotContain("🔇 muted", display.Transcript.LastMeters);
                 Assert.True(orchestrator.HandleKey(MuteKey));
-                Assert.True(mute.IsMuted);
+                Assert.Contains("🔇 muted", display.Transcript.LastMeters);
                 break;
             case LegendAction.Interrupt:
             case LegendAction.Quit:
@@ -296,14 +300,13 @@ public class TwoPaneFlowTests
     }
 
     private static (Orchestrator Orchestrator, Display Display, StringWriter Output,
-        MicrophoneMute Mute, AudioLevelMonitor Mic) Create(
+        AudioLevelMonitor Mic) Create(
         string[] args, AgentService? agent, bool interactive)
     {
         var writer = new StringWriter();
         var display = new Display(writer, () => (120, 40), interactive);
         var mic = new AudioLevelMonitor();
-        var mute = new MicrophoneMute();
-        var factory = new AudioSourceFactory(NullLoggerFactory.Instance, display, mic, mute);
+        var factory = new AudioSourceFactory(NullLoggerFactory.Instance, display);
         var orchestrator = new Orchestrator(
             audioSourceFactory: factory,
             transcriptionService: null!,
@@ -312,7 +315,7 @@ public class TwoPaneFlowTests
             display: display,
             micMonitor: mic,
             logger: NullLogger<Orchestrator>.Instance);
-        return (orchestrator, display, writer, mute, mic);
+        return (orchestrator, display, writer, mic);
     }
 
     private static async Task Drive(Orchestrator orchestrator, params TranscriptionEvent[] events)

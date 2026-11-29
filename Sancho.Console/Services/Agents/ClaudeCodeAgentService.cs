@@ -28,6 +28,8 @@ public sealed class ClaudeCodeAgentService : AgentService
 
     private Process? _process;
     private StreamWriter? _stdin;
+    private readonly SemaphoreSlim _stdinGate = new(1, 1);
+    private int _interruptRequested;
     private TaskCompletionSource? _turnComplete;
     private readonly HashSet<string> _completedResultIds = new(StringComparer.Ordinal);
     private int _ready;
@@ -66,6 +68,56 @@ public sealed class ClaudeCodeAgentService : AgentService
 
     /// <inheritdoc />
     public override bool ContinueSession => _resumeSessionId is not null;
+
+    /// <inheritdoc />
+    public override bool Interrupt()
+    {
+        var completion = _turnComplete;
+        if (completion is null || completion.Task.IsCompleted)
+            return false;
+
+        Interlocked.Exchange(ref _interruptRequested, 1);
+        // The pipe write must not run on the key thread: a wedged pipe would
+        // otherwise stop the second Ctrl+C from ever being read.
+        _ = Task.Run(WriteInterruptAsync);
+        return true;
+    }
+
+    /// <summary>Sends the stream-json interrupt control request on the live stdin.</summary>
+    private async Task WriteInterruptAsync()
+    {
+        try
+        {
+            await _stdinGate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                var stdin = _stdin;
+                if (stdin is null)
+                {
+                    Interlocked.Exchange(ref _interruptRequested, 0);
+                    return;
+                }
+
+                var json = new JsonObject
+                {
+                    ["type"] = "control_request",
+                    ["request_id"] = Guid.NewGuid().ToString("D"),
+                    ["request"] = new JsonObject { ["subtype"] = "interrupt" }
+                }.ToJsonString();
+                await stdin.WriteLineAsync(json).ConfigureAwait(false);
+            }
+            finally
+            {
+                _stdinGate.Release();
+            }
+        }
+        catch (Exception ex)
+        {
+            // Reset so the next natural result is not misclassified as interrupted.
+            Interlocked.Exchange(ref _interruptRequested, 0);
+            _logger.LogWarning(ex, "Could not send an interrupt to {Executable}.", _executable);
+        }
+    }
 
     /// <summary>Lists stored sessions for a target directory, newest first.</summary>
     public static IReadOnlyList<AgentService.SessionSummary> ListSessions(
@@ -328,6 +380,10 @@ public sealed class ClaudeCodeAgentService : AgentService
             {
                 Interlocked.Exchange(ref _ready, 0);
 
+                // Clear any stale request before publishing this turn's
+                // completion, so a previous turn's interrupt cannot leak forward.
+                Interlocked.Exchange(ref _interruptRequested, 0);
+
                 var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 _turnComplete = tcs;
 
@@ -339,7 +395,15 @@ public sealed class ClaudeCodeAgentService : AgentService
 
                 _logger.LogDebug("→ {Executable}: {Text}", _executable, sentence);
                 writer.TryWrite(AgentEvent.TurnStart.Instance);
-                await _stdin!.WriteLineAsync(json);
+                await _stdinGate.WaitAsync(ct);
+                try
+                {
+                    await _stdin!.WriteLineAsync(json);
+                }
+                finally
+                {
+                    _stdinGate.Release();
+                }
 
                 // No turn timeout — wait until Claude finishes. The watchdog
                 // completes this on process exit; cancellation aborts the wait.
@@ -449,6 +513,14 @@ public sealed class ClaudeCodeAgentService : AgentService
                     && !_completedResultIds.Add(uuid.GetString()!)) break;
                 var completion = _turnComplete;
                 if (completion is null || completion.Task.IsCompleted) break;
+                if (Interlocked.Exchange(ref _interruptRequested, 0) == 1)
+                {
+                    // The CLI ended the turn because of our control request; that
+                    // result is not a failure of this turn.
+                    writer.TryWrite(AgentEvent.TurnInterrupted.Instance);
+                    completion.TrySetResult();
+                    break;
+                }
                 var subtype = root.TryGetProperty("subtype", out var st) && st.ValueKind == JsonValueKind.String ? st.GetString() : null;
                 var failed = root.TryGetProperty("is_error", out var error) && error.ValueKind == JsonValueKind.True
                     || subtype?.StartsWith("error", StringComparison.Ordinal) == true;

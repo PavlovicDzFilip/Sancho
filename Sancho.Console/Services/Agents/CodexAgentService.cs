@@ -29,6 +29,7 @@ public sealed class CodexAgentService : AgentService
 
     private string? _sessionId;
     private int _ready;
+    private CancellationTokenSource? _activeTurn;
     private readonly AgentLaunchOptions _launchOptions;
 
     public CodexAgentService(string? resumeSessionId, ILogger<CodexAgentService> logger, AgentLaunchOptions? launchOptions = null)
@@ -41,6 +42,29 @@ public sealed class CodexAgentService : AgentService
 
     /// <inheritdoc />
     public override bool ContinueSession => _resumeSessionId is not null;
+
+    /// <inheritdoc />
+    public override bool Interrupt()
+    {
+        var turn = Volatile.Read(ref _activeTurn);
+        if (turn is null)
+            return false;
+        try
+        {
+            // Cancel off the key thread: Cancel() runs the process-tree kill callback inline.
+            _ = turn.CancelAsync();
+            return true;
+        }
+        catch (ObjectDisposedException)
+        {
+            return false; // the turn ended between the read and the cancel
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not interrupt the in-flight codex turn.");
+            return false;
+        }
+    }
 
     /// <inheritdoc />
     public override void Send(string sentence)
@@ -180,10 +204,28 @@ public sealed class CodexAgentService : AgentService
             {
                 Interlocked.Exchange(ref _ready, 0);
                 turnActive = true;
-                writer.TryWrite(AgentEvent.TurnStart.Instance);
-                await RunTurnAsync(writer, sentence, ct);
-                writer.TryWrite(AgentEvent.TurnComplete.Instance);
-                turnActive = false;
+                var turnCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                Interlocked.Exchange(ref _activeTurn, turnCts);
+                var interrupted = false;
+                try
+                {
+                    writer.TryWrite(AgentEvent.TurnStart.Instance);
+                    await RunTurnAsync(writer, sentence, turnCts.Token);
+                    writer.TryWrite(AgentEvent.TurnComplete.Instance);
+                    turnActive = false;
+                }
+                catch (OperationCanceledException) when (turnCts.IsCancellationRequested && !ct.IsCancellationRequested)
+                {
+                    interrupted = true;
+                    turnActive = false;
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _activeTurn, null);
+                    turnCts.Dispose();
+                }
+
+                if (interrupted) writer.TryWrite(AgentEvent.TurnInterrupted.Instance);
                 Interlocked.Exchange(ref _ready, 1);
                 writer.TryWrite(AgentEvent.Ready.Instance);
             }
@@ -199,6 +241,7 @@ public sealed class CodexAgentService : AgentService
         }
         finally
         {
+            Interlocked.Exchange(ref _activeTurn, null);
             Interlocked.Exchange(ref _ready, 0);
             _input.Writer.TryComplete();
             writer.TryComplete();
@@ -260,11 +303,15 @@ public sealed class CodexAgentService : AgentService
             await inputTask;
             await process.WaitForExitAsync(ct);
             await stderrTask;
+            // A cancellation is always classified as an interrupted turn, even
+            // when the process exits before the token is observed — never as the
+            // "no thread ID" failure that would end the stream.
+            ct.ThrowIfCancellationRequested();
             if (_sessionId is null) throw new InvalidOperationException("Codex did not provide a thread ID; refusing to start an unrelated conversation.");
 
             if (process.ExitCode == 0 && !terminalReceived)
                 throw new InvalidOperationException("Codex exited without a terminal turn event.");
-            if (process.ExitCode != 0 && !ct.IsCancellationRequested)
+            if (process.ExitCode != 0)
                 writer.TryWrite(new AgentEvent.Error($"{Executable} exited with code {process.ExitCode}"));
         }
         finally

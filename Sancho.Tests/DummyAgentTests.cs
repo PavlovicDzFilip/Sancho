@@ -46,6 +46,36 @@ public class DummyAgentTests
         Assert.Fail("Dummy assistant stopped before completing both speech turns.");
     }
 
+    [Fact]
+    public async Task InterruptStopsTheActiveTurnAndEchoesTheNext()
+    {
+        var agent = new DummyAgentService { TurnDelay = TimeSpan.FromSeconds(30) };
+        using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await using var events = agent.RunAsync(lifetime.Token).GetAsyncEnumerator(lifetime.Token);
+
+        Assert.True(await events.MoveNextAsync());
+        Assert.IsType<AgentEvent.Ready>(events.Current);
+        Assert.False(agent.Interrupt()); // idle: nothing to interrupt
+
+        agent.Send("first");
+        Assert.True(await events.MoveNextAsync());
+        Assert.IsType<AgentEvent.TurnStart>(events.Current);
+        Assert.True(await events.MoveNextAsync());
+        Assert.Equal("first", Assert.IsType<AgentEvent.AssistantText>(events.Current).Text);
+
+        Assert.True(agent.Interrupt());
+        Assert.True(await events.MoveNextAsync());
+        Assert.IsType<AgentEvent.TurnInterrupted>(events.Current);
+        Assert.True(await events.MoveNextAsync());
+        Assert.IsType<AgentEvent.Ready>(events.Current);
+
+        agent.Send("second");
+        Assert.True(await events.MoveNextAsync());
+        Assert.IsType<AgentEvent.TurnStart>(events.Current);
+        Assert.True(await events.MoveNextAsync());
+        Assert.Equal("second", Assert.IsType<AgentEvent.AssistantText>(events.Current).Text);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

@@ -175,10 +175,16 @@ public class MuteDisplayTests
     }
 
     [Fact]
-    public void ControlCReturnsFalseWithoutToggling()
+    public void ControlCArmsThenQuitsWithoutTogglingMute()
     {
         var (orchestrator, display) = Create([]);
+        var clock = 0L;
+        orchestrator.Clock = () => clock;
 
+        // With no agent there is no turn: the first press arms the quit and the
+        // second inside the window stops the run.
+        Assert.True(orchestrator.HandleKey(CtrlC));
+        clock = 1_000;
         Assert.False(orchestrator.HandleKey(CtrlC));
 
         orchestrator.RenderStatus();

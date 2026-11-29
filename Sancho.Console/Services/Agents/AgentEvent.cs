@@ -35,6 +35,20 @@ public abstract record AgentEvent
         }
     }
 
+    /// <summary>
+    /// The current response turn was abandoned by an interrupt. It replaces
+    /// <see cref="TurnComplete"/> for that turn (never both) and is followed by
+    /// <see cref="Ready"/> so queue input flows into the next turn.
+    /// </summary>
+    public sealed record TurnInterrupted : AgentEvent
+    {
+        public static readonly TurnInterrupted Instance = new();
+
+        private TurnInterrupted()
+        {
+        }
+    }
+
     /// <summary>A turn has started — the service received input and is processing.</summary>
     public sealed record TurnStart : AgentEvent
     {

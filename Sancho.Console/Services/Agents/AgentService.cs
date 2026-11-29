@@ -26,6 +26,15 @@ public abstract class AgentService
     /// </summary>
     public abstract void Send(string sentence);
 
+    /// <summary>
+    /// Abandon the in-flight turn without ending the event stream or discarding
+    /// the session. Safe when idle. Returns <c>true</c> when a turn was asked
+    /// to stop and <c>false</c> when there was no in-flight turn. Must not block
+    /// the caller indefinitely: backends that write to a pipe schedule the
+    /// write asynchronously, and process cancellation runs off the caller's thread.
+    /// </summary>
+    public abstract bool Interrupt();
+
     /// <summary>Lists stored sessions for a target directory, newest first.</summary>
     public abstract IReadOnlyList<SessionSummary> ListSessions(string targetDirectory);
 

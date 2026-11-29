@@ -33,6 +33,27 @@ switch (args.FirstOrDefault())
                         await File.WriteAllTextAsync(value, child.Id.ToString());
                     break;
                 case "delay": await Task.Delay(int.Parse(value)); break;
+                // Hold the first turn open until the backend cancels (one-shot
+                // backends kill this process); the marker lets a second run pass.
+                case "gate":
+                    if (!File.Exists(value))
+                    {
+                        await File.WriteAllTextAsync(value, "");
+                        await Task.Delay(Timeout.Infinite);
+                    }
+                    break;
+                // Wait for the interrupt control request on stdin and capture it,
+                // proving the persistent backend stopped the turn without a restart.
+                case "interrupt":
+                    while (await input.ReadLineAsync() is { } line)
+                    {
+                        if (line.Contains("\"subtype\":\"interrupt\"", StringComparison.Ordinal))
+                        {
+                            await File.AppendAllTextAsync(value, line + Environment.NewLine);
+                            break;
+                        }
+                    }
+                    break;
                 case "exit": return int.Parse(value);
                 default: throw new InvalidOperationException("Unknown script step");
             }

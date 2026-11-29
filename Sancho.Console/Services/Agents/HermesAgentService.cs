@@ -19,6 +19,7 @@ public sealed class HermesAgentService : AgentService
     private readonly Channel<string> _input = Channel.CreateUnbounded<string>();
     private string? _sessionId;
     private int _ready;
+    private CancellationTokenSource? _activeTurn;
 
     public HermesAgentService(string? resumeSessionId, ILogger<HermesAgentService> logger, AgentLaunchOptions? launchOptions = null)
     {
@@ -29,6 +30,29 @@ public sealed class HermesAgentService : AgentService
     }
 
     public override bool ContinueSession => _resumeSessionId is not null;
+
+    public override bool Interrupt()
+    {
+        var turn = Volatile.Read(ref _activeTurn);
+        if (turn is null)
+            return false;
+        try
+        {
+            // Cancel off the key thread: Cancel() runs the process-tree kill callback inline.
+            _ = turn.CancelAsync();
+            return true;
+        }
+        catch (ObjectDisposedException)
+        {
+            return false; // the turn ended between the read and the cancel
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not interrupt the in-flight hermes turn.");
+            return false;
+        }
+    }
+
     public override void Send(string sentence)
     {
         if (Interlocked.CompareExchange(ref _ready, 0, 1) != 1)
@@ -116,11 +140,30 @@ public sealed class HermesAgentService : AgentService
             writer.TryWrite(AgentEvent.Ready.Instance);
             await foreach (var sentence in _input.Reader.ReadAllAsync(ct))
             {
+                Interlocked.Exchange(ref _ready, 0);
                 active = true;
-                writer.TryWrite(AgentEvent.TurnStart.Instance);
-                await RunTurnAsync(sentence, writer, ct);
-                writer.TryWrite(AgentEvent.TurnComplete.Instance);
-                active = false;
+                var turnCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                Interlocked.Exchange(ref _activeTurn, turnCts);
+                var interrupted = false;
+                try
+                {
+                    writer.TryWrite(AgentEvent.TurnStart.Instance);
+                    await RunTurnAsync(sentence, writer, turnCts.Token);
+                    writer.TryWrite(AgentEvent.TurnComplete.Instance);
+                    active = false;
+                }
+                catch (OperationCanceledException) when (turnCts.IsCancellationRequested && !ct.IsCancellationRequested)
+                {
+                    interrupted = true;
+                    active = false;
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _activeTurn, null);
+                    turnCts.Dispose();
+                }
+
+                if (interrupted) writer.TryWrite(AgentEvent.TurnInterrupted.Instance);
                 Interlocked.Exchange(ref _ready, 1);
                 writer.TryWrite(AgentEvent.Ready.Instance);
             }
@@ -133,6 +176,7 @@ public sealed class HermesAgentService : AgentService
         }
         finally
         {
+            Interlocked.Exchange(ref _activeTurn, null);
             Interlocked.Exchange(ref _ready, 0);
             _input.Writer.TryComplete();
             writer.TryComplete();

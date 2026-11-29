@@ -38,7 +38,7 @@ Every finding: number, severity, `file:line` (or plan section), what is wrong, t
 5. **Sancho rules** — `ILogger<T>` only; cross-platform; System.CommandLine parsing in `Cli\CliSchema.cs` + `CliArgs.cs`; no loose native files; publish flags intact; usage errors exit 2.
 6. **Tests** — new behaviour covered, tests assert behaviour not internals, no tests weakened or skipped to make things pass.
 7. **Naming** — names describe domain behaviour, not triggers or technology (CLAUDE.md Naming Rules).
-8. **Cross-cutting concerns at the seam** — metering, logging, metrics, tracing, retry, caching or any per-item observation belongs at the boundary the implementations share (a decorator/wrapper), never copied into every implementation. If a change adds the same line to N adapters, the seam is missing.
+8. **Responsibility placement** — a responsibility belongs where it changes for its own reason and nowhere else. Run the five checks below (reason to change, many places, locality, ownership, dependency direction); any one firing is a finding.
 
 ## Simplification pass
 
@@ -73,27 +73,17 @@ Every dispatch over a closed set — an enum or a sealed hierarchy — must hand
 - A `default:` or `_ =>` arm that silently swallows cases is a **blocker** when the union is new or changed in the diff; otherwise **should-fix**.
 - Apply the same rule to enum switches and dispatch tables keyed by a closed set.
 
-### Cross-cutting concerns — observe at the seam
+### Responsibility placement
 
-When a change adds the same instrumentation or side effect to more than one
-implementation of an interface, that is a missing wrapper, not a per-adapter duty.
-Metering, logging, metrics, tracing, retry, caching and rate-limiting belong at the
-boundary the implementations share — e.g. a decorator around `IAudioSource`, or a
-`ChannelWriter<byte[]>` that observes each chunk before forwarding — so each adapter
-keeps one job: produce or consume its data.
+A responsibility lives with the component that changes for its own reason and nowhere else. Apply these to the plan and the diff; any one firing is a finding:
 
-Flag when:
+1. **Reason to change** — does the change give a component a second, unrelated reason to change? Then it does not belong there.
+2. **One reason, many places** — do several siblings need it for the same reason? It belongs at the boundary they share (decorator, interceptor, middleware).
+3. **Locality of change** — would changing it later force edits in components that change for other reasons? That is a missing seam.
+4. **Ownership** — does it manage another component's lifetime, ordering or resources? The composition root owns that, not a leaf or wrapper.
+5. **Dependency direction** — does it make a lower or leaf component depend on policy, infrastructure or another layer? Then it is in the wrong layer.
 
-- the same edit lands in several implementations of one interface (an "N adapters
-  touched identically" signal);
-- an adapter's constructor gains a collaborator it only observes with (a monitor,
-  logger, counter) rather than produces data with;
-- the plan threads a cross-cutting concern through every source, backend or handler
-  instead of wrapping the shared seam.
-
-Severity: **blocker** when the diff or plan introduces it; **should-fix** when it is
-pre-existing and the change does not make it worse. Remedy: extract a decorator or
-wrapping writer at the interface seam and remove the concern from the implementations.
+Severity: **blocker** when the plan or diff introduces it; **should-fix** when it is pre-existing and the change does not make it worse. Remedy: move the responsibility to the component that owns it — a boundary wrapper, the composition root, or the correct layer.
 
 ## Brooks-lint lens
 
@@ -121,7 +111,7 @@ Judge the design before code exists:
 - Is the test plan adequate to prove the acceptance criteria?
 - Is the change small enough for the spec, and does it follow existing patterns?
 - Is an ADR missing, or being written for something trivial?
-- Does the plan thread a cross-cutting concern through every implementation instead of wrapping the shared seam?
+- Does the plan place each responsibility where it changes for its own reason — or scatter a shared concern, duplicate policy across siblings, or put lifetime/ordering in a leaf?
 
 Do not demand implementation detail that only the engineer should decide.
 
@@ -133,7 +123,7 @@ Do not demand implementation detail that only the engineer should decide.
 4. Run `dotnet test Sancho.Tests/Sancho.Tests.csproj`.
 5. Run `git show --stat <head>` — the commit must contain only intended files.
 6. Walk the acceptance criteria one by one and cite evidence (test, code path, command output).
-7. Review the code as it will be maintained: names, error paths, resource cleanup, logging level, cancellation, and cross-cutting concerns at the seam.
+7. Review the code as it will be maintained: names, error paths, resource cleanup, logging level, cancellation, and responsibility placement (reason to change, duplication across siblings, ownership, dependency direction).
 
 Do not edit code, the plan or the commit. Never run destructive git commands. You may write only your review file.
 

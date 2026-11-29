@@ -95,6 +95,17 @@ A responsibility lives with the component that changes for its own reason and no
 
 Record the scan in the review: the repeated items and files, or "none". This is a reading of the diff, not a call-graph analysis.
 
+**Apply the concern at the seam that owns it.** A shared boundary is necessary but not sufficient. When the same siblings share several boundaries — the interface they implement, the pipe/writer they publish to, the factory that creates them — choose the one whose responsibility matches the concern's decision:
+
+- **Input / capture policy** (mute, gain, device selection, resampling) → the input/capture boundary.
+- **Transform / processing** → the transform stage.
+- **Output / observation** (metering, logging, metrics, tracing) → the publish/output boundary.
+- **Lifecycle / coordination** (start/stop, ordering, disposal) → the composition root.
+
+Applying a concern at a different seam does not centralize it; it moves the responsibility. Name the stage that makes the decision and apply it there.
+
+**Decorations belong in a decorator.** If a behaviour can be applied *around* a component — switched on/off, observed, or substituted — without changing the component's own code, it is a decoration. Implement it as **one decorator** at the seam whose stage owns it; do not write it into the component, its caller, or its siblings. Detection questions: *can this be turned on or off around the component? can it be implemented without editing the component or its caller?* If yes, it is a decoration, and exactly one wrapper should carry it.
+
 Severity: **blocker** when the plan or diff introduces it; **should-fix** when it is pre-existing and the change does not make it worse. Remedy: move the responsibility to the component that owns it — a boundary wrapper, the composition root, or the correct layer.
 
 ## Brooks-lint lens

@@ -83,6 +83,17 @@ For every behaviour, decide where it belongs before choosing components. A respo
 
 State in the plan which component owns each such responsibility, or why it is genuinely intrinsic to every member. Before finalising, scan the components table: if the same new collaborator, parameter or call appears in more than one component that plays the same role (members of one interface, products of one factory), that is a finding — the plan being the source does not exempt it. Name the single owner of the shared concern; do not distribute it across the members. Do not leave the placement for the engineer to invent.
 
+**Apply the concern at the seam that owns it.** A shared boundary is necessary but not sufficient. When siblings share several boundaries — the interface they implement, the pipe/writer they publish to, the factory that creates them — choose the one whose responsibility matches the concern's decision:
+
+- **Input / capture policy** (mute, gain, device selection, resampling) → the input/capture boundary.
+- **Transform / processing** → the transform stage.
+- **Output / observation** (metering, logging, metrics, tracing) → the publish/output boundary.
+- **Lifecycle / coordination** (start/stop, ordering, disposal) → the composition root.
+
+Applying a concern at a different seam does not centralize it; it moves the responsibility. Say in the plan which stage makes the decision.
+
+**Decorations belong in a decorator.** If a behaviour can be applied *around* a component — switched on/off, observed, or substituted — without changing the component's own code, it is a decoration. Plan it as **one decorator** at the seam whose stage owns it; do not distribute it into the component, its caller, or its siblings. Detection questions: *can this be turned on or off around the component? can it be implemented without editing the component or its caller?* If yes, it is a decoration, and exactly one wrapper should carry it.
+
 ## Rules
 
 - Name real files, types and members that exist. Never invent an API without verifying it in the code.

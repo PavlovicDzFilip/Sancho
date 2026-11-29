@@ -14,7 +14,14 @@ public sealed class AudioSourceFactory(
     ILoggerFactory loggerFactory,
     Display display)
 {
-    public IAudioSource Create()
+    /// <summary>
+    /// Creates the microphone source for this platform, wrapped in the mute
+    /// decorator so every captured chunk is gated before it is published.
+    /// </summary>
+    public IAudioSource Create(MicrophoneMute mute)
+        => new MutedAudioSource(CreatePlatformSource(), mute);
+
+    private IAudioSource CreatePlatformSource()
     {
         if (OperatingSystem.IsWindows())
             return CreateWindowsSource();

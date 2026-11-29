@@ -66,12 +66,15 @@ public class InterruptTurnTests
         clock = 100;
         Assert.True(session.Orchestrator.HandleKey(CtrlC));
 
-        // A different turn starts; its interrupt is a fresh first press.
+        // A different turn starts; its interrupt is a fresh first press. Speech
+        // queued for that turn must survive both interruptions.
         session.Agent!.StartTurn("second");
+        session.Orchestrator.InputQueue.Add("queued during the interrupt");
         clock = 500;
         Assert.True(session.Orchestrator.HandleKey(CtrlC));
 
         Assert.Equal(2, Count(session.Text, InterruptedLine));
+        Assert.Contains("queued during the interrupt", session.Agent!.Sent);
         Assert.False(session.ConsumeCompleted);
     }
 
@@ -203,10 +206,12 @@ public class InterruptTurnTests
         await session.WaitForInitialReady();
 
         Assert.True(session.Orchestrator.HandleKey(CtrlC));
+        Assert.Equal(1, Count(session.Text, IdleLine));
 
         clock = Orchestrator.QuitWindowMilliseconds + 1;
         Assert.True(session.Orchestrator.HandleKey(CtrlC));
 
+        // Exactly one hint per re-arm, not merely two across both presses.
         Assert.Equal(2, Count(session.Text, IdleLine));
     }
 
@@ -268,7 +273,62 @@ public class InterruptTurnTests
         Assert.Contains(information, m => m.Contains("stopping Sancho"));
     }
 
+    [Fact]
+    public async Task EveryAgentEventSubtypeIsHandledWithoutThrowing()
+    {
+        // One instance per concrete AgentEvent subtype. The reflection check below
+        // fails when a subtype is added without a sample; consuming the samples
+        // then fails with UnreachableException when a sample has no handling arm.
+        var samples = new Dictionary<Type, AgentEvent>
+        {
+            [typeof(AgentEvent.Ready)] = AgentEvent.Ready.Instance,
+            [typeof(AgentEvent.TurnStart)] = AgentEvent.TurnStart.Instance,
+            [typeof(AgentEvent.AssistantText)] = new AgentEvent.AssistantText("text"),
+            [typeof(AgentEvent.ToolUse)] = new AgentEvent.ToolUse("tool", "input"),
+            [typeof(AgentEvent.ToolResult)] = new AgentEvent.ToolResult("id", false),
+            [typeof(AgentEvent.TurnComplete)] = AgentEvent.TurnComplete.Instance,
+            [typeof(AgentEvent.TurnInterrupted)] = AgentEvent.TurnInterrupted.Instance,
+            [typeof(AgentEvent.Status)] = new AgentEvent.Status("status", AgentStatusKind.Info),
+            [typeof(AgentEvent.Error)] = new AgentEvent.Error("error"),
+        };
+
+        var subtypes = typeof(AgentEvent).Assembly.GetTypes()
+            .Where(t => t.IsSubclassOf(typeof(AgentEvent)) && !t.IsAbstract)
+            .Select(t => t.Name)
+            .OrderBy(name => name)
+            .ToArray();
+        Assert.Equal(subtypes, samples.Keys.Select(t => t.Name).OrderBy(name => name).ToArray());
+
+        var previousOut = System.Console.Out;
+        System.Console.SetOut(new CapturedWriter());
+        try
+        {
+            var orchestrator = new Orchestrator(
+                audioSourceFactory: null!,
+                transcriptionService: null!,
+                cliArgs: CliArgs.Parse([]),
+                agentService: new ControllableAgentService(),
+                display: new Display(),
+                micMonitor: new AudioLevelMonitor(),
+                logger: new ListLogger<Orchestrator>());
+
+            using var lifetime = new CancellationTokenSource();
+            await orchestrator.ConsumeAgentEventsAsync(AsStream(samples.Values), lifetime);
+        }
+        finally
+        {
+            System.Console.SetOut(previousOut);
+        }
+    }
+
     // ── Helpers ────────────────────────────────────────────────────
+
+    private static async IAsyncEnumerable<AgentEvent> AsStream(IEnumerable<AgentEvent> events)
+    {
+        foreach (var evt in events)
+            yield return evt;
+        await Task.CompletedTask;
+    }
 
     private static int Count(string text, string needle)
     {

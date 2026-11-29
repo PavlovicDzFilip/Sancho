@@ -26,7 +26,8 @@ public sealed class DummyAgentService : AgentService
             return false;
         try
         {
-            turn.Cancel();
+            // Cancel off the caller's thread, matching the real backends' contract.
+            _ = turn.CancelAsync();
             return true;
         }
         catch (ObjectDisposedException)

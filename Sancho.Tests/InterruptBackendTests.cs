@@ -1,7 +1,11 @@
 using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
+using Sancho.Console;
 using Sancho.Console.Agents;
+using Sancho.Console.Audio;
+using Sancho.Console.Cli;
+using Sancho.Console.Orchestration;
 using Xunit;
 
 namespace Sancho.Tests;
@@ -11,6 +15,7 @@ namespace Sancho.Tests;
 /// Claude issues a stream-json control request on the live process, the
 /// one-shot backends kill that turn's process tree and resume by session id.
 /// </summary>
+[Collection("Console capture")]
 public class InterruptBackendTests
 {
     private static string Host => Path.Combine(AppContext.BaseDirectory, "process-test-host", "Sancho.ProcessTestHost.dll");
@@ -400,7 +405,98 @@ public class InterruptBackendTests
         finally { Directory.Delete(directory, true); }
     }
 
+    [Fact]
+    public async Task HermesBufferedReplyFlushedOnInterruptIsSuppressed()
+    {
+        var directory = NewDirectory("hermes-buffered-interrupt");
+        var script = Path.Combine(directory, "script.jsonl");
+        var gate = Path.Combine(directory, "gate.marker");
+        try
+        {
+            var steps = new List<object>();
+            void Step(string kind, string value) => steps.Add(new { kind, value });
+            // A pure text delta with no following tool/result stays buffered in
+            // Hermes and is flushed only from the turn's cancellation cleanup,
+            // i.e. after the orchestrator has begun suppressing the abandoned
+            // turn. The delay lets Hermes drain the line into its buffer first.
+            Step("stdout", "{\"type\":\"system\",\"session_id\":\"20261003_120000_abcd12\"}");
+            Step("stdout", "{\"type\":\"text\",\"text\":\"buffered partial reply\"}");
+            Step("delay", "500");
+            Step("gate", gate);
+
+            await WriteScriptAsync(script, steps);
+            var agent = new HermesAgentService(null, NullLogger<HermesAgentService>.Instance,
+                Options(directory, "script", script));
+
+            var previousOut = System.Console.Out;
+            var captured = new StringWriter();
+            System.Console.SetOut(captured);
+            try
+            {
+                using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+                var orchestrator = new Orchestrator(
+                    audioSourceFactory: null!,
+                    transcriptionService: null!,
+                    cliArgs: CliArgs.Parse([]),
+                    agentService: agent,
+                    display: new Display(),
+                    micMonitor: new AudioLevelMonitor(),
+                    logger: NullLogger<Orchestrator>.Instance);
+                orchestrator.Clock = () => 0;
+
+                var consume = orchestrator.ConsumeAgentEventsAsync(agent.RunAsync(lifetime.Token), lifetime);
+
+                await SendWhenReadyAsync(agent, "sentence one", lifetime.Token);
+                await WaitForFileAsync(gate, lifetime.Token);
+                Assert.True(orchestrator.HandleKey(CtrlC));
+
+                await WaitUntilAsync(() => captured.ToString().Contains("⏹ Interrupted"), lifetime.Token);
+
+                var history = captured.ToString();
+                Assert.Contains("⏹ Interrupted", history);
+                Assert.DoesNotContain("buffered partial reply", history);
+
+                await lifetime.CancelAsync();
+                await consume;
+            }
+            finally
+            {
+                System.Console.SetOut(previousOut);
+            }
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+
     // ── Helpers ────────────────────────────────────────────────────
+
+    private static readonly ConsoleKeyInfo CtrlC =
+        new('\u0003', ConsoleKey.C, shift: false, alt: false, control: true);
+
+    private static async Task SendWhenReadyAsync(AgentService agent, string sentence, CancellationToken ct)
+    {
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                agent.Send(sentence);
+                return;
+            }
+            catch (InvalidOperationException)
+            {
+                await Task.Delay(20, ct);
+            }
+        }
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition, CancellationToken ct)
+    {
+        while (!condition())
+        {
+            ct.ThrowIfCancellationRequested();
+            await Task.Delay(10, ct);
+        }
+    }
 
     private static string NewDirectory(string prefix)
     {

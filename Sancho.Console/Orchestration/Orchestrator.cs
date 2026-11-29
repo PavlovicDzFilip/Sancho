@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
@@ -440,8 +441,7 @@ public sealed class Orchestrator(
                 switch (evt)
                 {
                     case AgentEvent.Ready:
-                        ClearEscalation();
-                        _suppressTurnOutput = false;
+                        EndTurnLifecycle();
                         _inputQueue.MarkReady();
                         TryFlushBuffer();
                         break;
@@ -470,13 +470,11 @@ public sealed class Orchestrator(
                         break;
 
                     case AgentEvent.TurnComplete:
-                        ClearEscalation();
-                        _suppressTurnOutput = false;
+                        EndTurnLifecycle();
                         break;
 
                     case AgentEvent.TurnInterrupted:
-                        ClearEscalation();
-                        _suppressTurnOutput = false;
+                        EndTurnLifecycle();
                         RenderInterruptedTurn();
                         break;
 
@@ -500,6 +498,12 @@ public sealed class Orchestrator(
                         logger.LogError("Agent error: {Msg}", msg);
                         display.History.AppendLine($"⚠ {msg}");
                         break;
+
+                    default:
+                        // A new AgentEvent case must be handled here; CS8509 does not
+                        // protect switch statements, so this arm fails loudly instead
+                        // of dropping the event silently.
+                        throw new UnreachableException($"Unhandled agent event: {evt.GetType().Name}");
                 }
             }
         }
@@ -521,6 +525,17 @@ public sealed class Orchestrator(
 
     /// <summary>Clears the pending quit arm; every turn lifecycle event calls this.</summary>
     private void ClearEscalation() => Interlocked.Exchange(ref _escalationAt, -1);
+
+    /// <summary>
+    /// Resets the per-turn key state: a turn ending clears the quit arm and stops
+    /// hiding the abandoned turn's output. Every terminal/ready event uses this so
+    /// neither half can be forgotten.
+    /// </summary>
+    private void EndTurnLifecycle()
+    {
+        ClearEscalation();
+        _suppressTurnOutput = false;
+    }
 
     // ── Transcription loop ─────────────────────────────────────────
 

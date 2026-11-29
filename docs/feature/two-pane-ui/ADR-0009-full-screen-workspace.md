@@ -2,6 +2,8 @@
 
 - Status: Accepted
 - Date: 2026-11-29
+- Amended by: ADR-0011 — the queued area now also holds spoken lines waiting
+  for the user to finish speaking; the rendering is unchanged
 - Context: F5 two-pane-ui — the interactive display becomes a stable workspace
   with a control legend, a main chat pane, a queue strip and an input row
 

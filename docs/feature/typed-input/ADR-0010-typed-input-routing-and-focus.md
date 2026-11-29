@@ -2,6 +2,8 @@
 
 - Status: Accepted
 - Date: 2026-11-29
+- Amended by: ADR-0011 — a typed commit bypasses the utterance hold, drains
+  ahead of spoken batches, and no longer joins pending speech
 - Context: F2 typed-input — the F5 input box becomes a live single-line draft
 
 ## Context

@@ -2,6 +2,8 @@
 
 - Status: Accepted
 - Date: 2026-11-28
+- Amended by: ADR-0011 — a queued message still becomes the next turn but waits
+  for the utterance hold; a single interrupt does not flush it
 - Context: F3 interrupt-turn — the user can abandon the agent's in-flight turn
   without ending the run or losing the conversation
 

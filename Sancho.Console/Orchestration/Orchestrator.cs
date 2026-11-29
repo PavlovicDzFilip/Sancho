@@ -1123,7 +1123,10 @@ public sealed class Orchestrator(
     /// <summary>Closes the hold and wakes the loop so it stops instead of waiting.</summary>
     internal void CloseHold()
     {
-        _hold.Close();
+        // Serialize with the hold→queue handoff: a batch peeked just before a
+        // failed transcription must not still be enqueued and sent (ADR-0011).
+        // Monitor is reentrant, so ReleaseDue → CloseHold stays safe.
+        lock (_pendingGate) _hold.Close();
         SignalHold();
     }
 }

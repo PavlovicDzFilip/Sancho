@@ -117,7 +117,7 @@ public class InterruptTurnTests
     }
 
     [Fact]
-    public async Task SpeechDuringAndAfterTheInterruptFlowsAsTheNextTurn()
+    public async Task SpeechDuringAndAfterTheInterruptEachBecomesATurn()
     {
         var clock = 0L;
         await using var session = new Session(() => clock, completeInterruptInline: false);

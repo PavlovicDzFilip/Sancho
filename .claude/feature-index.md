@@ -35,6 +35,16 @@ with silero VAD; no network and no OpenAI backend. Model size is selectable
 **Why it is there:** Sancho is meant to be fully offline — audio and text never leave
 the machine.
 
+### utterance-batching — active
+**What it does now:** Finalized spoken utterances are held per stream and sent to the
+agent as one message after 4 s of silence with no utterance being spoken or
+transcribed; any new speech or a dropped/too-short segment restarts the hold. Typed
+Enter bypasses the hold (sent at the front, never merged with held speech). Meeting
+streams batch independently and are never mixed; mute and a single Ctrl+C do not
+flush. Active on its branch, pre-merge.
+**Why it is there:** The agent received the first half of a thought at the first 1.5 s
+pause and answered before the user had finished speaking.
+
 ## Conflicts
 
 Cross-feature conflicts that needed a decision, so the next request does not relitigate

@@ -35,6 +35,31 @@ public class SegmentTriageTests
     }
 
     [Fact]
+    public void EverySegmentDispositionIsHandled()
+    {
+        // A new disposition must be added to ApplySegmentDisposition; this pin
+        // fails before the switch's throwing default could only fail at runtime.
+        var dispositions = Enum.GetValues<SegmentDisposition>().OrderBy(value => value).ToArray();
+        var expected = new[] { SegmentDisposition.Silent, SegmentDisposition.TooShort, SegmentDisposition.Decode }
+            .OrderBy(value => value)
+            .ToArray();
+        Assert.Equal(expected, dispositions);
+
+        foreach (var disposition in dispositions)
+        {
+            var pending = new List<float>();
+            var announced = true;
+            var terminal = LocalTranscriptionService.ApplySegmentDisposition(
+                disposition, isMic: true, pending, ref announced);
+
+            if (disposition is SegmentDisposition.TooShort)
+                Assert.IsType<TranscriptionEvent.CandidateDropped>(terminal);
+            else
+                Assert.Null(terminal);
+        }
+    }
+
+    [Fact]
     public void TooShortDispositionEmitsCandidateDroppedAndResetsAnnouncement()
     {
         var pending = new List<float> { 0.1f, 0.2f };

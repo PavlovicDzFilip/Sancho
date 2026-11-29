@@ -143,10 +143,15 @@ internal sealed class UtteranceHold
         }
     }
 
-    /// <summary>The held lines in arrival order (still returned after <see cref="Close"/>).</summary>
+    /// <summary>
+    /// The held lines in arrival order (still returned after <see cref="Close"/>).
+    /// Appends are serialized and the funnel's <c>Sequence</c> is monotonic, so
+    /// the list is already sequence-ordered; the pending view sorts the merged
+    /// hold ∪ queue union.
+    /// </summary>
     internal QueuedSpeech[] Snapshot()
     {
-        lock (_gate) return _lines.OrderBy(line => line.Sequence).ToArray();
+        lock (_gate) return [.. _lines];
     }
 
     /// <summary>No further accepts, peeks or deadlines; the snapshot stays visible.</summary>

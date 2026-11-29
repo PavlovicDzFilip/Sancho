@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Sancho.Console;
 using Sancho.Console.Audio;
 using Sancho.Console.Cli;
+using Sancho.Console.Input;
 using Sancho.Console.Orchestration;
 using Sancho.Console.Transcription;
 using Xunit;
@@ -11,18 +12,12 @@ namespace Sancho.Tests;
 
 /// <summary>
 /// Mute as the user sees it: one history line per press, the persistent muted
-/// indicator in place of the live meter, the mic-only hint gating, and the
-/// repeat suppression in the key reader.
+/// indicator in place of the live meter, and the mic-only hint gating. The
+/// held-key repeat window lives in <see cref="KeyboardInputTests"/>.
 /// </summary>
 [Collection("Console capture")]
 public class MuteDisplayTests
 {
-    private static readonly ConsoleKeyInfo MuteKey = Key(ConsoleKey.F2);
-    private static readonly ConsoleKeyInfo CtrlC = new('\u0003', ConsoleKey.C, false, false, true);
-
-    private static ConsoleKeyInfo Key(ConsoleKey key, char ch = '\0') =>
-        new(ch, key, shift: false, alt: false, control: false);
-
     private static byte[] RailSignal()
     {
         var chunk = new byte[2400 * 2];
@@ -86,17 +81,14 @@ public class MuteDisplayTests
     public void ToggleWritesExactlyOneHistoryLinePerPress()
     {
         var (orchestrator, _) = Create([]);
-        var clock = 0L;
-        orchestrator.Clock = () => clock;
 
         var original = System.Console.Out;
         using var output = new StringWriter();
         try
         {
             System.Console.SetOut(output);
-            orchestrator.HandleKey(MuteKey);
-            clock = Orchestrator.MuteRepeatWindowMilliseconds + 1;
-            orchestrator.HandleKey(MuteKey);
+            orchestrator.HandleCommand(new InputCommand.ToggleMute());
+            orchestrator.HandleCommand(new InputCommand.ToggleMute());
         }
         finally
         {
@@ -109,53 +101,12 @@ public class MuteDisplayTests
     }
 
     [Fact]
-    public void HeldMuteKeyWritesOneLine()
-    {
-        var (orchestrator, _) = Create([]);
-        var clock = 0L;
-        orchestrator.Clock = () => clock;
-
-        var original = System.Console.Out;
-        using var output = new StringWriter();
-        try
-        {
-            System.Console.SetOut(output);
-            // A held key repeats every ~500 ms, each longer than it takes to
-            // cross the 700 ms window measured from the *previous* event — the
-            // window must slide, or a repeat at ~1000 ms toggles again.
-            foreach (var tick in new long[] { 0, 500, 1000, 1500, 2000 })
-            {
-                clock = tick;
-                orchestrator.HandleKey(MuteKey);
-            }
-        }
-        finally
-        {
-            System.Console.SetOut(original);
-        }
-
-        var text = output.ToString();
-        Assert.Equal(1, Count(text, "🔇 Microphone muted"));
-        Assert.Equal(0, Count(text, "🎤 Microphone active"));
-    }
-
-    [Fact]
-    public void MuteKeyTogglesAndOtherKeysDoNot()
+    public void ToggleMuteTogglesMute()
     {
         var (orchestrator, display) = Create([]);
 
-        orchestrator.HandleKey(MuteKey);
+        orchestrator.HandleCommand(new InputCommand.ToggleMute());
         Assert.Contains("🔇 muted", display.Transcript.LastStatus);
-
-        foreach (var key in new[]
-                 {
-                     Key(ConsoleKey.A, 'a'), Key(ConsoleKey.Escape),
-                     Key(ConsoleKey.Enter), Key(ConsoleKey.Backspace),
-                 })
-        {
-            Assert.True(orchestrator.HandleKey(key));
-            Assert.Contains("🔇 muted", display.Transcript.LastStatus);
-        }
     }
 
     [Fact]
@@ -167,9 +118,9 @@ public class MuteDisplayTests
 
         // With no agent there is no turn: the first press arms the quit and the
         // second inside the window stops the run.
-        Assert.True(orchestrator.HandleKey(CtrlC));
+        Assert.True(orchestrator.HandleCommand(new InputCommand.InterruptOrQuit()));
         clock = 1_000;
-        Assert.False(orchestrator.HandleKey(CtrlC));
+        Assert.False(orchestrator.HandleCommand(new InputCommand.InterruptOrQuit()));
 
         orchestrator.RenderStatus();
         Assert.DoesNotContain("🔇 muted", display.Transcript.LastStatus);
@@ -180,7 +131,7 @@ public class MuteDisplayTests
     {
         var (orchestrator, display) = Create([]);
 
-        orchestrator.HandleKey(MuteKey);
+        orchestrator.HandleCommand(new InputCommand.ToggleMute());
 
         var status = display.Transcript.LastStatus!;
         Assert.Contains("🔇 muted", status);
@@ -192,7 +143,7 @@ public class MuteDisplayTests
     {
         var (orchestrator, display) = Create(["--meeting"]);
 
-        orchestrator.HandleKey(MuteKey);
+        orchestrator.HandleCommand(new InputCommand.ToggleMute());
 
         var status = display.Transcript.LastStatus!;
         Assert.Contains("me: 🔇 muted", status);
@@ -204,7 +155,7 @@ public class MuteDisplayTests
     {
         var (orchestrator, display) = Create([]);
 
-        orchestrator.HandleKey(MuteKey);
+        orchestrator.HandleCommand(new InputCommand.ToggleMute());
 
         Assert.Contains("muted", display.Transcript.LastHint);
         Assert.DoesNotContain("Start talking", display.Transcript.LastHint);
@@ -214,7 +165,7 @@ public class MuteDisplayTests
     public async Task LateMicActivityKeepsTheMutedHint()
     {
         var (orchestrator, display) = Create([]);
-        orchestrator.HandleKey(MuteKey);
+        orchestrator.HandleCommand(new InputCommand.ToggleMute());
 
         await Drive(orchestrator, new TranscriptionEvent.SpeechDetected(true));
         Assert.Contains("muted", display.Transcript.LastHint);
@@ -227,7 +178,7 @@ public class MuteDisplayTests
     public async Task LateOthersActivityStillNamesOthersWhileMuted()
     {
         var (orchestrator, display) = Create(["--meeting"]);
-        orchestrator.HandleKey(MuteKey);
+        orchestrator.HandleCommand(new InputCommand.ToggleMute());
 
         await Drive(orchestrator, new TranscriptionEvent.SpeechDetected(false));
         Assert.Equal("🔊 Others — listening; I'll transcribe when they pause",
@@ -243,8 +194,6 @@ public class MuteDisplayTests
         var monitorClock = 0L;
         var mic = new AudioLevelMonitor(() => monitorClock);
         var (orchestrator, display) = Create([], mic);
-        var keyClock = 0L;
-        orchestrator.Clock = () => keyClock;
 
         // Ten seconds of rail samples make IsClipped true — but do not render
         // yet: RenderStatus latches _clipWarned, which would defeat the test.
@@ -258,13 +207,12 @@ public class MuteDisplayTests
         {
             System.Console.SetOut(output);
 
-            orchestrator.HandleKey(MuteKey);
+            orchestrator.HandleCommand(new InputCommand.ToggleMute());
             Assert.DoesNotContain("full scale", output.ToString());
             Assert.Contains("🔇 muted", display.Transcript.LastStatus);
             Assert.DoesNotContain("mic: [", display.Transcript.LastStatus);
 
-            keyClock = Orchestrator.MuteRepeatWindowMilliseconds + 1;
-            orchestrator.HandleKey(MuteKey);
+            orchestrator.HandleCommand(new InputCommand.ToggleMute());
         }
         finally
         {

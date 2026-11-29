@@ -80,12 +80,13 @@ base should wait for a fourth backend.
 
 On Unix, setting `Console.TreatControlCAsInput = true` clears ISIG, so Ctrl+Z and
 Ctrl+\ also become plain input and are ignored while the key reader runs. This is
-documented in the README. The previous value is restored immediately when the key
-loop decides to quit, in the key task's `finally`, and in the outer `finally` as a
-backstop; restore is attempted even if the setter threw. If setting the flag
-fails, keyboard Ctrl+C falls back to the existing SIGINT path. `CancelKeyPress`
-stays subscribed for external SIGINT and lets a further SIGINT terminate once
-shutdown has begun.
+documented in the README. Raw mode is owned by `KeyboardInput`, the key loop that
+changes it: the setting is captured and set before the first read, restored in
+the loop's `finally`, and restored from a cancellation registration while a
+blocking `ReadKey` is still pending (there is no Orchestrator backstop). Restore
+is attempted even if the setter threw. If setting the flag fails, keyboard Ctrl+C
+falls back to the existing SIGINT path. `CancelKeyPress` stays subscribed for
+external SIGINT and lets a further SIGINT terminate once shutdown has begun.
 
 ## Consequences
 

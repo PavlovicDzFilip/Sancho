@@ -6,6 +6,7 @@ using Sancho.Console;
 using Sancho.Console.Agents;
 using Sancho.Console.Audio;
 using Sancho.Console.Cli;
+using Sancho.Console.Input;
 using Sancho.Console.Orchestration;
 using Xunit;
 
@@ -21,11 +22,6 @@ namespace Sancho.Tests;
 [Collection("Console capture")]
 public class InterruptTurnTests
 {
-    private static readonly ConsoleKeyInfo CtrlC =
-        new('\u0003', ConsoleKey.C, shift: false, alt: false, control: true);
-    private static readonly ConsoleKeyInfo MuteKey =
-        new('\0', ConsoleKey.F2, shift: false, alt: false, control: false);
-
     private const string IdleLine = "⏹ Nothing to interrupt — press Ctrl+C again to quit";
     private const string InterruptedLine = "⏹ Interrupted";
 
@@ -40,7 +36,7 @@ public class InterruptTurnTests
         await WaitUntilAsync(() => session.Text.Contains("🤖"));
 
         clock = 100;
-        Assert.True(session.Orchestrator.HandleKey(CtrlC));
+        Assert.True(session.Orchestrator.HandleCommand(new InputCommand.InterruptOrQuit()));
 
         Assert.Equal(1, Count(session.Text, InterruptedLine));
         Assert.DoesNotContain("Assistant stopped", session.Text);
@@ -63,14 +59,14 @@ public class InterruptTurnTests
 
         session.Agent!.StartTurn("first");
         clock = 100;
-        Assert.True(session.Orchestrator.HandleKey(CtrlC));
+        Assert.True(session.Orchestrator.HandleCommand(new InputCommand.InterruptOrQuit()));
 
         // A different turn starts; its interrupt is a fresh first press. Speech
         // queued for that turn must survive both interruptions.
         session.Agent!.StartTurn("second");
         session.Orchestrator.InputQueue.Add("queued during the interrupt");
         clock = 500;
-        Assert.True(session.Orchestrator.HandleKey(CtrlC));
+        Assert.True(session.Orchestrator.HandleCommand(new InputCommand.InterruptOrQuit()));
 
         Assert.Equal(2, Count(session.Text, InterruptedLine));
         Assert.Contains("queued during the interrupt", session.Agent!.Sent);
@@ -86,10 +82,10 @@ public class InterruptTurnTests
 
         session.Agent!.StartTurn("first");
         clock = 100;
-        Assert.True(session.Orchestrator.HandleKey(CtrlC));
+        Assert.True(session.Orchestrator.HandleCommand(new InputCommand.InterruptOrQuit()));
 
         clock = 1_100; // +1000 ms, same unresolved turn
-        Assert.False(session.Orchestrator.HandleKey(CtrlC));
+        Assert.False(session.Orchestrator.HandleCommand(new InputCommand.InterruptOrQuit()));
     }
 
     [Fact]
@@ -101,14 +97,14 @@ public class InterruptTurnTests
 
         session.Agent!.StartTurn("first");
         clock = 0;
-        Assert.True(session.Orchestrator.HandleKey(CtrlC)); // interrupt A, clears the arm
+        Assert.True(session.Orchestrator.HandleCommand(new InputCommand.InterruptOrQuit())); // interrupt A, clears the arm
 
         clock = 100;
-        Assert.True(session.Orchestrator.HandleKey(CtrlC)); // idle press arms the quit
+        Assert.True(session.Orchestrator.HandleCommand(new InputCommand.InterruptOrQuit())); // idle press arms the quit
         Assert.Contains(IdleLine, session.Text);
 
         clock = 500;
-        Assert.False(session.Orchestrator.HandleKey(CtrlC)); // within the fresh idle window
+        Assert.False(session.Orchestrator.HandleCommand(new InputCommand.InterruptOrQuit())); // within the fresh idle window
     }
 
     [Fact]
@@ -122,7 +118,7 @@ public class InterruptTurnTests
         session.Orchestrator.InputQueue.Add("during");
 
         clock = 100;
-        Assert.True(session.Orchestrator.HandleKey(CtrlC));
+        Assert.True(session.Orchestrator.HandleCommand(new InputCommand.InterruptOrQuit()));
 
         session.Orchestrator.InputQueue.Add("after");
         session.Agent!.Emit(AgentEvent.Ready.Instance);
@@ -142,7 +138,7 @@ public class InterruptTurnTests
 
         session.Agent!.StartTurn("first");
         clock = 100;
-        Assert.True(session.Orchestrator.HandleKey(CtrlC));
+        Assert.True(session.Orchestrator.HandleCommand(new InputCommand.InterruptOrQuit()));
 
         session.Agent!.Emit(new AgentEvent.AssistantText("late assistant text"));
         session.Agent!.Emit(new AgentEvent.ToolUse("BashTool", "rm -rf"));
@@ -166,7 +162,7 @@ public class InterruptTurnTests
 
         session.Agent!.StartTurn("first");
         clock = 100;
-        Assert.True(session.Orchestrator.HandleKey(CtrlC));
+        Assert.True(session.Orchestrator.HandleCommand(new InputCommand.InterruptOrQuit()));
 
         session.Agent!.Emit(new AgentEvent.Error("genuine failure"));
         await WaitUntilAsync(() => session.Text.Contains("⚠ genuine failure"));
@@ -185,7 +181,7 @@ public class InterruptTurnTests
         await using var session = new Session(() => clock);
         await session.WaitForInitialReady();
 
-        Assert.True(session.Orchestrator.HandleKey(CtrlC));
+        Assert.True(session.Orchestrator.HandleCommand(new InputCommand.InterruptOrQuit()));
 
         Assert.Equal(1, Count(session.Text, IdleLine));
         Assert.Empty(session.Agent!.Sent);
@@ -204,11 +200,11 @@ public class InterruptTurnTests
         await using var session = new Session(() => clock);
         await session.WaitForInitialReady();
 
-        Assert.True(session.Orchestrator.HandleKey(CtrlC));
+        Assert.True(session.Orchestrator.HandleCommand(new InputCommand.InterruptOrQuit()));
         Assert.Equal(1, Count(session.Text, IdleLine));
 
         clock = Orchestrator.QuitWindowMilliseconds + 1;
-        Assert.True(session.Orchestrator.HandleKey(CtrlC));
+        Assert.True(session.Orchestrator.HandleCommand(new InputCommand.InterruptOrQuit()));
 
         // Exactly one hint per re-arm, not merely two across both presses.
         Assert.Equal(2, Count(session.Text, IdleLine));
@@ -220,33 +216,34 @@ public class InterruptTurnTests
         var clock = 0L;
         await using var session = new Session(() => clock, withAgent: false, args: ["--notes"]);
 
-        Assert.True(session.Orchestrator.HandleKey(CtrlC));
+        Assert.True(session.Orchestrator.HandleCommand(new InputCommand.InterruptOrQuit()));
         Assert.Contains(IdleLine, session.Text);
 
         clock = 1_000;
-        Assert.False(session.Orchestrator.HandleKey(CtrlC));
+        Assert.False(session.Orchestrator.HandleCommand(new InputCommand.InterruptOrQuit()));
         Assert.Null(session.Agent);
     }
 
     [Fact]
-    public async Task MuteAndInterruptKeepSeparateWindows()
+    public async Task MuteDoesNotConsumeTheInterruptWindow()
     {
         var clock = 0L;
         await using var session = new Session(() => clock);
         await session.WaitForInitialReady();
 
-        Assert.True(session.Orchestrator.HandleKey(MuteKey)); // mute at 0
+        Assert.True(session.Orchestrator.HandleCommand(new InputCommand.ToggleMute())); // mute at 0
         clock = 300;
-        Assert.True(session.Orchestrator.HandleKey(CtrlC));    // arm inside the 700 ms mute window
+        Assert.True(session.Orchestrator.HandleCommand(new InputCommand.InterruptOrQuit())); // idle press arms the quit
         Assert.Contains(IdleLine, session.Text);
 
-        clock = 800; // past the mute repeat window: unmute
-        Assert.True(session.Orchestrator.HandleKey(MuteKey));
+        clock = 800;
+        Assert.True(session.Orchestrator.HandleCommand(new InputCommand.ToggleMute())); // unmute
         Assert.Contains("🎤 Microphone active", session.Text);
 
-        // The mute press did not clear or consume the interrupt window.
+        // The mute press did not clear or consume the interrupt window: this
+        // second interrupt is still inside the armed 2 s window.
         clock = 1_000;
-        Assert.False(session.Orchestrator.HandleKey(CtrlC));
+        Assert.False(session.Orchestrator.HandleCommand(new InputCommand.InterruptOrQuit()));
     }
 
     [Fact]
@@ -258,12 +255,12 @@ public class InterruptTurnTests
 
         session.Agent!.StartTurn("first");
         clock = 100;
-        Assert.True(session.Orchestrator.HandleKey(CtrlC));
+        Assert.True(session.Orchestrator.HandleCommand(new InputCommand.InterruptOrQuit()));
 
         clock = 1_000;
-        Assert.True(session.Orchestrator.HandleKey(CtrlC)); // idle arm
+        Assert.True(session.Orchestrator.HandleCommand(new InputCommand.InterruptOrQuit())); // idle arm
         clock = 2_000;
-        Assert.False(session.Orchestrator.HandleKey(CtrlC)); // force quit
+        Assert.False(session.Orchestrator.HandleCommand(new InputCommand.InterruptOrQuit())); // force quit
 
         var information = session.Logger.Entries.Where(e => e.Level == LogLevel.Information).Select(e => e.Message).ToArray();
         Assert.Contains(information, m => m.Contains("Interrupted the in-flight assistant turn"));
@@ -313,6 +310,48 @@ public class InterruptTurnTests
 
             using var lifetime = new CancellationTokenSource();
             await orchestrator.ConsumeAgentEventsAsync(AsStream(samples.Values), lifetime);
+        }
+        finally
+        {
+            System.Console.SetOut(previousOut);
+        }
+    }
+
+    [Fact]
+    public void EveryInputCommandSubtypeIsHandledWithoutThrowing()
+    {
+        // One sample per concrete InputCommand subtype. The reflection check
+        // fails when a subtype is added without a sample; driving the samples
+        // then fails with UnreachableException when a sample has no arm.
+        var samples = new Dictionary<Type, InputCommand>
+        {
+            [typeof(InputCommand.ToggleMute)] = new InputCommand.ToggleMute(),
+            [typeof(InputCommand.InterruptOrQuit)] = new InputCommand.InterruptOrQuit(),
+            [typeof(InputCommand.Ignore)] = new InputCommand.Ignore(),
+        };
+
+        var subtypes = typeof(InputCommand).Assembly.GetTypes()
+            .Where(t => t.IsSubclassOf(typeof(InputCommand)) && !t.IsAbstract)
+            .Select(t => t.Name)
+            .OrderBy(name => name)
+            .ToArray();
+        Assert.Equal(subtypes, samples.Keys.Select(t => t.Name).OrderBy(name => name).ToArray());
+
+        var previousOut = System.Console.Out;
+        System.Console.SetOut(new CapturedWriter());
+        try
+        {
+            var orchestrator = new Orchestrator(
+                audioSourceFactory: null!,
+                transcriptionService: null!,
+                cliArgs: CliArgs.Parse([]),
+                agentService: null,
+                display: new Display(),
+                micMonitor: new AudioLevelMonitor(),
+                logger: new ListLogger<Orchestrator>());
+
+            foreach (var sample in samples.Values)
+                Assert.True(orchestrator.HandleCommand(sample));
         }
         finally
         {

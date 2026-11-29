@@ -5,6 +5,7 @@ using Sancho.Console;
 using Sancho.Console.Agents;
 using Sancho.Console.Audio;
 using Sancho.Console.Cli;
+using Sancho.Console.Input;
 using Sancho.Console.Orchestration;
 using Xunit;
 
@@ -448,7 +449,7 @@ public class InterruptBackendTests
 
                 await SendWhenReadyAsync(agent, "sentence one", lifetime.Token);
                 await WaitForFileAsync(gate, lifetime.Token);
-                Assert.True(orchestrator.HandleKey(CtrlC));
+                Assert.True(orchestrator.HandleCommand(new InputCommand.InterruptOrQuit()));
 
                 await WaitUntilAsync(() => captured.ToString().Contains("⏹ Interrupted"), lifetime.Token);
 
@@ -468,9 +469,6 @@ public class InterruptBackendTests
     }
 
     // ── Helpers ────────────────────────────────────────────────────
-
-    private static readonly ConsoleKeyInfo CtrlC =
-        new('\u0003', ConsoleKey.C, shift: false, alt: false, control: true);
 
     private static async Task SendWhenReadyAsync(AgentService agent, string sentence, CancellationToken ct)
     {

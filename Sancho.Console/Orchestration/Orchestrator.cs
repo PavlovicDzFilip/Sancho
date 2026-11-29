@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using Sancho.Console.Agents;
 using Sancho.Console.Audio;
 using Sancho.Console.Cli;
+using Sancho.Console.Input;
 using Sancho.Console.Transcription;
 
 namespace Sancho.Console.Orchestration;
@@ -22,12 +23,6 @@ public sealed class Orchestrator(
     // buffers recent speech for replay without growing memory forever.
     private const int BufferedAudioSeconds = 30;
     private const int AudioChunkMilliseconds = 100; // matches the capture sources' chunk size
-
-    // F2 is the mute toggle. Auto-repeat from a held key arrives faster than a
-    // deliberate second press, so repeats inside this window are ignored. The
-    // window sits above the usual OS repeat delay (~500 ms).
-    private const ConsoleKey MuteKey = ConsoleKey.F2;
-    internal const long MuteRepeatWindowMilliseconds = 700;
 
     /// <summary>
     /// True when <c>--notes</c> was passed: transcriptions append to a notes
@@ -49,9 +44,11 @@ public sealed class Orchestrator(
     // capture call site and drives the key toggle and status rendering.
     private readonly MicrophoneMute _mute = new();
 
-    // Test seam for the auto-repeat window; the real key reader uses the clock.
+    // Owns the interactive key loop and the raw-mode setting it changes.
+    private readonly KeyboardInput _keyboard = new();
+
+    // Test seam for the interrupt escalation window; the key reader has its own clock.
     internal Func<long> Clock { get; set; } = () => Environment.TickCount64;
-    private long? _lastMuteKeyTicks;
 
     // F3 interrupt: one Ctrl+C abandons the in-flight turn; a second press
     // within the quit window quits only while that same turn is still
@@ -174,7 +171,7 @@ public sealed class Orchestrator(
 
         // The gesture is only usable with a console to read keys from; a
         // redirected run has no mute and should not advertise one.
-        if (!System.Console.IsInputRedirected)
+        if (_keyboard.IsAvailable)
             display.History.AppendLine("   Press F2 to mute or unmute the microphone.", Display.HistoryColor.Dim);
 
         if (agentService is { ContinueSession: true })
@@ -223,7 +220,7 @@ public sealed class Orchestrator(
 
         void OnCancelKeyPress(object? sender, System.ConsoleCancelEventArgs e)
         {
-            // Unix delivers Ctrl+C as SIGINT rather than a ReadKey keystroke.
+            // Unix delivers Ctrl+C as SIGINT rather than a keystroke.
             // Once shutdown has begun, let a further SIGINT terminate instead of
             // being swallowed by a handler that only cancels an already-cancelled run.
             if (cts.IsCancellationRequested)
@@ -235,68 +232,13 @@ public sealed class Orchestrator(
             cts.Cancel();
         }
 
-        // While the key loop runs, Ctrl+C is read as a keystroke so one press
-        // can interrupt a turn. Capture the previous mode and restore it as soon
-        // as we decide to quit, in the key task's finally, and in the outer
-        // finally as a backstop. Restore is attempted even if the setter threw.
-        Action restoreControlC = () => { };
-        if (!System.Console.IsInputRedirected)
-        {
-            bool? previous = null;
-            try { previous = System.Console.TreatControlCAsInput; }
-            catch (Exception ex) when (ex is IOException or PlatformNotSupportedException or InvalidOperationException)
-            {
-            }
-            if (previous is { } value)
-            {
-                try { System.Console.TreatControlCAsInput = true; }
-                catch (Exception ex) when (ex is IOException or PlatformNotSupportedException or InvalidOperationException)
-                {
-                    // Fall back to Ctrl+C's SIGINT path.
-                }
-                restoreControlC = () =>
-                {
-                    try { System.Console.TreatControlCAsInput = value; }
-                    catch (Exception ex) when (ex is IOException or PlatformNotSupportedException or InvalidOperationException) { }
-                };
-            }
-        }
-
         System.Console.CancelKeyPress += OnCancelKeyPress;
         try
         {
-            // Windows delivers Ctrl+C as a ReadKey keystroke; Unix delivers it
-            // as SIGINT (CancelKeyPress). Either path stops the run.
-            var keyTask = Task.Run(async () =>
-            {
-                try
-                {
-                    while (true)
-                    {
-                        ConsoleKeyInfo key;
-                        try
-                        {
-                            key = System.Console.ReadKey(intercept: true);
-                        }
-                        catch (InvalidOperationException)
-                        {
-                            // stdin is redirected (no console) — only SIGINT can end the run now.
-                            try { await Task.Delay(Timeout.Infinite, cts.Token); }
-                            catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
-                            return;
-                        }
-                        if (!HandleKey(key))
-                        {
-                            restoreControlC();
-                            return;
-                        }
-                    }
-                }
-                finally
-                {
-                    restoreControlC();
-                }
-            });
+            // Windows delivers Ctrl+C as a keystroke; Unix delivers it as SIGINT
+            // (CancelKeyPress). Either path stops the run. The reader owns the
+            // raw-mode setting it changes and restores it on exit.
+            var keyTask = _keyboard.RunAsync(HandleCommand, cts.Token);
 
             var cancelTask = Task.Delay(Timeout.Infinite, cts.Token);
             await Task.WhenAny(keyTask, cancelTask);
@@ -313,7 +255,6 @@ public sealed class Orchestrator(
         finally
         {
             System.Console.CancelKeyPress -= OnCancelKeyPress;
-            restoreControlC();
             _notes?.Dispose();
         }
 
@@ -340,49 +281,47 @@ public sealed class Orchestrator(
         }
     }
 
-    // ── Key handling ──────────────────────────────────────────────
+    // ── Input command handling ────────────────────────────────────
 
     /// <summary>
-    /// Handles one intercepted key. A single Ctrl+C interrupts the in-flight
-    /// turn; a second press inside the quit window while that same turn is
-    /// unresolved (or while an idle quit is armed) stops the run and returns
-    /// false. F2 toggles mute unless it is a held-key repeat; every other key
-    /// is ignored so typed input can be added without a collision.
+    /// Handles one semantic input command. A single <see cref="InputCommand.InterruptOrQuit"/>
+    /// interrupts the in-flight turn; a second one inside the quit window while
+    /// that same turn is unresolved (or while an idle quit is armed) stops the
+    /// run and returns false. <see cref="InputCommand.ToggleMute"/> toggles mute.
+    /// <see cref="InputCommand.Ignore"/> is effect-free so it never becomes a
+    /// home for behaviour with no producer.
     /// </summary>
-    internal bool HandleKey(ConsoleKeyInfo key)
+    internal bool HandleCommand(InputCommand command)
     {
-        if (key.Key == ConsoleKey.C && (key.Modifiers & ConsoleModifiers.Control) > 0)
+        switch (command)
         {
-            var now = Clock();
-            var armedAt = Interlocked.Read(ref _escalationAt);
-            if (armedAt >= 0 && now - armedAt < QuitWindowMilliseconds)
-            {
-                logger.LogInformation(
-                    "Second Ctrl+C while the turn was unresolved (or quit was armed): stopping Sancho.");
-                return false;
-            }
-
-            HandleInterruptRequest(now);
-            return true;
-        }
-
-        if (key.Key == MuteKey)
-        {
-            var now = Clock();
-            var repeating = _lastMuteKeyTicks is { } last
-                            && now - last < MuteRepeatWindowMilliseconds;
-            // Slide the window on every F2 event, ignored or not: a held key
-            // keeps arriving faster than the window, so it toggles exactly once
-            // instead of again every window-length.
-            _lastMuteKeyTicks = now;
-            if (repeating)
+            case InputCommand.ToggleMute:
+                _mute.Toggle();
+                RenderMuteChange();
                 return true;
 
-            _mute.Toggle();
-            RenderMuteChange();
-        }
+            case InputCommand.InterruptOrQuit:
+                var now = Clock();
+                var armedAt = Interlocked.Read(ref _escalationAt);
+                if (armedAt >= 0 && now - armedAt < QuitWindowMilliseconds)
+                {
+                    logger.LogInformation(
+                        "Second Ctrl+C while the turn was unresolved (or quit was armed): stopping Sancho.");
+                    return false;
+                }
 
-        return true;
+                HandleInterruptRequest(now);
+                return true;
+
+            case InputCommand.Ignore:
+                return true;
+
+            default:
+                // A new InputCommand case must be handled here; CS8509 does not
+                // protect switch statements, so this arm fails loudly instead
+                // of dropping the command silently.
+                throw new UnreachableException($"Unhandled input command: {command.GetType().Name}");
+        }
     }
 
     /// <summary>

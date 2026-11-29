@@ -1,17 +1,16 @@
 using System.Threading.Channels;
-using Microsoft.Extensions.Logging.Abstractions;
-using Sancho.Console;
 using Sancho.Console.Audio;
 using Xunit;
 
 namespace Sancho.Tests;
 
 /// <summary>
-/// Both capture adapters feed every captured chunk through the same mute gate.
-/// While muted the meter stays still and only the silence budget is written;
-/// the ungated stream (system audio) keeps forwarding.
+/// The mute gate lives at the microphone publish boundary: a writer decorator
+/// outside the level tracker, so muted speech is replaced by silence before the
+/// meter sees it. The loopback stream is never wrapped, so <c>Others:</c> stays
+/// live while the microphone is muted.
 /// </summary>
-public class MicrophoneMuteCaptureTests
+public class MuteGatedWriterTests
 {
     private const int ChunkBytes = 4800; // 100 ms at 24 kHz, PCM16 mono
 
@@ -27,10 +26,6 @@ public class MicrophoneMuteCaptureTests
         return chunk;
     }
 
-    private static FfmpegAudioSource Ffmpeg(AudioLevelMonitor monitor, MicrophoneMute? mute)
-        => new("🎤 test", ["-f", "x"], fallbackInputArgs: null,
-            NullLogger<FfmpegAudioSource>.Instance, new Display(), monitor, mute);
-
     private static List<byte[]> Drain(ChannelReader<byte[]> reader)
     {
         var written = new List<byte[]>();
@@ -40,15 +35,16 @@ public class MicrophoneMuteCaptureTests
     }
 
     [Fact]
-    public void MutedFfmpegChunkDoesNotMoveMeterOrForwardSignal()
+    public void MutedChunkDoesNotMoveMeterOrForwardSignal()
     {
         var mute = new MicrophoneMute();
         mute.Toggle();
         var monitor = new AudioLevelMonitor();
         var channel = Channel.CreateUnbounded<byte[]>();
+        var gated = new MuteGatedWriter(new LevelTrackedWriter(channel.Writer, monitor), mute);
         var buffer = Signal(ChunkBytes);
 
-        Ffmpeg(monitor, mute).HandleChunk(channel.Writer, buffer, buffer.Length);
+        gated.TryWrite(buffer);
 
         Assert.Equal(0, monitor.Level);
         var written = Drain(channel.Reader);
@@ -57,13 +53,15 @@ public class MicrophoneMuteCaptureTests
     }
 
     [Fact]
-    public void UnmutedFfmpegChunkForwardsLiveAudioAndMovesMeter()
+    public void UnmutedChunkForwardsLiveAudioAndMovesMeter()
     {
         var monitor = new AudioLevelMonitor();
         var channel = Channel.CreateUnbounded<byte[]>();
+        var gated = new MuteGatedWriter(
+            new LevelTrackedWriter(channel.Writer, monitor), new MicrophoneMute());
         var buffer = Signal(ChunkBytes);
 
-        Ffmpeg(monitor, new MicrophoneMute()).HandleChunk(channel.Writer, buffer, buffer.Length);
+        gated.TryWrite(buffer);
 
         Assert.True(monitor.Level > 0.5);
         Assert.True(channel.Reader.TryRead(out var received));
@@ -71,39 +69,21 @@ public class MicrophoneMuteCaptureTests
     }
 
     [Fact]
-    public void MutedMicrophoneChunkDoesNotMoveMeterOrForwardSignal()
-    {
-        var mute = new MicrophoneMute();
-        mute.Toggle();
-        var monitor = new AudioLevelMonitor();
-        var channel = Channel.CreateUnbounded<byte[]>();
-        var buffer = Signal(ChunkBytes);
-        var source = new MicrophoneAudioSource(
-            0, "test", NullLogger<MicrophoneAudioSource>.Instance, new Display(), monitor, mute);
-
-        source.HandleChunk(channel.Writer, buffer, buffer.Length);
-
-        Assert.Equal(0, monitor.Level);
-        var written = Drain(channel.Reader);
-        Assert.All(written, chunk => Assert.All(chunk, b => Assert.Equal(0, b)));
-        Assert.DoesNotContain(written, chunk => chunk.SequenceEqual(buffer));
-    }
-
-    [Fact]
-    public void MuteFlushSumsExactlyAcrossIrregularFfmpegReads()
+    public void MuteFlushSumsExactlyAcrossIrregularReads()
     {
         var mute = new MicrophoneMute();
         mute.Toggle();
         var channel = Channel.CreateUnbounded<byte[]>();
-        var source = Ffmpeg(new AudioLevelMonitor(), mute);
-        var buffer = Signal(7000); // large enough for every read below
+        var gated = new MuteGatedWriter(channel.Writer, mute);
+        var source = Signal(7000); // large enough for every read below
         var sizes = new[] { 137, 4096, 4800, 999, 6000, 2400, 1 };
         var total = 0;
         var index = 0;
 
         while (total < MicrophoneMute.FlushBytes)
         {
-            source.HandleChunk(channel.Writer, buffer, sizes[index++ % sizes.Length]);
+            var size = sizes[index++ % sizes.Length];
+            gated.TryWrite(source.AsSpan(0, size).ToArray());
             foreach (var chunk in Drain(channel.Reader))
             {
                 Assert.All(chunk, b => Assert.Equal(0, b));
@@ -112,19 +92,21 @@ public class MicrophoneMuteCaptureTests
         }
 
         Assert.Equal(MicrophoneMute.FlushBytes, total);
-        Assert.DoesNotContain(Drain(channel.Reader), chunk => chunk.SequenceEqual(buffer));
+        Assert.DoesNotContain(Drain(channel.Reader), chunk => chunk.SequenceEqual(source));
     }
 
     [Fact]
-    public void MicMuteDoesNotGateAnUngatedStream()
+    public void LoopbackIsNotGatedWhileTheMicIsMuted()
     {
         var mute = new MicrophoneMute();
         mute.Toggle();
         var monitor = new AudioLevelMonitor();
         var channel = Channel.CreateUnbounded<byte[]>();
+        // The loopback boundary is a bare level tracker — no mute decorator.
+        var loopback = new LevelTrackedWriter(channel.Writer, monitor);
         var buffer = Signal(ChunkBytes);
 
-        Ffmpeg(monitor, mute: null).HandleChunk(channel.Writer, buffer, buffer.Length);
+        loopback.TryWrite(buffer);
 
         Assert.True(monitor.Level > 0.5);
         Assert.True(channel.Reader.TryRead(out var received));

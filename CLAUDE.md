@@ -25,7 +25,7 @@
 
 ## Project Structure
 - .NET 10 console app (`Sancho.Console.csproj`, exe name `sancho`)
-- Entry point: `Program.cs` — CLI parsing (`Cli\CliArgs.cs`) and the early-exit commands (`--help`, `--version`, `config`) run before any services are built; the run path resolves config, then builds a plain `ServiceCollection` (no Generic Host, no ConfigurationBinder).
+- Entry point: `Program.cs` — CLI parsing (`Cli\CliSchema.cs` + `Cli\CliArgs.cs`, System.CommandLine) and the early-exit commands (`--help`, `--version`, `config`) run before any services are built; the run path resolves config, then builds a plain `ServiceCollection` (no Generic Host, no ConfigurationBinder).
 - Config: `Config\SanchoPaths.cs` + `Config\ConfigStore.cs` — user config in `~/.sancho/config.json`, read via source-generated System.Text.Json (`SanchoConfigJsonContext`).
 - Audio capture: `IAudioSource` → `MicrophoneAudioSource` (NAudio, Windows) / `FfmpegAudioSource` (ffmpeg subprocess: avfoundation on macOS, pulse with ALSA fallback on Linux) / `LoopbackAudioSource` (WASAPI loopback, Windows — `--meeting` mode); on Linux `--meeting` captures the output monitor through `FfmpegAudioSource` (pulse)
 - Transcription: `LocalTranscriptionService` (the only backend — on-device sherpa-onnx offline whisper .en int8 + silero VAD, size selectable via `--model`/`model` config key (tiny/base/small/medium, default small); utterances arrive as `Completed` events at utterance end, no live deltas; model files downloaded to `~/.sancho/models/<size>/` at startup (right after the size is resolved), before capture or transcription begin; `WhisperModels` holds the size→repo mapping, `LocalSttModels` handles provisioning). The OpenAI and record backends were removed — sancho is fully offline (ADR-0004). Engine choice: `docs/feature/local-stt/ADR-0003-offline-whisper-vad.md` (supersedes ADR-0002).
@@ -46,7 +46,7 @@
 - `sancho --continue` / `-c` — session picker, resumes a prior Claude session
 - `sancho config get [key]` / `sancho config set <key> <value>` — view/persist config
 - `sancho --help`, `sancho --version`
-- Arg parsing is hand-rolled in `Cli\CliArgs.cs` — keep it that way: small, explicit surface, no reflection-based parsers. Usage errors exit 2.
+- Arg parsing uses System.CommandLine: the command schema is defined explicitly in `Cli\CliSchema.cs` (shared with generated help) and parsed into `Cli\CliArgs.cs`. Keep the schema explicit — no reflection-based binding or hidden options. Usage errors exit 2.
 
 ## Publishing
 - `scripts\publish.ps1` (Windows) and `scripts\publish.sh` (macOS/Linux) publish framework-dependent single-file builds for all RIDs: `win-x64`, `linux-x64`, `linux-arm64`, `osx-arm64`, `osx-x64` (`artifacts/` is gitignored).

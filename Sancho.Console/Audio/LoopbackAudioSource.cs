@@ -18,19 +18,16 @@ public sealed class LoopbackAudioSource : IAudioSource, IDisposable
 
     private readonly ILogger<LoopbackAudioSource> _logger;
     private readonly Display _display;
-    private readonly AudioLevelMonitor _levelMonitor;
 
     private WasapiLoopbackCapture? _capture;
     private Queue<float[]>? _queue;
     private WdlResamplingSampleProvider? _resampler;
     private readonly List<float> _pendingSamples = new();
 
-    public LoopbackAudioSource(
-        ILogger<LoopbackAudioSource> logger, Display display, AudioLevelMonitor levelMonitor)
+    public LoopbackAudioSource(ILogger<LoopbackAudioSource> logger, Display display)
     {
         _logger = logger;
         _display = display;
-        _levelMonitor = levelMonitor;
     }
 
     /// <inheritdoc />
@@ -128,19 +125,12 @@ public sealed class LoopbackAudioSource : IAudioSource, IDisposable
             }
 
             _pendingSamples.RemoveRange(0, ChunkSamples);
-            PublishChunk(writer, chunk);
-        }
-    }
 
-    /// <summary>
-    /// Feeds this stream's level tracker and writes the 100 ms chunk to the
-    /// channel. Test seam for the feed.
-    /// </summary>
-    internal void PublishChunk(ChannelWriter<byte[]> writer, byte[] chunk)
-    {
-        _levelMonitor.Update(chunk);
-        if (!writer.TryWrite(chunk))
-            _logger.LogWarning("Dropped loopback chunk — channel is full or completed");
+            // TryWrite keeps the capture thread non-blocking; a full or
+            // completed channel drops the chunk.
+            if (!writer.TryWrite(chunk))
+                _logger.LogWarning("Dropped loopback chunk — channel is full or completed");
+        }
     }
 
     /// <summary>Feeds the resampler from a queue of mono float buffers.</summary>

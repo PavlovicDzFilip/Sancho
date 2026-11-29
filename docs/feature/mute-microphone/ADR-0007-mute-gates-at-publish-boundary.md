@@ -1,4 +1,4 @@
-# ADR-0007: Mute is enforced at the microphone capture adapter
+# ADR-0007: Mute is enforced at the microphone publish boundary
 
 - Status: Accepted
 - Date: 2026-11-28
@@ -34,11 +34,13 @@ it reaches the transcription channel:
   keeps pre- and post-mute speech as separate utterances without discarding
   real post-unmute audio.
 
-Both capture adapters call the same gate (`MicrophoneAudioSource` on Windows,
-`FfmpegAudioSource` on macOS/Linux). `FfmpegAudioSource` is built without a mute
-for the loopback stream, so `Others:` is never gated. `AudioSourceFactory` is the
-single owner of the instance and hands it to every mic source; the orchestrator
-reads it from the factory, so `--notes` and the default run share one mute.
+The gate is a `ChannelWriter<byte[]>` decorator (`MuteGatedWriter`) applied once
+at the microphone publish boundary in the orchestrator, where the mic
+`CaptureAsync` is wired. It wraps the level tracker, so muted and injected-
+silence audio is what the meter sees, and the capture adapters stay plain
+capture. The loopback writer is never wrapped, so `Others:` remains ungated. One
+`MicrophoneMute` is owned by the orchestrator, so `--notes` and the default run
+use the same instance.
 
 Transcription stays mute-unaware: `LocalTranscriptionService` is unchanged, and
 mute acts before audio enters its input. No post-decode text filtering is used.

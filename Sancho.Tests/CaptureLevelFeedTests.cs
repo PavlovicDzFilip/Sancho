@@ -1,14 +1,13 @@
 using System.Threading.Channels;
-using Microsoft.Extensions.Logging.Abstractions;
-using Sancho.Console;
 using Sancho.Console.Audio;
 using Xunit;
 
 namespace Sancho.Tests;
 
 /// <summary>
-/// Pins the capture → level-tracker wiring: each adapter feeds its own
-/// <see cref="AudioLevelMonitor"/> with the exact chunks it forwards to the
+/// Pins the publish-boundary level feed: each stream's
+/// <see cref="LevelTrackedWriter"/> updates that stream's
+/// <see cref="AudioLevelMonitor"/> with the exact chunk it forwards to the
 /// channel, so the meeting meters react to their own stream.
 /// </summary>
 public class CaptureLevelFeedTests
@@ -28,66 +27,93 @@ public class CaptureLevelFeedTests
     }
 
     [Fact]
-    public void LoopbackChunkMovesOthersMeterAndReachesChannel()
+    public void PublishedChunkFeedsTheMonitorAndReachesTheChannel()
     {
         var monitor = new AudioLevelMonitor();
-        var source = new LoopbackAudioSource(
-            NullLogger<LoopbackAudioSource>.Instance, new Display(), monitor);
         var channel = Channel.CreateUnbounded<byte[]>();
+        var writer = new LevelTrackedWriter(channel.Writer, monitor);
         var chunk = SignalChunk();
 
-        source.PublishChunk(channel.Writer, chunk);
+        Assert.True(writer.TryWrite(chunk));
 
         Assert.True(monitor.Level > 0.5);
         Assert.True(channel.Reader.TryRead(out var received));
-        Assert.Equal(chunk, received);
+        Assert.Same(chunk, received);
     }
 
     [Fact]
-    public void FfmpegChunkMovesTheLevelMonitorAndReachesChannel()
+    public void EachStreamFeedsOnlyItsOwnMonitor()
     {
-        var monitor = new AudioLevelMonitor();
-        var source = new FfmpegAudioSource(
-            "🎤 test", ["-f", "x"], fallbackInputArgs: null,
-            NullLogger<FfmpegAudioSource>.Instance, new Display(), monitor);
-        var channel = Channel.CreateUnbounded<byte[]>();
-        var buffer = SignalChunk();
+        var micMonitor = new AudioLevelMonitor();
+        var othersMonitor = new AudioLevelMonitor();
+        var micWriter = new LevelTrackedWriter(Channel.CreateUnbounded<byte[]>().Writer, micMonitor);
+        var othersWriter = new LevelTrackedWriter(Channel.CreateUnbounded<byte[]>().Writer, othersMonitor);
 
-        source.HandleChunk(channel.Writer, buffer, buffer.Length);
+        micWriter.TryWrite(SignalChunk());
 
-        Assert.True(monitor.Level > 0.5);
-        Assert.True(channel.Reader.TryRead(out var received));
-        Assert.Equal(buffer, received);
+        Assert.True(micMonitor.Level > 0.5);
+        Assert.Equal(0, othersMonitor.Level);
+
+        var micLevel = micMonitor.Level;
+        othersWriter.TryWrite(SignalChunk());
+
+        Assert.True(othersMonitor.Level > 0.5);
+        Assert.Equal(micLevel, micMonitor.Level);
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void SilenceChunkLeavesTheMeterFlat(bool loopback)
+    [Fact]
+    public void SilenceChunkLeavesTheMeterFlat()
     {
         var monitor = new AudioLevelMonitor();
-        var channel = Channel.CreateUnbounded<byte[]>();
+        var writer = new LevelTrackedWriter(Channel.CreateUnbounded<byte[]>().Writer, monitor);
         var zero = new byte[ChunkSamples * 2];
 
-        if (loopback)
-        {
-            var source = new LoopbackAudioSource(
-                NullLogger<LoopbackAudioSource>.Instance, new Display(), monitor);
-            source.PublishChunk(channel.Writer, SignalChunk());
-            for (var i = 0; i < 100; i++)
-                source.PublishChunk(channel.Writer, zero);
-        }
-        else
-        {
-            var source = new FfmpegAudioSource(
-                "🎤 test", ["-f", "x"], fallbackInputArgs: null,
-                NullLogger<FfmpegAudioSource>.Instance, new Display(), monitor);
-            source.HandleChunk(channel.Writer, SignalChunk(), ChunkSamples * 2);
-            for (var i = 0; i < 100; i++)
-                source.HandleChunk(channel.Writer, zero, zero.Length);
-        }
+        writer.TryWrite(SignalChunk());
+        for (var i = 0; i < 100; i++)
+            writer.TryWrite(zero);
 
         // The smoothed level decays below the -48 dB silence threshold.
         Assert.True(monitor.Level < 0.004);
+    }
+
+    [Fact]
+    public void MonitorUpdatesBeforeTheChunkIsPublished()
+    {
+        var monitor = new AudioLevelMonitor();
+        var probe = new LevelProbeWriter(monitor, accept: true);
+        var writer = new LevelTrackedWriter(probe, monitor);
+
+        Assert.True(writer.TryWrite(SignalChunk()));
+
+        Assert.True(probe.LevelAtWrite > 0.5);
+    }
+
+    [Fact]
+    public void MeterUpdatesEvenWhenTheWriteIsDropped()
+    {
+        var monitor = new AudioLevelMonitor();
+        var probe = new LevelProbeWriter(monitor, accept: false);
+        var writer = new LevelTrackedWriter(probe, monitor);
+
+        Assert.False(writer.TryWrite(SignalChunk()));
+
+        Assert.True(monitor.Level > 0.5);
+    }
+
+    /// <summary>Inner writer that records the monitor level it observed on write.</summary>
+    private sealed class LevelProbeWriter(AudioLevelMonitor monitor, bool accept) : ChannelWriter<byte[]>
+    {
+        public double LevelAtWrite { get; private set; } = double.NaN;
+
+        public override bool TryWrite(byte[] item)
+        {
+            LevelAtWrite = monitor.Level;
+            return accept;
+        }
+
+        public override bool TryComplete(Exception? error = null) => true;
+
+        public override ValueTask<bool> WaitToWriteAsync(CancellationToken cancellationToken = default)
+            => ValueTask.FromResult(true);
     }
 }

@@ -230,7 +230,7 @@ public class MutePipelineTests
             }
 
             await foreach (var chunk in AudioFixture.Chunked(step.Audio, ChunkSamples: 2400))
-                mute.Forward(chunk, channel.Writer, null);
+                mute.Forward(chunk, channel.Writer);
         }
 
         channel.Writer.TryComplete();
@@ -263,7 +263,7 @@ public class MutePipelineTests
 
         var mic = Channel.CreateUnbounded<byte[]>();
         await foreach (var chunk in AudioFixture.Chunked(micAudio, ChunkSamples: 2400))
-            mute.Forward(chunk, mic.Writer, null);
+            mute.Forward(chunk, mic.Writer);
         mic.Writer.TryComplete();
 
         var others = Channel.CreateUnbounded<byte[]>();

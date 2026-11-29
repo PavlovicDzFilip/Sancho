@@ -1,3 +1,4 @@
+using System.Threading.Channels;
 using Microsoft.Extensions.Logging.Abstractions;
 using Sancho.Console;
 using Sancho.Console.Audio;
@@ -26,6 +27,12 @@ public class MeetingMeterTests
         return chunk;
     }
 
+    private static void Publish(AudioLevelMonitor monitor, byte[] chunk)
+    {
+        var channel = Channel.CreateUnbounded<byte[]>();
+        new LevelTrackedWriter(channel.Writer, monitor).TryWrite(chunk);
+    }
+
     private static (Orchestrator Orchestrator, Display Display, AudioLevelMonitor Mic) Create(
         string[] args)
     {
@@ -47,7 +54,7 @@ public class MeetingMeterTests
     {
         var (orchestrator, display, _) = Create(["--meeting"]);
 
-        orchestrator.OthersMonitor.Update(SignalChunk());
+        Publish(orchestrator.OthersMonitor, SignalChunk());
         orchestrator.RenderStatus();
 
         var status = display.Transcript.LastStatus!;
@@ -60,7 +67,7 @@ public class MeetingMeterTests
     {
         var (orchestrator, display, mic) = Create(["--meeting"]);
 
-        mic.Update(SignalChunk());
+        Publish(mic, SignalChunk());
         orchestrator.RenderStatus();
 
         var status = display.Transcript.LastStatus!;

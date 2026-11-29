@@ -27,9 +27,9 @@ public class MicrophoneMuteCaptureTests
         return chunk;
     }
 
-    private static FfmpegAudioSource Ffmpeg(AudioLevelMonitor monitor, MicrophoneMute? mute)
+    private static FfmpegAudioSource Ffmpeg(MicrophoneMute? mute)
         => new("🎤 test", ["-f", "x"], fallbackInputArgs: null,
-            NullLogger<FfmpegAudioSource>.Instance, new Display(), monitor, mute);
+            NullLogger<FfmpegAudioSource>.Instance, new Display(), mute);
 
     private static List<byte[]> Drain(ChannelReader<byte[]> reader)
     {
@@ -46,9 +46,10 @@ public class MicrophoneMuteCaptureTests
         mute.Toggle();
         var monitor = new AudioLevelMonitor();
         var channel = Channel.CreateUnbounded<byte[]>();
+        var writer = new LevelTrackedWriter(channel.Writer, monitor);
         var buffer = Signal(ChunkBytes);
 
-        Ffmpeg(monitor, mute).HandleChunk(channel.Writer, buffer, buffer.Length);
+        Ffmpeg(mute).HandleChunk(writer, buffer, buffer.Length);
 
         Assert.Equal(0, monitor.Level);
         var written = Drain(channel.Reader);
@@ -61,9 +62,10 @@ public class MicrophoneMuteCaptureTests
     {
         var monitor = new AudioLevelMonitor();
         var channel = Channel.CreateUnbounded<byte[]>();
+        var writer = new LevelTrackedWriter(channel.Writer, monitor);
         var buffer = Signal(ChunkBytes);
 
-        Ffmpeg(monitor, new MicrophoneMute()).HandleChunk(channel.Writer, buffer, buffer.Length);
+        Ffmpeg(new MicrophoneMute()).HandleChunk(writer, buffer, buffer.Length);
 
         Assert.True(monitor.Level > 0.5);
         Assert.True(channel.Reader.TryRead(out var received));
@@ -77,11 +79,12 @@ public class MicrophoneMuteCaptureTests
         mute.Toggle();
         var monitor = new AudioLevelMonitor();
         var channel = Channel.CreateUnbounded<byte[]>();
+        var writer = new LevelTrackedWriter(channel.Writer, monitor);
         var buffer = Signal(ChunkBytes);
         var source = new MicrophoneAudioSource(
-            0, "test", NullLogger<MicrophoneAudioSource>.Instance, new Display(), monitor, mute);
+            0, "test", NullLogger<MicrophoneAudioSource>.Instance, new Display(), mute);
 
-        source.HandleChunk(channel.Writer, buffer, buffer.Length);
+        source.HandleChunk(writer, buffer, buffer.Length);
 
         Assert.Equal(0, monitor.Level);
         var written = Drain(channel.Reader);
@@ -95,7 +98,7 @@ public class MicrophoneMuteCaptureTests
         var mute = new MicrophoneMute();
         mute.Toggle();
         var channel = Channel.CreateUnbounded<byte[]>();
-        var source = Ffmpeg(new AudioLevelMonitor(), mute);
+        var source = Ffmpeg(mute);
         var buffer = Signal(7000); // large enough for every read below
         var sizes = new[] { 137, 4096, 4800, 999, 6000, 2400, 1 };
         var total = 0;
@@ -122,9 +125,10 @@ public class MicrophoneMuteCaptureTests
         mute.Toggle();
         var monitor = new AudioLevelMonitor();
         var channel = Channel.CreateUnbounded<byte[]>();
+        var writer = new LevelTrackedWriter(channel.Writer, monitor);
         var buffer = Signal(ChunkBytes);
 
-        Ffmpeg(monitor, mute: null).HandleChunk(channel.Writer, buffer, buffer.Length);
+        Ffmpeg(mute: null).HandleChunk(writer, buffer, buffer.Length);
 
         Assert.True(monitor.Level > 0.5);
         Assert.True(channel.Reader.TryRead(out var received));

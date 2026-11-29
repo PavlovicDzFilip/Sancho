@@ -130,7 +130,7 @@ public sealed class Orchestrator(
         Channel<byte[]>? loopbackChannel = null;
         if (MeetingMode)
         {
-            loopback = audioSourceFactory.CreateLoopback(_othersMonitor);
+            loopback = audioSourceFactory.CreateLoopback();
             loopbackChannel = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(
                 BufferedAudioSeconds * 1000 / AudioChunkMilliseconds)
             {
@@ -189,10 +189,14 @@ public sealed class Orchestrator(
 
         // Resolve both sources and finish setup before starting either capture.
         // Missing loopback support must not leave an already-running microphone.
-        var captureTask = audioSource.CaptureAsync(channel.Writer, captureCts.Token);
+        // Each stream's writer feeds that stream's level meter before publishing,
+        // so the adapters stay plain capture.
+        var captureTask = audioSource.CaptureAsync(
+            new LevelTrackedWriter(channel.Writer, micMonitor), captureCts.Token);
         var loopbackTask = loopback is null
             ? null
-            : loopback.CaptureAsync(loopbackChannel!.Writer, captureCts.Token);
+            : loopback.CaptureAsync(
+                new LevelTrackedWriter(loopbackChannel!.Writer, _othersMonitor), captureCts.Token);
         var agentEvents = agentService?.RunAsync(cts.Token);
         var agentTask = agentEvents is null ? null : ConsumeAgentEventsAsync(agentEvents, cts);
         var transcribeTask = MeetingMode

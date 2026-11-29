@@ -16,19 +16,16 @@ public sealed class MicrophoneAudioSource : IAudioSource, IDisposable
     private const int SampleRate = 24000;
     private readonly ILogger<MicrophoneAudioSource> _logger;
     private readonly Display _display;
-    private readonly AudioLevelMonitor _micMonitor;
     private readonly MicrophoneMute _mute;
     private WaveInEvent? _waveIn;
 
     public MicrophoneAudioSource(int deviceNumber, string deviceName,
-        ILogger<MicrophoneAudioSource> logger, Display display, AudioLevelMonitor micMonitor,
-        MicrophoneMute mute)
+        ILogger<MicrophoneAudioSource> logger, Display display, MicrophoneMute mute)
     {
         _deviceNumber = deviceNumber;
         _deviceName = deviceName;
         _logger = logger;
         _display = display;
-        _micMonitor = micMonitor;
         _mute = mute;
     }
 
@@ -94,7 +91,7 @@ public sealed class MicrophoneAudioSource : IAudioSource, IDisposable
         var chunk = new byte[bytesRecorded];
         Array.Copy(buffer, chunk, bytesRecorded);
 
-        if (!_mute.Forward(chunk, writer, _micMonitor))
+        if (!_mute.Forward(chunk, writer))
             _logger.LogWarning("Dropped {Bytes} bytes — channel is full or completed", bytesRecorded);
     }
 

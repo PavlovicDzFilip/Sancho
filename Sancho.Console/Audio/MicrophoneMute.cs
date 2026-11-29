@@ -51,7 +51,7 @@ public sealed class MicrophoneMute
     /// Gates one captured chunk. Returns whether the writes it attempted
     /// succeeded (false means the channel was full or completed).
     /// </summary>
-    internal bool Forward(byte[] chunk, ChannelWriter<byte[]> writer, AudioLevelMonitor? meter)
+    internal bool Forward(byte[] chunk, ChannelWriter<byte[]> writer)
     {
         byte[]? silence = null;
         bool muted;
@@ -82,17 +82,14 @@ public sealed class MicrophoneMute
         if (silence is not null)
             forwarded = writer.TryWrite(silence);
         if (!muted)
-            forwarded &= ForwardLive(chunk, writer, meter);
+            forwarded &= ForwardLive(chunk, writer);
         return forwarded;
     }
 
     /// <summary>
-    /// Feeds the stream's level tracker and writes a live chunk. Also the
-    /// unmuted path for streams that are never gated (system audio).
+    /// Writes a live chunk unchanged. Also the unmuted path for streams that
+    /// are never gated (system audio).
     /// </summary>
-    internal static bool ForwardLive(byte[] chunk, ChannelWriter<byte[]> writer, AudioLevelMonitor? meter)
-    {
-        meter?.Update(chunk);
-        return writer.TryWrite(chunk);
-    }
+    internal static bool ForwardLive(byte[] chunk, ChannelWriter<byte[]> writer)
+        => writer.TryWrite(chunk);
 }

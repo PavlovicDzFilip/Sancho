@@ -90,7 +90,7 @@ public class MuteDisplayTests
         var display = new Display();
         var mute = new MicrophoneMute();
         var factory = new AudioSourceFactory(
-            NullLoggerFactory.Instance, display, new AudioLevelMonitor(), mute);
+            NullLoggerFactory.Instance, display, mute);
         var (orchestrator, _) = Create([], factory: factory, display: display);
 
         orchestrator.HandleKey(MuteKey);

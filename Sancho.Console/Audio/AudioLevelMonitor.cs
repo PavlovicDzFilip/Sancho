@@ -2,8 +2,8 @@ namespace Sancho.Console.Audio;
 
 /// <summary>
 /// Tracks one capture stream's live signal level, fed by that stream's
-/// capture source once per PCM chunk. Thread-safe: sources call
-/// <see cref="Update"/> from their capture threads, the UI reads
+/// publish-boundary writer once per PCM chunk. Thread-safe: the writer calls
+/// <see cref="Update"/> from the capture thread, the UI reads
 /// <see cref="Level"/>/<see cref="IsSilent"/> from the render loop. Catches
 /// every cause of silence (muted switch, wrong device, unplugged) regardless
 /// of platform; microphone-only interpretation (clipping/mute warnings) lives
@@ -18,7 +18,7 @@ public sealed class AudioLevelMonitor
     // must reach 99.9% of the PCM rail in every chunk for ten seconds.
     private const double RailSampleThreshold = 0.999;
     private const double ClippedSampleFraction = 0.01;
-    // Capture normally updates every 100 ms. Missing chunks must not turn
+    // Audio normally arrives every 100 ms. Missing chunks must not turn
     // one transient peak into a sustained clipping warning.
     private const long MaximumClipUpdateGapMilliseconds = 1_000;
 

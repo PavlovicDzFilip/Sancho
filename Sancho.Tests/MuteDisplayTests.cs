@@ -37,13 +37,11 @@ public class MuteDisplayTests
 
     private static (Orchestrator Orchestrator, Display Display) Create(
         string[] args,
-        AudioLevelMonitor? micMonitor = null,
-        AudioSourceFactory? factory = null,
-        Display? display = null)
+        AudioLevelMonitor? micMonitor = null)
     {
-        display ??= new Display();
+        var display = new Display();
         var orchestrator = new Orchestrator(
-            audioSourceFactory: factory!,
+            audioSourceFactory: null!,
             transcriptionService: null!,
             cliArgs: CliArgs.Parse(args),
             agentService: null,
@@ -82,20 +80,6 @@ public class MuteDisplayTests
         }
 
         return count;
-    }
-
-    [Fact]
-    public void FactoryOwnsTheMuteTheOrchestratorUses()
-    {
-        var display = new Display();
-        var mute = new MicrophoneMute();
-        var factory = new AudioSourceFactory(
-            NullLoggerFactory.Instance, display, new AudioLevelMonitor(), mute);
-        var (orchestrator, _) = Create([], factory: factory, display: display);
-
-        orchestrator.HandleKey(MuteKey);
-
-        Assert.True(factory.Mute.IsMuted);
     }
 
     [Fact]

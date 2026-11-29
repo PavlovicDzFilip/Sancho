@@ -69,6 +69,19 @@ Before planning a structural change — a new component, a moved responsibility,
 - **Follow existing patterns first.** Reuse `IAudioSource`, `AgentService`, `SanchoPaths`/`ConfigStore`, the source-generated JSON context and the existing DI wiring before inventing anything.
 - **Cross-platform.** Windows-only code is allowed only inside the existing NAudio exception, and shell tooling comes in `.ps1` + `.sh` pairs.
 - **CLAUDE.md is binding.** `ILogger<T>` only (never Console), System.CommandLine parsing in `Cli\CliSchema.cs` + `CliArgs.cs`, usage errors exit 2, offline-only.
+- **Place responsibility, don't scatter it.** A responsibility belongs where it changes for its own reason; a concern shared by siblings lives at the boundary they share. See *Responsibility placement* below.
+
+### Responsibility placement
+
+For every behaviour, decide where it belongs before choosing components. A responsibility lives with the component that changes for its own reason and nowhere else. Any one of these firing is a design problem to resolve in the plan:
+
+1. **Reason to change** — does this give a component a second, unrelated reason to change? Then it does not belong there.
+2. **One reason, many places** — do several siblings need it for the same reason? Compose it once at the boundary they share (decorator, interceptor, middleware).
+3. **Locality of change** — would changing it later force edits in components that change for other reasons? That is a missing seam.
+4. **Ownership** — does it manage another component's lifetime, ordering or resources? The composition root owns that, not a leaf or wrapper.
+5. **Dependency direction** — does it make a lower or leaf component depend on policy, infrastructure or another layer? Then it is in the wrong layer.
+
+State in the plan which component owns each such responsibility, or why it is genuinely intrinsic to every member. Before finalising, scan the components table: if the same new collaborator, parameter or call appears in more than one component that plays the same role (members of one interface, products of one factory), that is a finding — the plan being the source does not exempt it. Name the single owner of the shared concern; do not distribute it across the members. Do not leave the placement for the engineer to invent.
 
 ## Rules
 

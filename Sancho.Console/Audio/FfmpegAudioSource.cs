@@ -22,7 +22,6 @@ public sealed class FfmpegAudioSource : IAudioSource, IDisposable
     private readonly string[]? _fallbackInputArgs;
     private readonly ILogger<FfmpegAudioSource> _logger;
     private readonly Display _display;
-    private readonly MicLevelMonitor? _micMonitor;
 
     private Process? _process;
     private Task? _stderrTask;
@@ -32,15 +31,13 @@ public sealed class FfmpegAudioSource : IAudioSource, IDisposable
         string[] inputArgs,
         string[]? fallbackInputArgs,
         ILogger<FfmpegAudioSource> logger,
-        Display display,
-        MicLevelMonitor? micMonitor)
+        Display display)
     {
         _deviceDescription = deviceDescription;
         _inputArgs = inputArgs;
         _fallbackInputArgs = fallbackInputArgs;
         _logger = logger;
         _display = display;
-        _micMonitor = micMonitor;
     }
 
     /// <summary>
@@ -93,7 +90,7 @@ public sealed class FfmpegAudioSource : IAudioSource, IDisposable
     {
         try
         {
-            _display.History.AppendLine($"🎤 {_deviceDescription}", Display.HistoryColor.Default);
+            _display.History.AppendLine(_deviceDescription, Display.HistoryColor.Default);
 
             var captured = await TryCaptureAsync(_inputArgs, writer, ct).ConfigureAwait(false);
             if (!captured && _fallbackInputArgs is not null)
@@ -195,7 +192,6 @@ public sealed class FfmpegAudioSource : IAudioSource, IDisposable
 
             var chunk = new byte[read];
             Buffer.BlockCopy(buffer, 0, chunk, 0, read);
-            _micMonitor?.Update(chunk);
 
             // TryWrite keeps the capture thread non-blocking, matching the
             // behaviour when the channel is full.

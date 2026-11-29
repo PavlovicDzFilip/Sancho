@@ -16,24 +16,30 @@ public abstract record TranscriptionEvent
     public sealed record Completed(string Transcript, bool FromMic = false) : TranscriptionEvent;
 
     /// <summary>
-    /// Speech detected in the microphone via silero VAD — drives the
-    /// "hearing…" hint while the user is still talking.
+    /// Speech detected via silero VAD — drives the "hearing…" hint while that
+    /// stream is still talking. <see cref="FromMic"/> is <c>true</c> for the
+    /// microphone stream (<c>Me</c>), <c>false</c> for the system output
+    /// (<c>Others</c>).
     /// </summary>
-    public sealed record SpeechDetected : TranscriptionEvent;
+    public sealed record SpeechDetected(bool FromMic) : TranscriptionEvent;
 
     /// <summary>
     /// An utterance ended and its whisper decode has started — drives the
     /// "transcribing…" hint until <see cref="Completed"/> or
-    /// <see cref="CandidateDropped"/> arrives.
+    /// <see cref="CandidateDropped"/> arrives. <see cref="FromMic"/> is
+    /// <c>true</c> for the microphone stream (<c>Me</c>), <c>false</c> for the
+    /// system output (<c>Others</c>).
     /// </summary>
-    public sealed record Decoding : TranscriptionEvent;
+    public sealed record Decoding(bool FromMic) : TranscriptionEvent;
 
     /// <summary>
     /// A decoded candidate was rejected (non-speech audio, empty, or
     /// tag/punctuation only). Terminal for the preceding <see cref="Decoding"/>;
     /// the UI returns to the idle listening prompt and nothing is forwarded.
+    /// <see cref="FromMic"/> is <c>true</c> for the microphone stream
+    /// (<c>Me</c>), <c>false</c> for the system output (<c>Others</c>).
     /// </summary>
-    public sealed record CandidateDropped : TranscriptionEvent;
+    public sealed record CandidateDropped(bool FromMic) : TranscriptionEvent;
 
     /// <summary>The connection is up — transcription is live.</summary>
     public sealed record Connected : TranscriptionEvent;

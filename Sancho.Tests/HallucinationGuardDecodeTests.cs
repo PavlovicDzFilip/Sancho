@@ -116,6 +116,7 @@ public class HallucinationGuardDecodeTests
 
         var service = CreateService(WhisperModels.Small);
         var others = new List<string>();
+        var activityFromMic = new List<bool>();
         var meCompleted = 0;
         var completed = 0;
         await foreach (var evt in service.TranscribeMeetingAsync(
@@ -123,18 +124,35 @@ public class HallucinationGuardDecodeTests
             AudioFixture.Chunked(attenuated, 2400),
             TestContext.Current.CancellationToken))
         {
-            if (evt is not TranscriptionEvent.Completed completedEvent)
-                continue;
-            completed++;
-            if (completedEvent.FromMic)
-                meCompleted++;
-            else
-                others.Add(completedEvent.Transcript);
+            switch (evt)
+            {
+                case TranscriptionEvent.SpeechDetected speech:
+                    activityFromMic.Add(speech.FromMic);
+                    break;
+                case TranscriptionEvent.Decoding decoding:
+                    activityFromMic.Add(decoding.FromMic);
+                    break;
+                case TranscriptionEvent.CandidateDropped dropped:
+                    activityFromMic.Add(dropped.FromMic);
+                    break;
+                case TranscriptionEvent.Completed completedEvent:
+                    completed++;
+                    if (completedEvent.FromMic)
+                        meCompleted++;
+                    else
+                        others.Add(completedEvent.Transcript);
+                    break;
+            }
         }
 
         Assert.Equal(0, meCompleted);
         Assert.True(completed >= 1, "expected at least one Others transcript");
         Assert.Contains(ExpectedPhrase, string.Join(" ", others), StringComparison.OrdinalIgnoreCase);
+
+        // Every activity event on this fixture comes from the loopback stream,
+        // and at least one must exist so the tagging assertion is not vacuous.
+        Assert.True(activityFromMic.Count > 0, "expected activity events from the loopback stream");
+        Assert.All(activityFromMic, fromMic => Assert.False(fromMic));
     }
 
     [Fact]

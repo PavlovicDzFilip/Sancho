@@ -27,8 +27,8 @@ public class CandidateDroppedDisplayTests
         var orchestrator = CreateOrchestrator(display, agentService: null);
 
         await DriveAsync(orchestrator,
-            new TranscriptionEvent.Decoding(),
-            new TranscriptionEvent.CandidateDropped());
+            new TranscriptionEvent.Decoding(true),
+            new TranscriptionEvent.CandidateDropped(true));
 
         Assert.Equal(IdleHint, display.Transcript.LastHint);
         var queue = (AgentInputQueue)typeof(Orchestrator)
@@ -52,8 +52,8 @@ public class CandidateDroppedDisplayTests
 
             await DriveAsync(orchestrator,
                 new TranscriptionEvent.Completed("hello"),
-                new TranscriptionEvent.Decoding(),
-                new TranscriptionEvent.CandidateDropped());
+                new TranscriptionEvent.Decoding(true),
+                new TranscriptionEvent.CandidateDropped(true));
 
             writer.Flush();
             await writer.DisposeAsync(); // release the handle before reading
@@ -76,7 +76,7 @@ public class CandidateDroppedDisplayTests
         cliArgs: CliArgs.Parse([]),
         agentService: agentService,
         display: display,
-        micMonitor: new MicLevelMonitor(),
+        micMonitor: new AudioLevelMonitor(),
         logger: NullLogger<Orchestrator>.Instance);
 
     private static async Task DriveAsync(Orchestrator orchestrator, params TranscriptionEvent[] events)

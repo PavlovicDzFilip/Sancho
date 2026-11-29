@@ -125,6 +125,9 @@ public sealed class LoopbackAudioSource : IAudioSource, IDisposable
             }
 
             _pendingSamples.RemoveRange(0, ChunkSamples);
+
+            // TryWrite keeps the capture thread non-blocking; a full or
+            // completed channel drops the chunk.
             if (!writer.TryWrite(chunk))
                 _logger.LogWarning("Dropped loopback chunk — channel is full or completed");
         }

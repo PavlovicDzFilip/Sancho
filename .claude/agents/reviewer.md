@@ -35,7 +35,7 @@ Every finding: number, severity, `file:line` (or plan section), what is wrong, t
 2. **Single responsibility** — each component has one reason to change. A description with "and" is a split signal.
 3. **SOLID** — dependencies point at stable abstractions; no leaky abstractions, god objects or inheritance abuse.
 4. **KISS / YAGNI** — no speculative generality, no duplicated logic, no layer without a caller.
-5. **Sancho rules** — `ILogger<T>` only; cross-platform; hand-rolled arg parsing in `Cli\CliArgs.cs`; no loose native files; publish flags intact; usage errors exit 2.
+5. **Sancho rules** — `ILogger<T>` only; cross-platform; System.CommandLine parsing in `Cli\CliSchema.cs` + `CliArgs.cs`; no loose native files; publish flags intact; usage errors exit 2.
 6. **Tests** — new behaviour covered, tests assert behaviour not internals, no tests weakened or skipped to make things pass.
 7. **Naming** — names describe domain behaviour, not triggers or technology (CLAUDE.md Naming Rules).
 

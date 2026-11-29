@@ -186,41 +186,41 @@ public sealed class Display : IDisposable
         if (_plainMode)
             return;
 
-        var (width, height) = _size();
-        if (width <= 0 || height <= 0)
-            return;
-
-        IReadOnlyList<string> rows;
         try
         {
-            rows = ComposeRows(width, height);
+            var (width, height) = _size();
+            if (width <= 0 || height <= 0)
+                return;
+
+            var rows = ComposeRows(width, height);
+
+            // A size change invalidates every row; clear and repaint from scratch.
+            if (width != _lastWidth || height != _lastHeight)
+            {
+                _lastWidth = width;
+                _lastHeight = height;
+                _lastFrame = new string?[rows.Count];
+                Write("\e[2J");
+            }
+            else if (_lastFrame.Length != rows.Count)
+            {
+                _lastFrame = new string?[rows.Count];
+            }
+
+            // Incremental write: only rows that changed since the last frame.
+            for (var i = 0; i < rows.Count && i < _lastFrame.Length; i++)
+            {
+                if (_lastFrame[i] == rows[i])
+                    continue;
+                Write($"\e[{i + 1};1H{rows[i]}\e[K");
+                _lastFrame[i] = rows[i];
+            }
         }
-        catch (Exception ex) when (ex is IOException or PlatformNotSupportedException)
+        catch (Exception ex) when (ex is IOException or PlatformNotSupportedException or InvalidOperationException)
         {
+            // A terminal that cannot draw the frame (or died mid-write) must not
+            // crash the run: restore what we can and stream plainly from here.
             DegradeToPlain();
-            return;
-        }
-
-        // A size change invalidates every row; clear and repaint from scratch.
-        if (width != _lastWidth || height != _lastHeight)
-        {
-            _lastWidth = width;
-            _lastHeight = height;
-            _lastFrame = new string?[rows.Count];
-            Write("\e[2J");
-        }
-        else if (_lastFrame.Length != rows.Count)
-        {
-            _lastFrame = new string?[rows.Count];
-        }
-
-        // Incremental write: only rows that changed since the last frame.
-        for (var i = 0; i < rows.Count && i < _lastFrame.Length; i++)
-        {
-            if (_lastFrame[i] == rows[i])
-                continue;
-            Write($"\e[{i + 1};1H{rows[i]}\e[K");
-            _lastFrame[i] = rows[i];
         }
     }
 
@@ -253,9 +253,9 @@ public sealed class Display : IDisposable
 
     private WorkspaceState BuildState() => new()
     {
-        // Read under _renderLock; the state is consumed synchronously by Compose,
-        // so the live list avoids copying the whole history on every repaint.
-        Chat = _chat,
+        // A snapshot: the frame is an immutable per-frame copy. Read under
+        // _renderLock, so the copy cannot race a concurrent append.
+        Chat = _chat.ToArray(),
         Queue = _queue,
         Delta = _delta,
         Hint = _hint,
@@ -379,7 +379,9 @@ public sealed class Display : IDisposable
             {
                 _metersText = text;
                 _display._meters = new FrameCell(text, null);
-                // RenderStatus always follows with SetStatus, which repaints.
+                // Repaint here too, so a lone meter update cannot leave a stale
+                // frame; the row diff makes the paired status repaint cheap.
+                _display.Repaint();
             }
         }
 
@@ -425,7 +427,7 @@ public sealed class Display : IDisposable
     /// <summary>The single source of the input row's draft.</summary>
     public sealed class InputPanel
     {
-        internal const string PlaceholderText = "Type a message…";
+        internal const string PlaceholderText = WorkspaceFrame.DefaultPlaceholder;
 
         private readonly Display _display;
 

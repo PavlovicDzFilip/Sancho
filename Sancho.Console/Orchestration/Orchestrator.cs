@@ -126,7 +126,6 @@ public sealed class Orchestrator(
     public async Task RunAsync(CancellationToken ct)
     {
         var keysAvailable = !System.Console.IsInputRedirected;
-        display.Start(WorkspaceFrame.ComposeLegend(NotesMode, keysAvailable));
         var audioSource = audioSourceFactory.Create();
         using var audioSourceOwnership = audioSource as IDisposable;
 
@@ -157,6 +156,11 @@ public sealed class Orchestrator(
             });
         }
         using var loopbackOwnership = loopback as IDisposable;
+
+        // Take the screen only after the interactive microphone/loopback pickers
+        // have run on the normal terminal, so their output is never drawn into
+        // and left behind inside the alternate-buffer workspace.
+        display.Start(WorkspaceFrame.ComposeLegend(NotesMode, keysAvailable));
 
         if (NotesMode)
         {

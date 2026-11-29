@@ -71,6 +71,10 @@ the input row is present but inert until the typed-input feature lands.
   added for the split meter row.
 - The capture adapters keep using `Display.History.AppendLine` byte-for-byte; the
   pre-existing capture→renderer coupling is untouched.
+- Boundary correction: the Orchestrator names the pure `WorkspaceFrame` module to
+  build the legend (`ComposeLegend`) and passes the result to
+  `Display.Start(legend)`. This is an acyclic edge to a neutral module; the
+  "Orchestrator → Display only" statement in the plan is superseded here.
 - The legacy `Transcript.Set` plain branch remains for direct callers and prints
   queued lines only (never the live delta).
 - A new layout case must be added to `WorkspaceFrame.Compose`; an

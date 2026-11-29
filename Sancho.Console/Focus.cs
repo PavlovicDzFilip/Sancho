@@ -26,6 +26,9 @@ public sealed class Focus
             FocusPane.Sidebar => FocusPane.Chat,
             FocusPane.Chat => FocusPane.Input,
             FocusPane.Input => FocusPane.Sidebar,
+            // Sancho.Console treats CS8524 as an error, which fires for unnamed
+            // enum values even when every named case is covered; EveryFocusPaneIsCycled
+            // is the pin that fails when a pane is added.
             _ => throw new UnreachableException($"Unhandled focus pane: {Current}"),
         };
         return Current;

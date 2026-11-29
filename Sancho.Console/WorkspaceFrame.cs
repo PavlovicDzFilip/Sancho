@@ -33,7 +33,7 @@ public sealed record WorkspaceState
     public FrameCell Meters { get; init; } = new("", null);
     public FrameCell Status { get; init; } = new("", null);
     public string? Draft { get; init; }
-    public string Placeholder { get; init; } = "Type a message…";
+    public string Placeholder { get; init; } = WorkspaceFrame.DefaultPlaceholder;
     public FocusPane Focus { get; init; } = FocusPane.Input;
     public IReadOnlyList<LegendEntry> Legend { get; init; } = [];
 }
@@ -45,6 +45,9 @@ public sealed record WorkspaceState
 /// </summary>
 public static class WorkspaceFrame
 {
+    /// <summary>The input row's placeholder, single-sourced here for the frame and the panel.</summary>
+    public const string DefaultPlaceholder = "Type a message…";
+
     private const string Reset = "\e[0m";
     private const string Dim = "\e[38;5;240m";
     internal const string QueuePrefix = "  ⏳ ";
@@ -230,6 +233,9 @@ public static class WorkspaceFrame
         FocusPane.Sidebar => "sidebar",
         FocusPane.Chat => "chat",
         FocusPane.Input => "input",
+        // Sancho.Console treats CS8524 as an error, which fires for unnamed enum
+        // values even when every named case is covered; the enum-set pin test is
+        // what fails when a pane is added.
         _ => throw new UnreachableException($"Unhandled focus pane: {focus}"),
     };
 

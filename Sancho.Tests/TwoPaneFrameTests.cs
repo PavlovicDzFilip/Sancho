@@ -18,6 +18,19 @@ public class TwoPaneFrameTests
 
     private static string Text(IReadOnlyList<string> rows) => string.Join('\n', rows);
 
+    private static int Count(string text, string needle)
+    {
+        var count = 0;
+        var index = 0;
+        while ((index = text.IndexOf(needle, index, StringComparison.Ordinal)) >= 0)
+        {
+            count++;
+            index += needle.Length;
+        }
+
+        return count;
+    }
+
     [Fact]
     public void ChatRendersGlyphsAndColoursInTheMainPane()
     {
@@ -213,6 +226,36 @@ public class TwoPaneFrameTests
         Assert.Contains("persisted chat", restored);
         Assert.Contains("⏳ queued one", restored);
         Assert.Contains("persisted draft", restored);
+    }
+
+    [Fact]
+    public void RepaintAcrossResizeClearsAndRedrawsTheRestoredFrameOnce()
+    {
+        var width = 120;
+        var height = 40;
+        var writer = new StringWriter();
+        using var display = new Display(writer, () => (width, height), interactive: true);
+        display.Start(WorkspaceFrame.ComposeLegend(notes: false, keysAvailable: true));
+        display.History.AppendLine("persisted chat");
+        display.Transcript.Set([new Display.TranscriptLine("queued one")], currentDelta: null);
+        display.Input.SetDraft("persisted draft");
+
+        // Drive the real Repaint (not just ComposeRows) through a size change.
+        width = 70;
+        height = 30;
+        display.Transcript.SetStatus("transcription: connected", Display.HistoryColor.Ok);
+        Assert.Contains("Terminal too small", writer.ToString());
+
+        var beforeRestore = writer.ToString().Length;
+        width = 120;
+        height = 40;
+        display.Transcript.SetStatus("transcription: connected", Display.HistoryColor.Ok);
+
+        var restored = writer.ToString()[beforeRestore..];
+        Assert.StartsWith("\e[2J", restored); // the size change clears before redrawing
+        Assert.Equal(1, Count(restored, "persisted chat"));
+        Assert.Equal(1, Count(restored, "⏳ queued one"));
+        Assert.Equal(1, Count(restored, "persisted draft"));
     }
 
     [Fact]

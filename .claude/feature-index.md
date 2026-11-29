@@ -57,6 +57,13 @@ Idea recorded in `docs/feature/audio-device-recovery/idea.md`.
 headphones, so they can step away and listen. Idea recorded in
 `docs/feature/spoken-agent-replies/idea.md`.
 
+### utterance-batching — planned (next)
+**What it does now:** Not built. Each completed utterance is sent to the agent
+immediately, so a user who keeps talking gets an answer to the first part.
+**Why it is there:** The user wants the agent to wait until they have finished
+speaking, then send all utterances as one message and respond once. Idea recorded in
+`docs/feature/utterance-batching/idea.md`.
+
 ## Conflicts
 
 Cross-feature conflicts that needed a decision, so the next request does not relitigate

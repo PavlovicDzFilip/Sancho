@@ -68,7 +68,7 @@ Before planning a structural change — a new component, a moved responsibility,
 - **Name for the domain behaviour, not the trigger or technology.** `PauseController`, not `F2Handler`; `MeetingCapture`, not `WASAPISource`. Technical names belong only at the adapter that truly binds the technology.
 - **Follow existing patterns first.** Reuse `IAudioSource`, `AgentService`, `SanchoPaths`/`ConfigStore`, the source-generated JSON context and the existing DI wiring before inventing anything.
 - **Cross-platform.** Windows-only code is allowed only inside the existing NAudio exception, and shell tooling comes in `.ps1` + `.sh` pairs.
-- **CLAUDE.md is binding.** `ILogger<T>` only (never Console), hand-rolled arg parsing in `Cli\CliArgs.cs`, usage errors exit 2, offline-only.
+- **CLAUDE.md is binding.** `ILogger<T>` only (never Console), System.CommandLine parsing in `Cli\CliSchema.cs` + `CliArgs.cs`, usage errors exit 2, offline-only.
 
 ## Rules
 

@@ -64,6 +64,20 @@ immediately, so a user who keeps talking gets an answer to the first part.
 speaking, then send all utterances as one message and respond once. Idea recorded in
 `docs/feature/utterance-batching/idea.md`.
 
+### supervisor-worker-turns — planned
+**What it does now:** Not built. One agent session handles one turn at a time; input
+queues while the agent works, and only Ctrl+C interrupts.
+**Why it is there:** The user wants to keep talking and get quick answers while longer
+work runs in the background, then receive the results. Idea recorded in
+`docs/feature/supervisor-worker-turns/idea.md`.
+
+### image-attachments — planned
+**What it does now:** Not built. The agent receives text only; images cannot be
+attached.
+**Why it is there:** The user wants to paste images into the chat and have the agent
+see them, with a path fallback for backends without native image support. Idea
+recorded in `docs/feature/image-attachments/idea.md`.
+
 ## Conflicts
 
 Cross-feature conflicts that needed a decision, so the next request does not relitigate

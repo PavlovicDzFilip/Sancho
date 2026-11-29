@@ -85,6 +85,9 @@ public class InterruptTurnTests
         await session.WaitForInitialReady();
 
         session.Agent!.StartTurn("first");
+        // Wait for the consumer to see the turn start (which clears the arm)
+        // before pressing: otherwise the press can race that handler.
+        await WaitUntilAsync(() => session.Text.Contains("🤖"));
         clock = 100;
         Assert.True(session.Orchestrator.HandleKey(CtrlC));
 

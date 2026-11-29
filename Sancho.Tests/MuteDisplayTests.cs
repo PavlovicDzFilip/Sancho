@@ -161,7 +161,7 @@ public class MuteDisplayTests
         var (orchestrator, display) = Create([]);
 
         orchestrator.HandleKey(MuteKey);
-        Assert.Contains("🔇 muted", display.Transcript.LastStatus);
+        Assert.Contains("🔇 muted", display.Transcript.LastMeters);
 
         foreach (var key in new[]
                  {
@@ -170,7 +170,7 @@ public class MuteDisplayTests
                  })
         {
             Assert.True(orchestrator.HandleKey(key));
-            Assert.Contains("🔇 muted", display.Transcript.LastStatus);
+            Assert.Contains("🔇 muted", display.Transcript.LastMeters);
         }
     }
 
@@ -188,7 +188,7 @@ public class MuteDisplayTests
         Assert.False(orchestrator.HandleKey(CtrlC));
 
         orchestrator.RenderStatus();
-        Assert.DoesNotContain("🔇 muted", display.Transcript.LastStatus);
+        Assert.DoesNotContain("🔇 muted", display.Transcript.LastMeters);
     }
 
     [Fact]
@@ -198,7 +198,7 @@ public class MuteDisplayTests
 
         orchestrator.HandleKey(MuteKey);
 
-        var status = display.Transcript.LastStatus!;
+        var status = display.Transcript.LastMeters!;
         Assert.Contains("🔇 muted", status);
         Assert.DoesNotContain("mic: [", status);
     }
@@ -210,7 +210,7 @@ public class MuteDisplayTests
 
         orchestrator.HandleKey(MuteKey);
 
-        var status = display.Transcript.LastStatus!;
+        var status = display.Transcript.LastMeters!;
         Assert.Contains("me: 🔇 muted", status);
         Assert.Contains("others: [", status);
     }
@@ -276,8 +276,8 @@ public class MuteDisplayTests
 
             orchestrator.HandleKey(MuteKey);
             Assert.DoesNotContain("full scale", output.ToString());
-            Assert.Contains("🔇 muted", display.Transcript.LastStatus);
-            Assert.DoesNotContain("mic: [", display.Transcript.LastStatus);
+            Assert.Contains("🔇 muted", display.Transcript.LastMeters);
+            Assert.DoesNotContain("mic: [", display.Transcript.LastMeters);
 
             keyClock = Orchestrator.MuteRepeatWindowMilliseconds + 1;
             orchestrator.HandleKey(MuteKey);

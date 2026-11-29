@@ -53,6 +53,11 @@ public sealed class Orchestrator(
     internal Func<long> Clock { get; set; } = () => Environment.TickCount64;
     private long? _lastMuteKeyTicks;
 
+    // The key reader used by the key loop. Tests replace it to simulate a
+    // redirected stdin, where Console.ReadKey throws.
+    internal Func<ConsoleKeyInfo> ReadKey { get; set; } =
+        () => System.Console.ReadKey(intercept: true);
+
     // F3 interrupt: one Ctrl+C abandons the in-flight turn; a second press
     // within the quit window quits only while that same turn is still
     // unresolved (or an idle quit is armed). Every turn lifecycle event clears
@@ -120,7 +125,8 @@ public sealed class Orchestrator(
 
     public async Task RunAsync(CancellationToken ct)
     {
-        display.Start();
+        var keysAvailable = !System.Console.IsInputRedirected;
+        display.Start(WorkspaceFrame.ComposeLegend(NotesMode, keysAvailable));
         var audioSource = audioSourceFactory.Create();
         using var audioSourceOwnership = audioSource as IDisposable;
 
@@ -159,23 +165,11 @@ public sealed class Orchestrator(
             _notes = new StreamWriter(notesPath, append: true, Encoding.UTF8) { AutoFlush = true };
             display.History.AppendLine(
                 $"📝 Transcribing to {Path.GetFileName(notesPath)} — the assistant is not involved.");
-            display.History.AppendLine("   Speak naturally. Press CTRL + C twice to stop.");
-        }
-        else
-        {
-            display.History.AppendLine("🎤 Live transcription + assistant started.");
-            display.History.AppendLine("   Flags: --continue / -c   pick a previous session to resume");
-            display.History.AppendLine(
-                "   Speak naturally. CTRL + C interrupts a running reply; press again within 2 s to quit.");
         }
 
-        if (MeetingMode)
-            display.History.AppendLine("🎤 Me + 🔊 Others — meeting mode, lines labeled Me/Others.");
-
-        // The gesture is only usable with a console to read keys from; a
-        // redirected run has no mute and should not advertise one.
-        if (!System.Console.IsInputRedirected)
-            display.History.AppendLine("   Press F2 to mute or unmute the microphone.", Display.HistoryColor.Dim);
+        // Control hints live only in the legend; the banner is purely informational.
+        foreach (var line in BuildStartupBanner(NotesMode, MeetingMode))
+            display.History.AppendLine(line);
 
         if (agentService is { ContinueSession: true })
             PrintContinuedSession();
@@ -235,7 +229,7 @@ public sealed class Orchestrator(
         // as we decide to quit, in the key task's finally, and in the outer
         // finally as a backstop. Restore is attempted even if the setter threw.
         Action restoreControlC = () => { };
-        if (!System.Console.IsInputRedirected)
+        if (keysAvailable)
         {
             bool? previous = null;
             try { previous = System.Console.TreatControlCAsInput; }
@@ -262,36 +256,7 @@ public sealed class Orchestrator(
         {
             // Windows delivers Ctrl+C as a ReadKey keystroke; Unix delivers it
             // as SIGINT (CancelKeyPress). Either path stops the run.
-            var keyTask = Task.Run(async () =>
-            {
-                try
-                {
-                    while (true)
-                    {
-                        ConsoleKeyInfo key;
-                        try
-                        {
-                            key = System.Console.ReadKey(intercept: true);
-                        }
-                        catch (InvalidOperationException)
-                        {
-                            // stdin is redirected (no console) — only SIGINT can end the run now.
-                            try { await Task.Delay(Timeout.Infinite, cts.Token); }
-                            catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
-                            return;
-                        }
-                        if (!HandleKey(key))
-                        {
-                            restoreControlC();
-                            return;
-                        }
-                    }
-                }
-                finally
-                {
-                    restoreControlC();
-                }
-            });
+            var keyTask = Task.Run(() => RunKeyLoopAsync(cts, restoreControlC));
 
             var cancelTask = Task.Delay(Timeout.Infinite, cts.Token);
             await Task.WhenAny(keyTask, cancelTask);
@@ -312,7 +277,7 @@ public sealed class Orchestrator(
             _notes?.Dispose();
         }
 
-        display.History.AppendLine("✅ Done.");
+        display.Complete();
     }
 
     private void PrintContinuedSession()
@@ -335,14 +300,68 @@ public sealed class Orchestrator(
         }
     }
 
+    /// <summary>
+    /// The informational startup lines. Control text lives only in the sidebar
+    /// legend, so this banner carries no Ctrl+C/F2/Tab hints.
+    /// </summary>
+    internal static IReadOnlyList<string> BuildStartupBanner(bool notes, bool meeting)
+    {
+        var lines = new List<string>();
+        if (!notes)
+        {
+            lines.Add("🎤 Live transcription + assistant started.");
+            lines.Add("   Flags: --continue / -c   pick a previous session to resume");
+        }
+        lines.Add("   Speak naturally.");
+        if (meeting)
+            lines.Add("🎤 Me + 🔊 Others — meeting mode, lines labeled Me/Others.");
+        return lines;
+    }
+
     // ── Key handling ──────────────────────────────────────────────
+
+    /// <summary>
+    /// Reads and dispatches keys until the run stops. When stdin is redirected
+    /// the reader throws <see cref="InvalidOperationException"/> and the loop
+    /// waits on cancellation: only SIGINT can end the run.
+    /// </summary>
+    internal async Task RunKeyLoopAsync(CancellationTokenSource cts, Action restoreControlC)
+    {
+        try
+        {
+            while (true)
+            {
+                ConsoleKeyInfo key;
+                try
+                {
+                    key = ReadKey();
+                }
+                catch (InvalidOperationException)
+                {
+                    try { await Task.Delay(Timeout.Infinite, cts.Token); }
+                    catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
+                    return;
+                }
+
+                if (!HandleKey(key))
+                {
+                    restoreControlC();
+                    return;
+                }
+            }
+        }
+        finally
+        {
+            restoreControlC();
+        }
+    }
 
     /// <summary>
     /// Handles one intercepted key. A single Ctrl+C interrupts the in-flight
     /// turn; a second press inside the quit window while that same turn is
     /// unresolved (or while an idle quit is armed) stops the run and returns
-    /// false. F2 toggles mute unless it is a held-key repeat; every other key
-    /// is ignored so typed input can be added without a collision.
+    /// false. Tab cycles pane focus, F2 toggles mute, and every other key is
+    /// ignored so typed input can be added without a collision.
     /// </summary>
     internal bool HandleKey(ConsoleKeyInfo key)
     {
@@ -358,6 +377,13 @@ public sealed class Orchestrator(
             }
 
             HandleInterruptRequest(now);
+            return true;
+        }
+
+        if (key.Key == ConsoleKey.Tab)
+        {
+            // Tab moves focus and is never consumed by the input row.
+            display.CycleFocus();
             return true;
         }
 
@@ -580,6 +606,13 @@ public sealed class Orchestrator(
                         if (MeetingMode)
                             sentence = (completed.FromMic ? "Me: " : "Others: ") + sentence;
 
+                        // Plain output prints each finalized utterance exactly
+                        // once here, before the notes/queue branch: notes mode
+                        // prints too, and the batch echo is suppressed so the
+                        // same utterance is never printed twice.
+                        if (display.IsPlain)
+                            display.History.AppendLine($"💬 {sentence}");
+
                         if (NotesMode)
                             AppendNote(sentence);
                         else
@@ -677,6 +710,9 @@ public sealed class Orchestrator(
     {
         _hintText = text;
         _hintColor = color;
+        // The panel records the hint even on the plain path, where UpdateTranscript
+        // (and its Set call) is skipped; the interactive Set then paints it.
+        display.Transcript.SetHint(text, color);
     }
 
     /// <summary>Redraws the status bar: transcription state + live stream levels.</summary>
@@ -710,10 +746,11 @@ public sealed class Orchestrator(
         // mode keeps the long-standing "mic:" label. The meters color
         // themselves (default/white); the outer color applies to the
         // connection label only, so it never changes with signal state.
-        var suffix = MicStatusSuffix(muted);
+        var meters = MicStatusSuffix(muted);
         if (MeetingMode)
-            suffix += $"   others: {LevelMeter(_othersMonitor.Level)}";
-        display.Transcript.SetStatus(_statusBase + suffix, _statusColor);
+            meters += $"   others: {LevelMeter(_othersMonitor.Level)}";
+        display.Transcript.SetMeters(meters);
+        display.Transcript.SetStatus(_statusBase, _statusColor);
     }
 
     /// <summary>
@@ -766,6 +803,10 @@ public sealed class Orchestrator(
 
     private void UpdateTranscript()
     {
+        // Plain output prints at finalize; there is no pane to paint.
+        if (display.IsPlain)
+            return;
+
         var lines = _inputQueue.Snapshot()
             .Select(line => new Display.TranscriptLine(
                 line.Text, SpeakerColor(line.FromMic, MeetingMode)))
@@ -791,13 +832,17 @@ public sealed class Orchestrator(
         {
             var batch = _inputQueue.TrySend(agentService!.Send);
             if (batch is null) return;
-            // Colourise the whole batch only when meeting mode is on and the
-            // output is a real console; redirected history stays colour-free.
-            var colorize = MeetingMode && !Display.IsOutputRedirected;
-            foreach (var line in batch)
-                display.History.AppendLine(
-                    $"💬 {line.Text}",
-                    SpeakerColor(line.FromMic, colorize));
+            // Plain mode already printed each utterance at finalize; echoing the
+            // batch here would duplicate it. Interactive mode moves the queued
+            // lines from the queue strip into the chat pane.
+            if (!display.IsPlain)
+            {
+                var colorize = MeetingMode;
+                foreach (var line in batch)
+                    display.History.AppendLine(
+                        $"💬 {line.Text}",
+                        SpeakerColor(line.FromMic, colorize));
+            }
             UpdateTranscript();
         }
         catch (InvalidOperationException ex)

@@ -87,6 +87,8 @@ sancho --agent claude --dir ./project -- --dangerously-skip-permissions
 sancho --help
 ```
 
+The interactive UI is a full-screen two-pane workspace: a fixed 1/4 sidebar on the left (its lower rows hold the controls legend — the single source of control text) and a 3/4 main column with the chat history, the `Me:`/`Others:` meters, the status line, the queued utterances and a single input row. Press **Tab** to cycle focus between the sidebar, the chat pane and the input box. The workspace restores the terminal's previous screen on exit. Terminals below 80×24 show a "terminal too small — please resize" notice and wait rather than reflowing. When stdout is redirected, Sancho prints a plain line-oriented stream instead — one `💬` line per finalized utterance in every mode, including `--notes`, with no ANSI, no live partials and no repeated status.
+
 While Sancho is listening, press **F2** to mute the microphone and again to unmute. In `--meeting` only your microphone is muted; other participants keep being transcribed.
 
 Agents: `claude`, `cursor`, `hermes`, `codex` — on a fresh install Sancho auto-detects whichever are on your PATH (picking one automatically, or asking if there are several) and saves your choice to the config. The first run of each model size downloads it, so give it a minute.

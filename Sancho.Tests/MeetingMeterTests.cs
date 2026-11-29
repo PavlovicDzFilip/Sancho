@@ -50,7 +50,7 @@ public class MeetingMeterTests
         orchestrator.OthersMonitor.Update(SignalChunk());
         orchestrator.RenderStatus();
 
-        var status = display.Transcript.LastStatus!;
+        var status = display.Transcript.LastMeters!;
         Assert.Contains($"me: {Orchestrator.LevelMeter(0)}", status);
         Assert.Contains($"others: {Orchestrator.LevelMeter(1)}", status);
     }
@@ -63,7 +63,7 @@ public class MeetingMeterTests
         mic.Update(SignalChunk());
         orchestrator.RenderStatus();
 
-        var status = display.Transcript.LastStatus!;
+        var status = display.Transcript.LastMeters!;
         Assert.Contains($"me: {Orchestrator.LevelMeter(1)}", status);
         Assert.Contains($"others: {Orchestrator.LevelMeter(0)}", status);
     }
@@ -75,7 +75,7 @@ public class MeetingMeterTests
 
         orchestrator.RenderStatus();
 
-        var status = display.Transcript.LastStatus!;
+        var status = display.Transcript.LastMeters!;
         Assert.Contains("me:", status);
         Assert.Contains("others:", status);
         Assert.DoesNotContain("mic:", status);
@@ -88,7 +88,7 @@ public class MeetingMeterTests
 
         orchestrator.RenderStatus();
 
-        var status = display.Transcript.LastStatus!;
+        var status = display.Transcript.LastMeters!;
         Assert.Contains("mic:", status);
         Assert.DoesNotContain("others:", status);
         Assert.DoesNotContain("me:", status);

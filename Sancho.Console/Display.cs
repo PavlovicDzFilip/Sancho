@@ -1,17 +1,271 @@
 namespace Sancho.Console;
 
 /// <summary>
-/// Two-panel display: History scrolls naturally in the console,
-/// Transcript is pinned at the bottom via ANSI scroll region.
+/// The orchestrator-facing display facade. It owns the workspace state and the
+/// terminal lifecycle, and delegates all geometry and composition to the pure
+/// <see cref="Layout"/> / <see cref="WorkspaceFrame"/> module. Two output modes:
+/// the full-screen alternate-buffer workspace, and a plain line stream when
+/// stdout is redirected or the terminal cannot draw the frame.
 /// </summary>
 public sealed class Display : IDisposable
 {
-    // ── Transcript geometry ───────────────────────────────────────
-    private const int ContentRows = 4; // queued/delta lines below the bar
-    private const int StatusRows = 1;  // status line above the bar
-    private const int BarRows = 1;     // plain separator
-    private const int TranscriptRows = ContentRows + StatusRows + BarRows; // 6 pinned rows
+    /// <summary>How many chat lines the interactive pane keeps in memory.</summary>
+    internal const int ChatCapacity = 500;
+
     private readonly object _renderLock = new();
+    private readonly TextWriter? _output;
+    private readonly Func<(int Width, int Height)> _size;
+    private readonly PlainOutput _plain;
+    private readonly Focus _focus = new();
+
+    private readonly List<FrameCell> _chat = [];
+    private IReadOnlyList<FrameCell> _queue = [];
+    private string? _delta;
+    private FrameCell? _hint;
+    private FrameCell _meters = new("", null);
+    private FrameCell _status = new("", null);
+    private IReadOnlyList<LegendEntry> _legend = [];
+
+    private string?[] _lastFrame = [];
+    private int _lastWidth;
+    private int _lastHeight;
+
+    private bool _plainMode;
+    private bool _alternateEntered;
+    private bool _restored;
+    private bool _completed;
+
+    /// <summary>Production display: writes to <see cref="System.Console"/> at write time.</summary>
+    public Display()
+        : this(
+            output: null,
+            size: () => (System.Console.WindowWidth, System.Console.WindowHeight),
+            interactive: !System.Console.IsOutputRedirected)
+    {
+    }
+
+    /// <summary>Test seam: an explicit writer, terminal size and mode.</summary>
+    internal Display(TextWriter? output, Func<(int Width, int Height)> size, bool interactive)
+    {
+        _output = output;
+        _size = size;
+        _plainMode = !interactive;
+        _plain = new PlainOutput(() => Output);
+
+        History = new HistoryPanel(this);
+        Transcript = new TranscriptPanel(this);
+        Input = new InputPanel(this);
+    }
+
+    public HistoryPanel History { get; }
+    public TranscriptPanel Transcript { get; }
+    public InputPanel Input { get; }
+
+    /// <summary>True when this instance renders the plain line stream.</summary>
+    internal bool IsPlain => _plainMode;
+
+    /// <summary>The focused pane (flow/test seam; the frame renders it from state).</summary>
+    internal FocusPane CurrentFocus => _focus.Current;
+
+    /// <summary>The number of chat lines held in memory (test seam).</summary>
+    internal int ChatLineCount
+    {
+        get { lock (_renderLock) return _chat.Count; }
+    }
+
+    /// <summary>The current per-frame state (test seam for frame assertions).</summary>
+    internal WorkspaceState CurrentState
+    {
+        get { lock (_renderLock) return BuildState(); }
+    }
+
+    /// <summary>True when stdout is redirected (kept for the direct-call test seam).</summary>
+    internal static bool IsOutputRedirected => System.Console.IsOutputRedirected;
+
+    /// <summary>Holds the sidebar legend and paints the first frame (or prints the legend once).</summary>
+    public void Start(IReadOnlyList<LegendEntry> legend)
+    {
+        lock (_renderLock)
+        {
+            _legend = legend;
+            if (_plainMode)
+            {
+                _plain.PrintLegend(legend.Select(entry => entry.Text).ToArray());
+                return;
+            }
+
+            try
+            {
+                _alternateEntered = true;
+                Write("\e[?1049h"); // enter the alternate buffer
+                Write("\e[2J");     // start from a blank screen
+                Write("\e[?25l");   // hide the cursor while the frame is live
+                Repaint();
+            }
+            catch (Exception ex) when (ex is IOException or PlatformNotSupportedException or InvalidOperationException)
+            {
+                DegradeToPlain();
+            }
+        }
+    }
+
+    /// <summary>Restores the terminal and writes the final plain farewell exactly once.</summary>
+    public void Complete()
+    {
+        lock (_renderLock)
+        {
+            if (_completed)
+                return;
+            _completed = true;
+            Restore();
+            _plain.Append("✅ Done.");
+        }
+    }
+
+    /// <summary>Restores the terminal only (Dispose backstop); idempotent.</summary>
+    public void Stop()
+    {
+        lock (_renderLock)
+        {
+            Restore();
+        }
+    }
+
+    public void Dispose() => Stop();
+
+    /// <summary>Cycles Sidebar → Chat → Input and repaints the focus cue.</summary>
+    public void CycleFocus()
+    {
+        lock (_renderLock)
+        {
+            _focus.Cycle();
+            if (!_plainMode)
+                Repaint();
+        }
+    }
+
+    /// <summary>Composes the frame for the current size and state (test seam).</summary>
+    internal IReadOnlyList<string> ComposeCurrentFrame()
+    {
+        lock (_renderLock)
+        {
+            var (width, height) = _size();
+            return ComposeRows(width, height);
+        }
+    }
+
+    private IReadOnlyList<string> ComposeRows(int width, int height) =>
+        WorkspaceFrame.Compose(BuildState(), Layout.Compute(width, height, _legend.Count));
+
+    private TextWriter Output => _output ?? System.Console.Out;
+
+    private void Write(string text) => Output.Write(text);
+
+    private void Restore()
+    {
+        if (_restored)
+            return;
+        _restored = true;
+        // Restore even after degrading to plain: the alternate buffer may have
+        // been entered before the first frame write failed.
+        if (!_alternateEntered)
+            return;
+
+        try
+        {
+            Write("\e[?25h");   // show the cursor
+            Write("\e[?1049l"); // leave the alternate buffer
+        }
+        catch (Exception ex) when (ex is IOException or PlatformNotSupportedException)
+        {
+        }
+    }
+
+    private void Repaint()
+    {
+        if (_plainMode)
+            return;
+
+        var (width, height) = _size();
+        if (width <= 0 || height <= 0)
+            return;
+
+        IReadOnlyList<string> rows;
+        try
+        {
+            rows = ComposeRows(width, height);
+        }
+        catch (Exception ex) when (ex is IOException or PlatformNotSupportedException)
+        {
+            DegradeToPlain();
+            return;
+        }
+
+        // A size change invalidates every row; clear and repaint from scratch.
+        if (width != _lastWidth || height != _lastHeight)
+        {
+            _lastWidth = width;
+            _lastHeight = height;
+            _lastFrame = new string?[rows.Count];
+            Write("\e[2J");
+        }
+        else if (_lastFrame.Length != rows.Count)
+        {
+            _lastFrame = new string?[rows.Count];
+        }
+
+        // Incremental write: only rows that changed since the last frame.
+        for (var i = 0; i < rows.Count && i < _lastFrame.Length; i++)
+        {
+            if (_lastFrame[i] == rows[i])
+                continue;
+            Write($"\e[{i + 1};1H{rows[i]}\e[K");
+            _lastFrame[i] = rows[i];
+        }
+    }
+
+    private void DegradeToPlain()
+    {
+        _plainMode = true;
+        try
+        {
+            if (_status.Text.Length > 0)
+                _plain.PrintStatus(_status.Text);
+        }
+        catch (Exception ex) when (ex is IOException or PlatformNotSupportedException)
+        {
+        }
+    }
+
+    private void AppendHistory(string text, HistoryColor color)
+    {
+        if (_plainMode)
+        {
+            _plain.Append(text);
+            return;
+        }
+
+        _chat.Add(new FrameCell(text, color.Ansi));
+        if (_chat.Count > ChatCapacity)
+            _chat.RemoveRange(0, _chat.Count - ChatCapacity);
+        Repaint();
+    }
+
+    private WorkspaceState BuildState() => new()
+    {
+        // Read under _renderLock; the state is consumed synchronously by Compose,
+        // so the live list avoids copying the whole history on every repaint.
+        Chat = _chat,
+        Queue = _queue,
+        Delta = _delta,
+        Hint = _hint,
+        Meters = _meters,
+        Status = _status,
+        Draft = Input.Draft,
+        Placeholder = Input.Placeholder,
+        Focus = _focus.Current,
+        Legend = _legend,
+    };
 
     // ── Value objects ─────────────────────────────────────────────
 
@@ -36,289 +290,119 @@ public sealed class Display : IDisposable
     /// </summary>
     public readonly record struct TranscriptLine(string Text, HistoryColor? Color = null);
 
-    public Display()
-    {
-        History = new HistoryPanel(this);
-        Transcript = new TranscriptPanel(this);
-    }
-
-    public HistoryPanel History { get; }
-    public TranscriptPanel Transcript { get; }
-
-    /// <summary>True when stdout is redirected — no usable console to pin the TUI to.</summary>
-    private static bool Redirected => System.Console.IsOutputRedirected;
-
-    /// <summary>True when stdout is redirected (test seam for the plain-output paths).</summary>
-    internal static bool IsOutputRedirected => Redirected;
-
-    public void Start()
-    {
-        if (Redirected)
-            return; // no console: the TUI degrades to plain lines
-        // The cursor jumps between rows on every panel draw and its blink is
-        // pure noise here — hide it for the run. Purely cosmetic: if the
-        // terminal can't do it, keep going.
-        try
-        {
-            System.Console.CursorVisible = false;
-        }
-        catch (Exception ex) when (ex is IOException or PlatformNotSupportedException)
-        {
-        }
-
-        // Reserve the bottom rows via ANSI scroll region — the region ends
-        // above the transcript panel so history never overlaps it.
-        var total = System.Console.WindowHeight;
-        if (total > TranscriptRows)
-            System.Console.Write($"\e[1;{total - TranscriptRows}r");
-        System.Console.Clear();
-    }
-
-    /// <summary>Re-apply the scroll region (e.g. after terminal resize).</summary>
-    internal void RefreshScrollRegion()
-    {
-        if (Redirected)
-            return;
-        var total = System.Console.WindowHeight;
-        if (total <= TranscriptRows) return;
-        System.Console.Write($"\e[r"); // reset first
-        System.Console.Write($"\e[1;{total - TranscriptRows}r");
-    }
-
-    public void Dispose()
-    {
-        System.Console.Write("\e[r"); // reset scroll region
-        try
-        {
-            System.Console.CursorVisible = true;
-        }
-        catch (Exception ex) when (ex is IOException or PlatformNotSupportedException)
-        {
-        }
-    }
-
     // ── ANSI helpers ──────────────────────────────────────────────
 
     internal static string FormatLine(string text, HistoryColor color)
-    {
-        return $"{color.Ansi}{text}{HistoryColor.Default.Ansi}";
-    }
-
-    /// <summary>
-    /// Remembers the cursor position for <see cref="RestoreCursorPosition"/>.
-    /// On Unix this uses the terminal-side ANSI save (<c>ESC 7</c>) instead of
-    /// <see cref="System.Console.GetCursorPosition"/>: the API version issues
-    /// a cursor-position query (<c>ESC[6n</c>) and reads the reply from stdin,
-    /// which races with the keyTask's <see cref="System.Console.ReadKey"/>
-    /// raw-mode reader and intermittently hangs the status draw.
-    /// </summary>
-    internal static (int Left, int Top) SaveCursorPosition()
-    {
-        if (Redirected)
-            return default;
-        if (OperatingSystem.IsWindows())
-            return System.Console.GetCursorPosition();
-
-        System.Console.Write("\e7"); // DECSC — the terminal remembers, we don't query
-        return default;
-    }
-
-    /// <summary>Returns the cursor to a position saved by <see cref="SaveCursorPosition"/>.</summary>
-    internal static void RestoreCursorPosition((int Left, int Top) pos)
-    {
-        if (Redirected)
-            return;
-        if (OperatingSystem.IsWindows())
-            System.Console.SetCursorPosition(pos.Left, pos.Top);
-        else
-            System.Console.Write("\e8"); // DECRC
-    }
+        => $"{color.Ansi}{text}{HistoryColor.Default.Ansi}";
 
     // ── Nested panels ────────────────────────────────────────────
 
-    /// <summary>Top panel — scrolls naturally.</summary>
+    /// <summary>Main pane — the chat history, or the plain line stream.</summary>
     public sealed class HistoryPanel
     {
         private readonly Display _display;
 
         internal HistoryPanel(Display display) => _display = display;
 
-        /// <summary>Write a complete line to the console.</summary>
+        /// <summary>Appends one line to the chat pane or the plain stream.</summary>
         public void AppendLine(string text, HistoryColor? color = null)
         {
             color ??= HistoryColor.Default;
             lock (_display._renderLock)
             {
-                if (!Redirected)
-                {
-                    // Write at the last row of the scroll region: the line
-                    // appears at the bottom of the history area and the region
-                    // scrolls up. Writing at the natural cursor position would
-                    // overwrite the lines already on screen (e.g. the startup
-                    // banner) until the cursor reaches the region bottom.
-                    var bottom = System.Console.WindowHeight - TranscriptRows - 1;
-                    if (bottom >= 0)
-                        System.Console.SetCursorPosition(0, bottom);
-                }
-
-                System.Console.WriteLine(FormatLine(text, color));
+                _display.AppendHistory(text, color);
             }
         }
     }
 
-    /// <summary>Bottom panel — pinned transcript.</summary>
+    /// <summary>Queue strip, meters, status and the compatibility surface.</summary>
     public sealed class TranscriptPanel
     {
         private readonly Display _display;
-        private string? _statusText;
-        private HistoryColor? _statusColor;
         private string? _lastHint;
-        private string[] _lastFrame = new string[TranscriptRows];
-        private int _lastWidth;
-        private int _lastHeight;
+        private string? _statusText;
+        private string? _metersText;
 
         internal TranscriptPanel(Display display) => _display = display;
 
-        /// <summary>The hint last passed to <see cref="Set"/> (test seam; no rendering side effects).</summary>
+        /// <summary>The hint last recorded (test seam; no rendering side effects).</summary>
         internal string? LastHint => _lastHint;
 
-        /// <summary>The status text last passed to <see cref="SetStatus"/> (test seam; no rendering side effects).</summary>
+        /// <summary>The state word last passed to <see cref="SetStatus"/> (test seam).</summary>
         internal string? LastStatus => _statusText;
-        /// <param name="hint">
-        /// Fallback line drawn on the bottom content row when there is no
-        /// queued text or live delta — the "start talking" cue sits exactly
-        /// where the next transcribed sentence will appear.
-        /// </param>
+
+        /// <summary>The meters last passed to <see cref="SetMeters"/> (test seam).</summary>
+        internal string? LastMeters => _metersText;
+
+        /// <summary>
+        /// Sets the queued snapshot and live delta. Interactive mode paints them
+        /// into the queue strip; the plain compatibility path prints queued
+        /// lines only (never the live <c>▶</c> delta) for direct callers.
+        /// </summary>
         public void Set(
             IReadOnlyList<TranscriptLine> queued,
             string? currentDelta,
             string? hint = null,
             HistoryColor? hintColor = null)
         {
-            // Remember the hint before the redirected early return so a test can
-            // assert UI state without private-field reflection.
             _lastHint = hint;
             lock (_display._renderLock)
             {
-                if (Redirected)
+                if (_display._plainMode)
                 {
-                    // No console to pin the panel to — fall back to plain lines.
-                    // Colour is deliberately dropped: redirected output stays a
-                    // single plain labelled line per utterance.
                     foreach (var q in queued)
-                        System.Console.WriteLine($"  ⏳ {q.Text}");
-                    if (currentDelta is { Length: > 0 })
-                        System.Console.WriteLine($"  ▶ {currentDelta}");
+                        _display._plain.Append(WorkspaceFrame.QueuePrefix + q.Text);
                     return;
                 }
 
-                var total = System.Console.WindowHeight;
-                var width = System.Console.WindowWidth;
-                var startRow = Math.Max(0, total - TranscriptRows);
-
-                // Only re-apply the scroll region when the terminal was resized.
-                var sizeChanged = total != _lastHeight || width != _lastWidth;
-                if (sizeChanged)
-                {
-                    _lastHeight = total;
-                    _lastWidth = width;
-                    _display.RefreshScrollRegion();
-                }
-
-                var (left, top) = SaveCursorPosition();
-
-                // Build wrapped content lines
-                var lines = ComposeContent(queued, currentDelta, hint, hintColor, width);
-
-                // Panel layout: content rows at the bottom, the plain
-                // separator bar above them, the status row at the top
-                // (drawn by SetStatus, not part of the frame). Content is
-                // ordered top-down: the latest line (live delta) sits on the
-                // bottom row and earlier sentences stack above it.
-                var frame = new string[TranscriptRows];
-                frame[BarRows] = new string('─', width);
-                var contentRows = Math.Min(lines.Count, ContentRows);
-                for (var k = 0; k < contentRows; k++)
-                    frame[TranscriptRows - 1 - k] = lines[lines.Count - 1 - k];
-
-                // Clear the whole transcript area on resize (rows may have moved).
-                if (sizeChanged)
-                {
-                    for (var i = 0; i < TranscriptRows; i++)
-                    {
-                        System.Console.SetCursorPosition(0, startRow + i);
-                        System.Console.Write(new string(' ', width));
-                    }
-                }
-
-                // Write only the rows that changed since the last frame —
-                // avoids a full redraw (and the flicker that comes with it)
-                // on every transcription delta.
-                for (var i = 0; i < TranscriptRows; i++)
-                {
-                    var text = frame[i] ?? "";
-                    if (sizeChanged || _lastFrame[i] != text)
-                    {
-                        System.Console.SetCursorPosition(0, startRow + i);
-                        System.Console.Write(new string(' ', width));
-                        System.Console.SetCursorPosition(0, startRow + i);
-                        System.Console.Write(text);
-                        _lastFrame[i] = text;
-                    }
-                }
-
-                // Restore cursor
-                RestoreCursorPosition((left, top));
+                _display._queue = queued.Select(ToCell).ToArray();
+                _display._delta = currentDelta;
+                _display._hint = hint is null ? null : ToHint(hint, hintColor);
+                _display.Repaint();
             }
         }
 
-        /// <summary>Updates the status line shown above the separator bar.</summary>
+        /// <summary>Records the idle/activity cue; the next <see cref="Set"/> paints it.</summary>
+        internal void SetHint(string? text, HistoryColor color)
+        {
+            _lastHint = text;
+            lock (_display._renderLock)
+            {
+                _display._hint = text is null ? null : new FrameCell(text, color.Ansi);
+            }
+        }
+
+        /// <summary>Sets the meters row; never printed on the plain path.</summary>
+        internal void SetMeters(string text)
+        {
+            lock (_display._renderLock)
+            {
+                _metersText = text;
+                _display._meters = new FrameCell(text, null);
+                // RenderStatus always follows with SetStatus, which repaints.
+            }
+        }
+
+        /// <summary>Sets the status word; the plain path prints only on text change.</summary>
         public void SetStatus(string text, HistoryColor color)
         {
             lock (_display._renderLock)
             {
                 _statusText = text;
-                _statusColor = color;
-                DrawStatusRow();
+                _display._status = new FrameCell(text, color.Ansi);
+                if (_display._plainMode)
+                    _display._plain.PrintStatus(text);
+                else
+                    _display.Repaint();
             }
         }
 
-        /// <summary>Draws the status line above the bar, left-aligned.</summary>
-        private void DrawStatusRow()
-        {
-            if (Redirected)
-            {
-                if (_statusText is not null)
-                    System.Console.WriteLine(_statusText);
-                return;
-            }
-
-            var total = System.Console.WindowHeight;
-            var width = System.Console.WindowWidth;
-            var row = Math.Max(0, total - TranscriptRows);
-            var (left, top) = SaveCursorPosition();
-
-            var text = _statusText ?? "";
-            if (text.Length > width)
-                text = text[..width];
-            System.Console.SetCursorPosition(0, row);
-            System.Console.Write(FormatLine(
-                text + new string(' ', width - text.Length),
-                _statusColor ?? HistoryColor.Default));
-
-            RestoreCursorPosition((left, top));
-        }
-
-        public void Clear()
-        {
-            Set(Array.Empty<TranscriptLine>(), null);
-        }
+        public void Clear() => Set([], null);
 
         /// <summary>
-        /// Builds the fully formatted interactive content rows: each queued line
-        /// wrapped and then coloured, then the live delta, or the hint when
-        /// nothing else is present. Pure seam — no console access, so tests can
-        /// assert the coloured frame while stdout is redirected.
+        /// Builds the queue-strip rows exactly as the interactive frame does.
+        /// Pure seam — no console access; maps <see cref="TranscriptLine"/> to
+        /// the neutral <see cref="FrameCell"/> so the frame never names Display.
         /// </summary>
         internal static IReadOnlyList<string> ComposeContent(
             IReadOnlyList<TranscriptLine> queued,
@@ -327,45 +411,38 @@ public sealed class Display : IDisposable
             HistoryColor? hintColor,
             int width)
         {
-            var lines = new List<string>();
-            foreach (var q in queued)
-            {
-                foreach (var row in Wrap($"  ⏳ {q.Text}", width))
-                    lines.Add(q.Color is null ? row : FormatLine(row, q.Color));
-            }
-
-            if (currentDelta is { Length: > 0 })
-                lines.AddRange(Wrap($"  ▶ {currentDelta}", width));
-            else if (lines.Count == 0 && hint is { Length: > 0 })
-            {
-                // The hint replaces itself in place: once a delta or sentence
-                // lands, the same bottom row holds real text. Format before
-                // wrapping, exactly as the non-meeting path always has.
-                lines.AddRange(Wrap(
-                    FormatLine($"  {hint}", hintColor ?? HistoryColor.Dim), width));
-            }
-
-            return lines;
+            var cells = queued.Select(ToCell).ToArray();
+            var hintCell = hint is null ? (FrameCell?)null : ToHint(hint, hintColor);
+            return WorkspaceFrame.ComposeQueueRows(cells, currentDelta, hintCell, width);
         }
 
-        private static List<string> Wrap(string text, int width)
+        private static FrameCell ToCell(TranscriptLine line) => new(line.Text, line.Color?.Ansi);
+
+        private static FrameCell ToHint(string hint, HistoryColor? hintColor) =>
+            new(hint, (hintColor ?? HistoryColor.Dim).Ansi);
+    }
+
+    /// <summary>The single source of the input row's draft.</summary>
+    public sealed class InputPanel
+    {
+        internal const string PlaceholderText = "Type a message…";
+
+        private readonly Display _display;
+
+        internal InputPanel(Display display) => _display = display;
+
+        public string? Draft { get; private set; }
+
+        public string Placeholder => PlaceholderText;
+
+        public void SetDraft(string? text)
         {
-            var result = new List<string>();
-            if (width <= 0)
+            lock (_display._renderLock)
             {
-                result.Add(text);
-                return result;
+                Draft = text;
+                if (!_display._plainMode)
+                    _display.Repaint();
             }
-
-            var remaining = text.AsSpan();
-            while (remaining.Length > 0)
-            {
-                var take = Math.Min(remaining.Length, width);
-                result.Add(remaining[..take].ToString());
-                remaining = remaining[take..];
-            }
-
-            return result;
         }
     }
 }

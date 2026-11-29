@@ -33,8 +33,11 @@ public class AgentStatusDisplayTests
             await (Task)consume.Invoke(orchestrator, [Events(lifetime, TestContext.Current.CancellationToken), lifetime])!;
         }
         finally { System.Console.SetOut(original); }
-        Assert.Contains(Display.FormatLine(diagnostic, Display.HistoryColor.Dim), output.ToString());
-        Assert.Contains(Display.FormatLine("Hey! I'm here and listening.", Display.HistoryColor.Claude), output.ToString());
+        var text = output.ToString();
+        // Redirected output drops colour by contract: raw text, no ANSI.
+        Assert.Contains(diagnostic, text);
+        Assert.Contains("Hey! I'm here and listening.", text);
+        Assert.DoesNotContain("\e[", text);
 
         async IAsyncEnumerable<AgentEvent> Events(CancellationTokenSource source, [EnumeratorCancellation] CancellationToken ct = default)
         {

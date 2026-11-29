@@ -106,6 +106,10 @@ Applying a concern at a different seam does not centralize it; it moves the resp
 
 **Decorations belong in a decorator.** If a behaviour can be applied *around* a component — switched on/off, observed, or substituted — without changing the component's own code, it is a decoration. Implement it as **one decorator** at the seam whose stage owns it; do not write it into the component, its caller, or its siblings. Detection questions: *can this be turned on or off around the component? can it be implemented without editing the component or its caller?* If yes, it is a decoration, and exactly one wrapper should carry it.
 
+**No class growth by accident.** For every class the diff touches, state its one-sentence responsibility. If the diff adds a second, unrelated *kind* of responsibility — input parsing, device I/O, persistence, rendering, wire protocols — that is a split finding even if the class already carried it. "It follows the existing pattern" does not license growth; a pre-existing smell is not an exemption.
+
+**Mechanism vs policy.** A coordinator or composition root may route between components but must not own mechanism — raw keys, device I/O, wire formats, storage. Mechanism belongs in an adapter; the coordinator consumes semantic commands/events. A `ConsoleKey`, `ReadKey`, socket, file-format or SQL detail in a coordinator is the tell. Ask: if this mechanism were removed, would the coordinator's responsibility change? If not, it was never its job.
+
 Severity: **blocker** when the plan or diff introduces it; **should-fix** when it is pre-existing and the change does not make it worse. Remedy: move the responsibility to the component that owns it — a boundary wrapper, the composition root, or the correct layer.
 
 ## Brooks-lint lens

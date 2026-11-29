@@ -58,8 +58,7 @@ public sealed class MicrophoneAudioSource : IAudioSource, IDisposable
             Array.Copy(e.Buffer, chunk, e.BytesRecorded);
 
             // TryWrite returns false if the channel is full (bounded) or
-            // completed — we skip the chunk in that case to avoid blocking
-            // the capture thread.
+            // completed — skip the chunk to avoid blocking the capture thread.
             if (!writer.TryWrite(chunk))
                 _logger.LogWarning("Dropped {Bytes} bytes — channel is full or completed", e.BytesRecorded);
         };

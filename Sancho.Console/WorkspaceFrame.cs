@@ -16,6 +16,8 @@ public enum LegendAction
     Quit,
     Mute,
     SwitchFocus,
+    SendDraft,
+    DiscardDraft,
 }
 
 public readonly record struct LegendEntry(LegendAction Action, string Text);
@@ -34,6 +36,8 @@ public sealed record WorkspaceState
     public FrameCell Status { get; init; } = new("", null);
     public string? Draft { get; init; }
     public string Placeholder { get; init; } = WorkspaceFrame.DefaultPlaceholder;
+    /// <summary>Whether the input box can accept a commit; false shows the notice.</summary>
+    public bool InputAvailable { get; init; } = true;
     public FocusPane Focus { get; init; } = FocusPane.Input;
     public IReadOnlyList<LegendEntry> Legend { get; init; } = [];
 }
@@ -67,6 +71,8 @@ public static class WorkspaceFrame
         entries.Add(new LegendEntry(LegendAction.Quit, "Ctrl+C x2 — quit"));
         entries.Add(new LegendEntry(LegendAction.Mute, "F2 — mute mic"));
         entries.Add(new LegendEntry(LegendAction.SwitchFocus, "Tab — switch pane"));
+        entries.Add(new LegendEntry(LegendAction.SendDraft, "Type — Enter send"));
+        entries.Add(new LegendEntry(LegendAction.DiscardDraft, "Esc — clear draft"));
         return entries;
     }
 
@@ -215,17 +221,42 @@ public static class WorkspaceFrame
         }
 
         if (row == pane.Input.Top)
-            return ComposeInput(state);
+            return ComposeInput(state, pane.Input.Width);
 
         return "";
     }
 
-    private static string ComposeInput(WorkspaceState state)
+    private static string ComposeInput(WorkspaceState state, int width)
     {
+        const string UnavailableNotice = "⏸ input unavailable";
         var marker = state.Focus == FocusPane.Input ? "❯ " : "> ";
-        if (state.Draft is { Length: > 0 })
-            return marker + state.Draft;
+
+        if (!state.InputAvailable)
+        {
+            // No brightened marker. Keep the draft's tail so a refused commit is
+            // still visible instead of silently vanishing.
+            var kept = state.Draft is { Length: > 0 } keptDraft && width > UnavailableNotice.Length + 1
+                ? " " + Tail(keptDraft, width - UnavailableNotice.Length - 1)
+                : "";
+            return Dim + UnavailableNotice + kept + Reset;
+        }
+
+        if (state.Draft is { Length: > 0 } draft)
+        {
+            // Clip a long single line to its tail so it cannot spill past the
+            // pane; the caret stays last.
+            return marker + Tail(draft, width - marker.Length - 1) + "▌";
+        }
+
         return Dim + marker + state.Placeholder + Reset;
+    }
+
+    /// <summary>The last <paramref name="count"/> characters, or empty when none fit.</summary>
+    private static string Tail(string text, int count)
+    {
+        if (count <= 0)
+            return "";
+        return text.Length <= count ? text : text[^count..];
     }
 
     private static string FocusLabel(FocusPane focus) => focus switch

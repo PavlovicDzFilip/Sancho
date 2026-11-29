@@ -24,6 +24,13 @@ public class TwoPaneFlowTests
         new('\0', ConsoleKey.F2, shift: false, alt: false, control: false);
     private static readonly ConsoleKeyInfo CtrlC =
         new('\u0003', ConsoleKey.C, shift: false, alt: false, control: true);
+    private static readonly ConsoleKeyInfo EnterKey =
+        new('\r', ConsoleKey.Enter, shift: false, alt: false, control: false);
+    private static readonly ConsoleKeyInfo EscapeKey =
+        new('\u001b', ConsoleKey.Escape, shift: false, alt: false, control: false);
+
+    private static ConsoleKeyInfo CharKey(char character) =>
+        new(character, ConsoleKey.NoName, shift: false, alt: false, control: false);
 
     [Fact]
     public async Task QueuedEventsSurviveAFlush()
@@ -189,6 +196,7 @@ public class TwoPaneFlowTests
         {
             LegendAction.Interrupt, LegendAction.Quit,
             LegendAction.Mute, LegendAction.SwitchFocus,
+            LegendAction.SendDraft, LegendAction.DiscardDraft,
         }.OrderBy(action => action).ToArray();
         Assert.Equal(expected, actions);
 
@@ -197,16 +205,35 @@ public class TwoPaneFlowTests
         Assert.Contains(interactive, e => e.Action == LegendAction.Quit);
         Assert.Contains(interactive, e => e.Action == LegendAction.Mute);
         Assert.Contains(interactive, e => e.Action == LegendAction.SwitchFocus);
+        Assert.Contains(interactive, e => e.Action == LegendAction.SendDraft);
+        Assert.Contains(interactive, e => e.Action == LegendAction.DiscardDraft);
 
         var notes = WorkspaceFrame.ComposeLegend(notes: true, keysAvailable: true);
         Assert.DoesNotContain(notes, e => e.Action == LegendAction.Interrupt);
         Assert.Contains(notes, e => e.Action == LegendAction.Quit);
+        Assert.Contains(notes, e => e.Action == LegendAction.SendDraft);
+        Assert.Contains(notes, e => e.Action == LegendAction.DiscardDraft);
 
         var redirected = WorkspaceFrame.ComposeLegend(notes: false, keysAvailable: false);
         Assert.Equal(new[] { LegendAction.Quit }, redirected.Select(e => e.Action).ToArray());
 
         foreach (var entry in interactive)
             ExerciseLegendAction(entry.Action);
+    }
+
+    [Fact]
+    public void TypedInputLegendIsListedInEveryInteractiveMode()
+    {
+        foreach (var notes in new[] { false, true })
+        {
+            var legend = WorkspaceFrame.ComposeLegend(notes: notes, keysAvailable: true);
+            Assert.Contains(legend, entry => entry.Action == LegendAction.SendDraft);
+            Assert.Contains(legend, entry => entry.Action == LegendAction.DiscardDraft);
+        }
+
+        var redirected = WorkspaceFrame.ComposeLegend(notes: false, keysAvailable: false);
+        Assert.DoesNotContain(redirected, entry => entry.Action == LegendAction.SendDraft);
+        Assert.DoesNotContain(redirected, entry => entry.Action == LegendAction.DiscardDraft);
     }
 
     [Fact]
@@ -282,6 +309,21 @@ public class TwoPaneFlowTests
                 Assert.False(mute.IsMuted);
                 Assert.True(orchestrator.HandleKey(MuteKey));
                 Assert.True(mute.IsMuted);
+                break;
+            case LegendAction.SendDraft:
+                Assert.True(orchestrator.HandleKey(CharKey('h')));
+                Assert.True(orchestrator.HandleKey(CharKey('i')));
+                Assert.True(orchestrator.HandleKey(EnterKey));
+                Assert.Equal(new[] { "hi" },
+                    orchestrator.InputQueue.Snapshot().Select(line => line.Text));
+                Assert.Equal("", display.Input.Draft);
+                break;
+            case LegendAction.DiscardDraft:
+                Assert.True(orchestrator.HandleKey(CharKey('h')));
+                Assert.True(orchestrator.HandleKey(CharKey('i')));
+                Assert.True(orchestrator.HandleKey(EscapeKey));
+                Assert.Equal("", display.Input.Draft);
+                Assert.Empty(orchestrator.InputQueue.Snapshot());
                 break;
             case LegendAction.Interrupt:
             case LegendAction.Quit:

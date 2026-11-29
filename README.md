@@ -1,14 +1,14 @@
 # Sancho
 
-**Talk to your coding agent.** Sancho listens to your microphone, transcribes your speech entirely on-device, and hands your words to a coding agent as if you'd typed them — no typing, no cloud round-trip for speech.
+**Talk to your coding agent.** Sancho listens to your microphone, transcribes your speech entirely on-device, and hands your words to a coding agent as if you'd typed them — or you type into its input box when you can't speak. There's no cloud round-trip for speech.
 
-Speech-to-text runs fully locally (sherpa-onnx whisper + silero VAD), so your voice never leaves the machine and there's no API key or subscription for transcription. The agent it talks to (Claude Code, Cursor, Hermes, or Codex — whichever you have installed) is the same CLI you'd type into — Sancho just replaces the keyboard.
+Speech-to-text runs fully locally (sherpa-onnx whisper + silero VAD), so your voice never leaves the machine and there's no API key or subscription for transcription. The agent it talks to (Claude Code, Cursor, Hermes, or Codex — whichever you have installed) is the same CLI you'd type into — Sancho speaks for you, and lets you type in the same box when you can't.
 
 ## What can you use it for?
 
 - **Hands-free agent sessions** — run `sancho` in a project and talk to your agent (Claude Code, Cursor, Hermes, or Codex) like a coworker: ask questions, request changes, talk through code while you keep your hands on the keyboard or away from it.
-- **Dictation** — `sancho --notes` skips the agent entirely and appends everything you say to a dated markdown file in the current directory (`sancho-notes-YYYY-MM-DD.md`). Good for docs, emails, commit messages, standup notes.
-- **Meeting transcripts** — `sancho --meeting` transcribes both your microphone and the system audio (the other participants on a call), labeling each line `Me:` / `Others:` (Windows and Linux).
+- **Dictation** — `sancho --notes` skips the agent entirely and appends everything you say to a dated markdown file in the current directory (`sancho-notes-YYYY-MM-DD.md`). Typed lines are appended the same way, so you can dictate silently. Good for docs, emails, commit messages, standup notes.
+- **Meeting transcripts** — `sancho --meeting` transcribes both your microphone and the system audio (the other participants on a call), labeling each line `Me:` / `Others:` (Windows and Linux). A typed line is labelled `Me:` like your microphone.
 - **Private by design** — the transcription engine is fully offline and on-device. Audio is processed locally and discarded; nothing is uploaded for speech-to-text.
 
 ## How it works
@@ -87,7 +87,9 @@ sancho --agent claude --dir ./project -- --dangerously-skip-permissions
 sancho --help
 ```
 
-The interactive UI is a full-screen two-pane workspace: a fixed 1/4 sidebar on the left (its lower rows hold the controls legend — the single source of control text) and a 3/4 main column with the chat history, the `Me:`/`Others:` meters, the status line, the queued utterances and a single input row. Press **Tab** to cycle focus between the sidebar, the chat pane and the input box. The workspace restores the terminal's previous screen on exit. Terminals below 80×24 show a "terminal too small — please resize" notice and wait rather than reflowing. When stdout is redirected, Sancho prints a plain line-oriented stream instead — one `💬` line per finalized utterance in every mode, including `--notes`, with no ANSI, no live partials and no repeated status.
+The interactive UI is a full-screen two-pane workspace: a fixed 1/4 sidebar on the left (its lower rows hold the controls legend — the single source of control text) and a 3/4 main column with the chat history, the `Me:`/`Others:` meters, the status line, the queued utterances and a single input row. Press **Tab** to cycle focus between the sidebar, the chat pane and the input box. The workspace restores the terminal's previous screen on exit.
+
+The bottom input row is the single place to compose typed text. With the input box focused (it starts focused), printable characters and **Backspace** edit the draft, **Enter** sends the trimmed line exactly like one spoken utterance, and **Esc** clears a non-empty draft without sending it. Typing works in every interactive mode — agent, `--notes` and `--meeting` — and while the microphone is muted; in `--meeting` a typed line appears as `Me:`, in `--notes` it is appended to the notes file, and while the agent is busy it waits in the queued area with pending speech. When stdin is redirected the input box is shown unavailable, and once the assistant has stopped a commit keeps the draft and sends nothing. Terminals below 80×24 show a "terminal too small — please resize" notice and wait rather than reflowing. When stdout is redirected, Sancho prints a plain line-oriented stream instead — one `💬` line per finalized utterance in every mode, including `--notes`, with no ANSI, no live partials and no repeated status.
 
 While Sancho is listening, press **F2** to mute the microphone and again to unmute. In `--meeting` only your microphone is muted; other participants keep being transcribed.
 

@@ -263,6 +263,7 @@ public sealed class Display : IDisposable
         Status = _status,
         Draft = Input.Draft,
         Placeholder = Input.Placeholder,
+        InputAvailable = Input.IsAvailable,
         Focus = _focus.Current,
         Legend = _legend,
     };
@@ -424,27 +425,90 @@ public sealed class Display : IDisposable
             new(hint, (hintColor ?? HistoryColor.Dim).Ansi);
     }
 
-    /// <summary>The single source of the input row's draft.</summary>
+    /// <summary>
+    /// The single source of the input row's draft and its availability. Every
+    /// edit takes the render lock, and the frame reads a snapshot of the same
+    /// buffer, so a redraw and a keystroke cannot disagree.
+    /// </summary>
     public sealed class InputPanel
     {
         internal const string PlaceholderText = WorkspaceFrame.DefaultPlaceholder;
 
         private readonly Display _display;
+        private readonly DraftBuffer _buffer = new();
+        private bool _available = true;
 
         internal InputPanel(Display display) => _display = display;
 
-        public string? Draft { get; private set; }
+        /// <summary>The draft text (a view over the one buffer).</summary>
+        public string Draft => _buffer.Text;
 
         public string Placeholder => PlaceholderText;
+
+        /// <summary>
+        /// True while a commit can be delivered. Starts <c>true</c> so a test
+        /// that drives keys without <c>RunAsync</c> can type; <c>RunAsync</c>
+        /// then sets it from stdin availability, and the agent consumer clears
+        /// it when the assistant stops.
+        /// </summary>
+        internal bool IsAvailable => _available;
+
+        /// <summary>The trimmed text a commit would deliver, or null when empty.</summary>
+        internal string? PendingText => _buffer.PendingText();
 
         public void SetDraft(string? text)
         {
             lock (_display._renderLock)
             {
-                Draft = text;
-                if (!_display._plainMode)
-                    _display.Repaint();
+                _buffer.Set(text);
+                Repaint();
             }
+        }
+
+        /// <summary>Appends one printable character and repaints.</summary>
+        internal void Append(char character)
+        {
+            lock (_display._renderLock)
+            {
+                _buffer.Append(character);
+                Repaint();
+            }
+        }
+
+        /// <summary>Removes the last character and repaints.</summary>
+        internal void Backspace()
+        {
+            lock (_display._renderLock)
+            {
+                _buffer.Backspace();
+                Repaint();
+            }
+        }
+
+        /// <summary>Clears the draft and repaints.</summary>
+        internal void ClearDraft()
+        {
+            lock (_display._renderLock)
+            {
+                _buffer.Clear();
+                Repaint();
+            }
+        }
+
+        /// <summary>Marks the box available or unavailable and repaints it.</summary>
+        internal void SetAvailable(bool available)
+        {
+            lock (_display._renderLock)
+            {
+                _available = available;
+                Repaint();
+            }
+        }
+
+        private void Repaint()
+        {
+            if (!_display._plainMode)
+                _display.Repaint();
         }
     }
 }

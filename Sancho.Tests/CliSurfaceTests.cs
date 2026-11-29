@@ -74,6 +74,17 @@ public class CliSurfaceTests
     }
 
     [Fact]
+    public void TypedInputAddsNoCliOption()
+    {
+        // AC12: typing is an in-workspace gesture; it adds no flag or subcommand.
+        var root = CliSchema.CreateCommand([]);
+
+        var names = root.Options.Select(option => option.Name).ToArray();
+        Assert.DoesNotContain("--type", names);
+        Assert.DoesNotContain("--typing", names);
+    }
+
+    [Fact]
     public async Task ConfigSetAndGetRoundTripThroughRealEntryPoint()
     {
         var directory = Path.Combine(Path.GetTempPath(), "sancho-cli-config-" + Guid.NewGuid());

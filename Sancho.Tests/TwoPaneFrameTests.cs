@@ -176,6 +176,50 @@ public class TwoPaneFrameTests
     }
 
     [Fact]
+    public void DraftIsDrawnWithATrailingCaret()
+    {
+        var state = new WorkspaceState { Legend = Legend, Draft = "abc" };
+
+        Assert.Contains("❯ abc▌", Text(Frame(state)));
+    }
+
+    [Fact]
+    public void LongDraftShowsItsTailAndTheCaretStaysVisible()
+    {
+        var pane = Assert.IsType<PaneLayout>(Layout.Compute(120, 40, Legend.Count));
+        var state = new WorkspaceState
+        {
+            Legend = Legend,
+            Draft = "HEAD" + new string('x', 200) + "TAIL",
+        };
+
+        var inputRow = WorkspaceFrame.Compose(state, pane)[pane.Input.Top][pane.Input.Left..];
+
+        Assert.True(inputRow.Length <= pane.Input.Width,
+            $"input row is {inputRow.Length} wide, pane is {pane.Input.Width}");
+        Assert.EndsWith("▌", inputRow);
+        Assert.Contains("TAIL", inputRow);
+        Assert.DoesNotContain("HEAD", inputRow);
+    }
+
+    [Fact]
+    public void UnavailableInputShowsTheNoticeAndKeepsTheDraft()
+    {
+        var state = new WorkspaceState
+        {
+            Legend = Legend,
+            InputAvailable = false,
+            Draft = "abc",
+        };
+
+        var text = Text(Frame(state));
+        Assert.Contains("⏸ input unavailable", text);
+        Assert.Contains("abc", text);
+        Assert.DoesNotContain("❯", text);
+        Assert.DoesNotContain("Type a message…", text);
+    }
+
+    [Fact]
     public void DraftSurvivesUnrelatedRedraw()
     {
         using var display = new Display(TextWriter.Null, () => (120, 40), interactive: true);

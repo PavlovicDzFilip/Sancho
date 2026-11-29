@@ -17,15 +17,21 @@ internal sealed class AgentInputQueue
 
     public QueuedSpeech[] Snapshot() { lock (_gate) return [.. _pending]; }
 
-    /// <summary>Queues a line from the microphone (the single-stream convenience).</summary>
-    public void Add(string sentence) => Add(sentence, fromMic: true);
+    /// <summary>True once <see cref="Stop"/> has run; callers keep the draft instead of dropping it.</summary>
+    public bool IsStopped { get { lock (_gate) return _stopped; } }
 
-    public void Add(string sentence, bool fromMic)
+    /// <summary>Queues a line from the microphone (the single-stream convenience).</summary>
+    public bool Add(string sentence) => Add(sentence, fromMic: true);
+
+    /// <summary>Queues one line, returning false when the queue has stopped.</summary>
+    public bool Add(string sentence, bool fromMic)
     {
         lock (_gate)
         {
-            if (!_stopped)
-                _pending.Add(new QueuedSpeech(sentence, fromMic));
+            if (_stopped)
+                return false;
+            _pending.Add(new QueuedSpeech(sentence, fromMic));
+            return true;
         }
     }
 

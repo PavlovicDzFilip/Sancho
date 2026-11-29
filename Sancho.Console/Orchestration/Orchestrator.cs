@@ -162,6 +162,10 @@ public sealed class Orchestrator(
         // and left behind inside the alternate-buffer workspace.
         display.Start(WorkspaceFrame.ComposeLegend(NotesMode, keysAvailable));
 
+        // The box is ready with no keystroke; redirected stdin makes it
+        // unavailable rather than pretending it can commit.
+        display.Input.SetAvailable(keysAvailable);
+
         if (NotesMode)
         {
             var notesPath = Path.Combine(cliArgs.ResolveWorkingDirectory(),
@@ -265,6 +269,11 @@ public sealed class Orchestrator(
             var cancelTask = Task.Delay(Timeout.Infinite, cts.Token);
             await Task.WhenAny(keyTask, cancelTask);
 
+            // A key handler that somehow escaped its containment must be seen
+            // here: WhenAny treats a faulted task like a finished one (quit).
+            if (keyTask.IsFaulted && keyTask.Exception is { } keyFault)
+                logger.LogError(keyFault, "Key loop faulted");
+
             await cts.CancelAsync();
             var shutdownTasks = new List<Task> { captureTask, transcribeTask, micTask };
             if (loopbackTask is not null) shutdownTasks.Add(loopbackTask);
@@ -347,7 +356,20 @@ public sealed class Orchestrator(
                     return;
                 }
 
-                if (!HandleKey(key))
+                bool handled;
+                try
+                {
+                    handled = HandleKey(key);
+                }
+                catch (Exception ex)
+                {
+                    // A typed commit (plain write, notes append, backend send)
+                    // must not fault the key task and end a healthy run.
+                    logger.LogError(ex, "Typed-input key handling failed");
+                    handled = true;
+                }
+
+                if (!handled)
                 {
                     restoreControlC();
                     return;
@@ -364,8 +386,8 @@ public sealed class Orchestrator(
     /// Handles one intercepted key. A single Ctrl+C interrupts the in-flight
     /// turn; a second press inside the quit window while that same turn is
     /// unresolved (or while an idle quit is armed) stops the run and returns
-    /// false. Tab cycles pane focus, F2 toggles mute, and every other key is
-    /// ignored so typed input can be added without a collision.
+    /// false. Tab cycles pane focus, F2 toggles mute, and only then is the key
+    /// offered to the input box, so typed input can never swallow them.
     /// </summary>
     internal bool HandleKey(ConsoleKeyInfo key)
     {
@@ -377,6 +399,8 @@ public sealed class Orchestrator(
             {
                 logger.LogInformation(
                     "Second Ctrl+C while the turn was unresolved (or quit was armed): stopping Sancho.");
+                // Spec AC7: quitting discards the draft. A single interrupt keeps it.
+                display.Input.ClearDraft();
                 return false;
             }
 
@@ -405,9 +429,103 @@ public sealed class Orchestrator(
 
             _mute.Toggle();
             RenderMuteChange();
+            return true;
         }
 
+        HandleTypedKey(key);
         return true;
+    }
+
+    /// <summary>
+    /// Applies one key to the input box when it is focused. Typed input is the
+    /// last dispatch branch: Ctrl+C, Tab and F2 were handled above, so this
+    /// can never consume the mute, interrupt or focus keys. When another pane
+    /// is focused the key is left for that pane (F7 will bind Up/Down/Enter
+    /// there), which keeps Enter's meaning unambiguous.
+    /// </summary>
+    private void HandleTypedKey(ConsoleKeyInfo key)
+    {
+        if (display.CurrentFocus != FocusPane.Input)
+            return;
+
+        var kind = TypedInput.Classify(key);
+        switch (kind)
+        {
+            case TypedKeyKind.Insert:
+                display.Input.Append(key.KeyChar);
+                break;
+            case TypedKeyKind.Backspace:
+                display.Input.Backspace();
+                break;
+            case TypedKeyKind.Cancel:
+                display.Input.ClearDraft();
+                break;
+            case TypedKeyKind.Submit:
+                SubmitDraft();
+                break;
+            case TypedKeyKind.Ignored:
+                break;
+            default:
+                // A new TypedKeyKind must be handled here; the enum-set pin test
+                // fails first and this arm fails loudly instead of swallowing it.
+                throw new UnreachableException($"Unhandled typed key kind: {kind}");
+        }
+    }
+
+    /// <summary>
+    /// Commits the draft as one completed utterance. Whitespace-only lines are
+    /// discarded; a stopped assistant or an unavailable box keeps the draft and
+    /// sends nothing. The box is cleared only when the funnel accepted the line.
+    /// </summary>
+    private void SubmitDraft()
+    {
+        var pending = display.Input.PendingText;
+        if (pending is null)
+        {
+            display.Input.ClearDraft();
+            return;
+        }
+
+        if (!display.Input.IsAvailable || _inputQueue.IsStopped)
+        {
+            display.Input.SetAvailable(false);
+            return;
+        }
+
+        if (SubmitUtterance(pending, fromMic: true))
+            display.Input.ClearDraft();
+        else
+            display.Input.SetAvailable(false);
+
+        UpdateTranscript();
+    }
+
+    /// <summary>
+    /// The one delivery path for a completed utterance, spoken or typed:
+    /// meeting attribution, the plain-output line, the notes file, or the
+    /// queue plus a flush. <paramref name="fromMic"/> is <c>true</c> for the
+    /// user's own stream (microphone or typed), <c>false</c> for the system
+    /// output. F7 will choose the target instance here.
+    /// </summary>
+    internal bool SubmitUtterance(string text, bool fromMic)
+    {
+        if (MeetingMode)
+            text = (fromMic ? "Me: " : "Others: ") + text;
+
+        // The F5 plain contract: each finalized utterance prints once, notes
+        // included, and the batch echo is suppressed below.
+        if (display.IsPlain)
+            display.History.AppendLine($"💬 {text}");
+
+        if (NotesMode)
+        {
+            AppendNote(text);
+            return true;
+        }
+
+        var accepted = _inputQueue.Add(text, fromMic);
+        TryFlushBuffer();
+        return accepted;
     }
 
     /// <summary>
@@ -544,6 +662,9 @@ public sealed class Orchestrator(
         {
             _suppressTurnOutput = false;
             _inputQueue.Stop();
+            // Nothing can be delivered now: show the box unavailable and keep
+            // any draft instead of letting a commit vanish silently.
+            display.Input.SetAvailable(false);
             if (!ct.IsCancellationRequested)
             {
                 display.History.AppendLine("🛑 Assistant stopped — restart Sancho to resume.", Display.HistoryColor.Error);
@@ -606,25 +727,7 @@ public sealed class Orchestrator(
                     SetHint(IdleHint, Display.HistoryColor.Dim);
                     var sentence = completed.Transcript.Trim();
                     if (!string.IsNullOrWhiteSpace(sentence))
-                    {
-                        if (MeetingMode)
-                            sentence = (completed.FromMic ? "Me: " : "Others: ") + sentence;
-
-                        // Plain output prints each finalized utterance exactly
-                        // once here, before the notes/queue branch: notes mode
-                        // prints too, and the batch echo is suppressed so the
-                        // same utterance is never printed twice.
-                        if (display.IsPlain)
-                            display.History.AppendLine($"💬 {sentence}");
-
-                        if (NotesMode)
-                            AppendNote(sentence);
-                        else
-                        {
-                            _inputQueue.Add(sentence, completed.FromMic);
-                            TryFlushBuffer();
-                        }
-                    }
+                        SubmitUtterance(sentence, completed.FromMic);
 
                     UpdateTranscript();
                     SetStatus("transcription: connected", Display.HistoryColor.Ok);
@@ -851,8 +954,8 @@ public sealed class Orchestrator(
         }
         catch (InvalidOperationException ex)
         {
-            logger.LogError(ex, "Assistant rejected buffered speech");
-            display.History.AppendLine($"⚠ Assistant could not accept speech: {ex.Message}", Display.HistoryColor.Error);
+            logger.LogError(ex, "Assistant rejected buffered input");
+            display.History.AppendLine($"⚠ Assistant could not accept input: {ex.Message}", Display.HistoryColor.Error);
             UpdateTranscript();
         }
     }

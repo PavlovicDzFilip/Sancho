@@ -323,7 +323,6 @@ async Task<int> Run(LogFileWriter? logFile)
     services.AddSingleton(stored);
     services.AddSingleton<Display>();
     services.AddSingleton<AudioLevelMonitor>();
-    services.AddSingleton<MicrophoneMute>();
     services.AddSingleton<AudioSourceFactory>();
     services.AddSingleton<WhisperModelSpec>(whisperSpec); // resolved above: defaults < config < flags
     services.AddSingleton<LocalSttModels>();

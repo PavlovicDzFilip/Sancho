@@ -35,9 +35,10 @@ Every finding: number, severity, `file:line` (or plan section), what is wrong, t
 2. **Single responsibility** — each component has one reason to change. A description with "and" is a split signal.
 3. **SOLID** — dependencies point at stable abstractions; no leaky abstractions, god objects or inheritance abuse.
 4. **KISS / YAGNI** — no speculative generality, no duplicated logic, no layer without a caller.
-5. **Sancho rules** — `ILogger<T>` only; cross-platform; hand-rolled arg parsing in `Cli\CliArgs.cs`; no loose native files; publish flags intact; usage errors exit 2.
+5. **Sancho rules** — `ILogger<T>` only; cross-platform; System.CommandLine parsing in `Cli\CliSchema.cs` + `CliArgs.cs`; no loose native files; publish flags intact; usage errors exit 2.
 6. **Tests** — new behaviour covered, tests assert behaviour not internals, no tests weakened or skipped to make things pass.
 7. **Naming** — names describe domain behaviour, not triggers or technology (CLAUDE.md Naming Rules).
+8. **Responsibility placement** — a responsibility belongs where it changes for its own reason and nowhere else. Run the five checks below (reason to change, many places, locality, ownership, dependency direction); any one firing is a finding.
 
 ## Simplification pass
 
@@ -72,6 +73,30 @@ Every dispatch over a closed set — an enum or a sealed hierarchy — must hand
 - A `default:` or `_ =>` arm that silently swallows cases is a **blocker** when the union is new or changed in the diff; otherwise **should-fix**.
 - Apply the same rule to enum switches and dispatch tables keyed by a closed set.
 
+### Responsibility placement
+
+A responsibility lives with the component that changes for its own reason and nowhere else. Apply these to the plan and the diff; any one firing is a finding:
+
+1. **Reason to change** — does the change give a component a second, unrelated reason to change? Then it does not belong there.
+2. **One reason, many places** — do several siblings need it for the same reason? It belongs at the boundary they share (decorator, interceptor, middleware).
+3. **Locality of change** — would changing it later force edits in components that change for other reasons? That is a missing seam.
+4. **Ownership** — does it manage another component's lifetime, ordering or resources? The composition root owns that, not a leaf or wrapper.
+5. **Dependency direction** — does it make a lower or leaf component depend on policy, infrastructure or another layer? Then it is in the wrong layer.
+
+**The scan — do this first, on the diff, before any other reasoning:**
+
+1. Read the **added** lines only. For each, note the collaborator type, constructor parameter, field, or method call it introduces.
+2. Group equivalent additions. If the same new collaborator/parameter/call appears in **two or more changed files**, name those files.
+3. If those files play the same role — implement one interface, or are products of one factory — that is a finding. State the repeated item and the files.
+4. Do **not** clear the finding because:
+   - the members differ elsewhere (the comparison is of the *new* behavior, not the whole file);
+   - the plan specified it (if the plan is the source, the finding is against the plan);
+   - a proposed remedy would be wrong (a shared helper may be the wrong fix; a wrapper at the boundary is the usual one — the remedy is a separate question).
+
+Record the scan in the review: the repeated items and files, or "none". This is a reading of the diff, not a call-graph analysis.
+
+Severity: **blocker** when the plan or diff introduces it; **should-fix** when it is pre-existing and the change does not make it worse. Remedy: move the responsibility to the component that owns it — a boundary wrapper, the composition root, or the correct layer.
+
 ## Brooks-lint lens
 
 The brooks-lint skills are a second opinion, not the verdict. They emit their own report and Health Score; you still produce the `VERDICT` line and your own severities.
@@ -98,6 +123,7 @@ Judge the design before code exists:
 - Is the test plan adequate to prove the acceptance criteria?
 - Is the change small enough for the spec, and does it follow existing patterns?
 - Is an ADR missing, or being written for something trivial?
+- Does the plan place each responsibility where it changes for its own reason — or scatter a shared concern, duplicate policy across siblings, or put lifetime/ordering in a leaf?
 
 Do not demand implementation detail that only the engineer should decide.
 
@@ -109,7 +135,7 @@ Do not demand implementation detail that only the engineer should decide.
 4. Run `dotnet test Sancho.Tests/Sancho.Tests.csproj`.
 5. Run `git show --stat <head>` — the commit must contain only intended files.
 6. Walk the acceptance criteria one by one and cite evidence (test, code path, command output).
-7. Review the code as it will be maintained: names, error paths, resource cleanup, logging level, cancellation.
+7. Review the code as it will be maintained: names, error paths, resource cleanup, logging level, cancellation, and responsibility placement (reason to change, duplication across siblings, ownership, dependency direction).
 
 Do not edit code, the plan or the commit. Never run destructive git commands. You may write only your review file.
 

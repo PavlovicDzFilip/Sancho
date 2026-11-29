@@ -11,9 +11,30 @@ public sealed class DummyAgentService : AgentService
     private bool _started;
     private bool _ready;
     private CancellationToken _lifetime;
+    private CancellationTokenSource? _activeTurn;
+
+    /// <summary>Test seam: keeps a turn open long enough to interrupt it; zero in production.</summary>
+    internal TimeSpan TurnDelay { get; set; }
 
     public override bool ContinueSession => false;
     public override void VerifyAvailable() { }
+
+    public override bool Interrupt()
+    {
+        var turn = Volatile.Read(ref _activeTurn);
+        if (turn is null)
+            return false;
+        try
+        {
+            // Cancel off the caller's thread, matching the real backends' contract.
+            _ = turn.CancelAsync();
+            return true;
+        }
+        catch (ObjectDisposedException)
+        {
+            return false; // the turn ended between the read and the cancel
+        }
+    }
     public override IReadOnlyList<SessionSummary> ListSessions(string targetDirectory) => [];
     public override IReadOnlyList<(bool IsUser, string Text)> GetSessionMessages() => [];
 
@@ -46,9 +67,22 @@ public sealed class DummyAgentService : AgentService
             await foreach (var sentence in _input.Reader.ReadAllAsync(ct))
             {
                 ct.ThrowIfCancellationRequested();
-                yield return AgentEvent.TurnStart.Instance;
-                yield return new AgentEvent.AssistantText(sentence);
-                yield return AgentEvent.TurnComplete.Instance;
+                var turnCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                Interlocked.Exchange(ref _activeTurn, turnCts);
+                bool interrupted;
+                try
+                {
+                    yield return AgentEvent.TurnStart.Instance;
+                    yield return new AgentEvent.AssistantText(sentence);
+                    interrupted = await WaitForTurnAsync(turnCts.Token, ct);
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _activeTurn, null);
+                    turnCts.Dispose();
+                }
+
+                yield return interrupted ? AgentEvent.TurnInterrupted.Instance : AgentEvent.TurnComplete.Instance;
                 ct.ThrowIfCancellationRequested();
                 lock (_gate) _ready = true;
                 yield return AgentEvent.Ready.Instance;
@@ -56,11 +90,28 @@ public sealed class DummyAgentService : AgentService
         }
         finally
         {
+            Interlocked.Exchange(ref _activeTurn, null);
             lock (_gate)
             {
                 _ready = false;
                 _input.Writer.TryComplete();
             }
+        }
+    }
+
+    /// <summary>Holds the turn open for the test delay and reports whether it was interrupted.</summary>
+    private async Task<bool> WaitForTurnAsync(CancellationToken turnToken, CancellationToken runToken)
+    {
+        if (TurnDelay <= TimeSpan.Zero)
+            return turnToken.IsCancellationRequested && !runToken.IsCancellationRequested;
+        try
+        {
+            await Task.Delay(TurnDelay, turnToken);
+            return false;
+        }
+        catch (OperationCanceledException) when (turnToken.IsCancellationRequested && !runToken.IsCancellationRequested)
+        {
+            return true;
         }
     }
 }

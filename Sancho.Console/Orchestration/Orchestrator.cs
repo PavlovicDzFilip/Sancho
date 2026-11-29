@@ -1,9 +1,11 @@
+using System.Diagnostics;
 using System.Text;
 using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
 using Sancho.Console.Agents;
 using Sancho.Console.Audio;
 using Sancho.Console.Cli;
+using Sancho.Console.Input;
 using Sancho.Console.Transcription;
 
 namespace Sancho.Console.Orchestration;
@@ -21,12 +23,6 @@ public sealed class Orchestrator(
     // buffers recent speech for replay without growing memory forever.
     private const int BufferedAudioSeconds = 30;
     private const int AudioChunkMilliseconds = 100; // matches the capture sources' chunk size
-
-    // F2 is the mute toggle. Auto-repeat from a held key arrives faster than a
-    // deliberate second press, so repeats inside this window are ignored. The
-    // window sits above the usual OS repeat delay (~500 ms).
-    private const ConsoleKey MuteKey = ConsoleKey.F2;
-    internal const long MuteRepeatWindowMilliseconds = 700;
 
     /// <summary>
     /// True when <c>--notes</c> was passed: transcriptions append to a notes
@@ -48,9 +44,21 @@ public sealed class Orchestrator(
     // capture call site and drives the key toggle and status rendering.
     private readonly MicrophoneMute _mute = new();
 
-    // Test seam for the auto-repeat window; the real key reader uses the clock.
+    // Owns the interactive key loop and the raw-mode setting it changes.
+    private readonly KeyboardInput _keyboard = new();
+
+    // Test seam for the interrupt escalation window; the key reader has its own clock.
     internal Func<long> Clock { get; set; } = () => Environment.TickCount64;
-    private long? _lastMuteKeyTicks;
+
+    // F3 interrupt: one Ctrl+C abandons the in-flight turn; a second press
+    // within the quit window quits only while that same turn is still
+    // unresolved (or an idle quit is armed). Every turn lifecycle event clears
+    // the arm, so interrupting two different turns is two first presses.
+    internal const long QuitWindowMilliseconds = 2000;
+    private long _escalationAt = -1; // -1 = unarmed; read/written with Interlocked
+    // Output produced between the press and the terminal event belongs to the
+    // abandoned turn and must not paint over the history.
+    private volatile bool _suppressTurnOutput;
 
     // The status bar shows the transcription state plus a live mic suffix;
     // the monitor loop re-renders it so signal loss appears without an event.
@@ -148,13 +156,14 @@ public sealed class Orchestrator(
             _notes = new StreamWriter(notesPath, append: true, Encoding.UTF8) { AutoFlush = true };
             display.History.AppendLine(
                 $"📝 Transcribing to {Path.GetFileName(notesPath)} — the assistant is not involved.");
-            display.History.AppendLine("   Speak naturally. Press CTRL + C to stop.");
+            display.History.AppendLine("   Speak naturally. Press CTRL + C twice to stop.");
         }
         else
         {
             display.History.AppendLine("🎤 Live transcription + assistant started.");
             display.History.AppendLine("   Flags: --continue / -c   pick a previous session to resume");
-            display.History.AppendLine("   Speak naturally. Press CTRL + C to stop.");
+            display.History.AppendLine(
+                "   Speak naturally. CTRL + C interrupts a running reply; press again within 2 s to quit.");
         }
 
         if (MeetingMode)
@@ -162,7 +171,7 @@ public sealed class Orchestrator(
 
         // The gesture is only usable with a console to read keys from; a
         // redirected run has no mute and should not advertise one.
-        if (!System.Console.IsInputRedirected)
+        if (_keyboard.IsAvailable)
             display.History.AppendLine("   Press F2 to mute or unmute the microphone.", Display.HistoryColor.Dim);
 
         if (agentService is { ContinueSession: true })
@@ -211,8 +220,14 @@ public sealed class Orchestrator(
 
         void OnCancelKeyPress(object? sender, System.ConsoleCancelEventArgs e)
         {
-            // Unix delivers Ctrl+C as SIGINT rather than a ReadKey keystroke;
-            // cancel the run and let the graceful shutdown finalize the file.
+            // Unix delivers Ctrl+C as SIGINT rather than a keystroke.
+            // Once shutdown has begun, let a further SIGINT terminate instead of
+            // being swallowed by a handler that only cancels an already-cancelled run.
+            if (cts.IsCancellationRequested)
+            {
+                e.Cancel = false;
+                return;
+            }
             e.Cancel = true;
             cts.Cancel();
         }
@@ -220,26 +235,10 @@ public sealed class Orchestrator(
         System.Console.CancelKeyPress += OnCancelKeyPress;
         try
         {
-            // Windows delivers Ctrl+C as a ReadKey keystroke; Unix delivers it
-            // as SIGINT (CancelKeyPress). Either path cancels the run.
-            var keyTask = Task.Run(async () =>
-            {
-                try
-                {
-                    while (true)
-                    {
-                        var key = System.Console.ReadKey(intercept: true);
-                        if (!HandleKey(key))
-                            return;
-                    }
-                }
-                catch (InvalidOperationException)
-                {
-                    // stdin is redirected (no console) — only SIGINT can end the run now.
-                    try { await Task.Delay(Timeout.Infinite, cts.Token); }
-                    catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
-                }
-            });
+            // Windows delivers Ctrl+C as a keystroke; Unix delivers it as SIGINT
+            // (CancelKeyPress). Either path stops the run. The reader owns the
+            // raw-mode setting it changes and restores it on exit.
+            var keyTask = _keyboard.RunAsync(HandleCommand, cts.Token);
 
             var cancelTask = Task.Delay(Timeout.Infinite, cts.Token);
             await Task.WhenAny(keyTask, cancelTask);
@@ -282,35 +281,84 @@ public sealed class Orchestrator(
         }
     }
 
-    // ── Key handling ──────────────────────────────────────────────
+    // ── Input command handling ────────────────────────────────────
 
     /// <summary>
-    /// Handles one intercepted key. Returns false when the run should stop
-    /// (Ctrl+C). F2 toggles mute unless it is a held-key repeat; every other
-    /// key is ignored so typed input can be added without a collision.
+    /// Handles one semantic input command. A single <see cref="InputCommand.InterruptOrQuit"/>
+    /// interrupts the in-flight turn; a second one inside the quit window while
+    /// that same turn is unresolved (or while an idle quit is armed) stops the
+    /// run and returns false. <see cref="InputCommand.ToggleMute"/> toggles mute.
+    /// <see cref="InputCommand.Ignore"/> is effect-free so it never becomes a
+    /// home for behaviour with no producer.
     /// </summary>
-    internal bool HandleKey(ConsoleKeyInfo key)
+    internal bool HandleCommand(InputCommand command)
     {
-        if (key.Key == ConsoleKey.C && (key.Modifiers & ConsoleModifiers.Control) > 0)
-            return false;
-
-        if (key.Key == MuteKey)
+        switch (command)
         {
-            var now = Clock();
-            var repeating = _lastMuteKeyTicks is { } last
-                            && now - last < MuteRepeatWindowMilliseconds;
-            // Slide the window on every F2 event, ignored or not: a held key
-            // keeps arriving faster than the window, so it toggles exactly once
-            // instead of again every window-length.
-            _lastMuteKeyTicks = now;
-            if (repeating)
+            case InputCommand.ToggleMute:
+                _mute.Toggle();
+                RenderMuteChange();
                 return true;
 
-            _mute.Toggle();
-            RenderMuteChange();
+            case InputCommand.InterruptOrQuit:
+                var now = Clock();
+                var armedAt = Interlocked.Read(ref _escalationAt);
+                if (armedAt >= 0 && now - armedAt < QuitWindowMilliseconds)
+                {
+                    logger.LogInformation(
+                        "Second Ctrl+C while the turn was unresolved (or quit was armed): stopping Sancho.");
+                    return false;
+                }
+
+                HandleInterruptRequest(now);
+                return true;
+
+            case InputCommand.Ignore:
+                return true;
+
+            default:
+                // A new InputCommand case must be handled here; CS8509 does not
+                // protect switch statements, so this arm fails loudly instead
+                // of dropping the command silently.
+                throw new UnreachableException($"Unhandled input command: {command.GetType().Name}");
+        }
+    }
+
+    /// <summary>
+    /// One Ctrl+C press: abandon the agent's in-flight turn, or arm the idle
+    /// quit when there is none. The arm is recorded before
+    /// <see cref="AgentService.Interrupt"/> so a terminal event processed during
+    /// the call cannot be overwritten by a stale arm.
+    /// </summary>
+    private void HandleInterruptRequest(long now)
+    {
+        Interlocked.Exchange(ref _escalationAt, now);
+        _suppressTurnOutput = true;
+
+        if (agentService?.Interrupt() == true)
+        {
+            logger.LogInformation("Interrupted the in-flight assistant turn.");
+            return;
         }
 
-        return true;
+        // Nothing was in flight: keep the run alive and arm the double press.
+        _suppressTurnOutput = false;
+        display.History.AppendLine(
+            "⏹ Nothing to interrupt — press Ctrl+C again to quit", Display.HistoryColor.Dim);
+        logger.LogInformation("Ctrl+C with no in-flight turn: quit armed.");
+    }
+
+    /// <summary>
+    /// Renders the single interruption marker for a stopped turn and returns the
+    /// cue to the listening state. The queue is left untouched; the following
+    /// <see cref="AgentEvent.Ready"/> flushes it as the next turn.
+    /// </summary>
+    private void RenderInterruptedTurn()
+    {
+        display.History.AppendLine("⏹ Interrupted", Display.HistoryColor.Dim);
+        logger.LogInformation("Assistant turn interrupted.");
+        SetHint(IdleHint, Display.HistoryColor.Dim);
+        UpdateTranscript();
     }
 
     /// <summary>Reports the mute change and repaints the hint and status.</summary>
@@ -326,7 +374,7 @@ public sealed class Orchestrator(
 
     // ── Agent event consumer ───────────────────────────────────────
 
-    private async Task ConsumeAgentEventsAsync(
+    internal async Task ConsumeAgentEventsAsync(
         IAsyncEnumerable<AgentEvent> events, CancellationTokenSource lifetime)
     {
         var ct = lifetime.Token;
@@ -337,29 +385,41 @@ public sealed class Orchestrator(
                 switch (evt)
                 {
                     case AgentEvent.Ready:
+                        EndTurnLifecycle();
                         _inputQueue.MarkReady();
                         TryFlushBuffer();
                         break;
 
                     case AgentEvent.TurnStart:
-                        display.History.AppendLine("🤖", Display.HistoryColor.Claude);
+                        ClearEscalation();
+                        if (!_suppressTurnOutput)
+                            display.History.AppendLine("🤖", Display.HistoryColor.Claude);
                         break;
 
                     case AgentEvent.AssistantText(var text):
-                        display.History.AppendLine(text, color: Display.HistoryColor.Claude);
+                        if (!_suppressTurnOutput)
+                            display.History.AppendLine(text, color: Display.HistoryColor.Claude);
                         break;
 
                     case AgentEvent.ToolUse(var name, var preview):
-                        display.History.AppendLine($"🔧 {name}: {preview}", Display.HistoryColor.Dim);
+                        if (!_suppressTurnOutput)
+                            display.History.AppendLine($"🔧 {name}: {preview}", Display.HistoryColor.Dim);
                         break;
 
                     case AgentEvent.ToolResult(var toolId, var isError):
-                        display.History.AppendLine(
-                            $"tool {toolId}… {(isError ? "✗" : "✓")}",
-                            color: Display.HistoryColor.Dim);
+                        if (!_suppressTurnOutput)
+                            display.History.AppendLine(
+                                $"tool {toolId}… {(isError ? "✗" : "✓")}",
+                                color: Display.HistoryColor.Dim);
                         break;
 
                     case AgentEvent.TurnComplete:
+                        EndTurnLifecycle();
+                        break;
+
+                    case AgentEvent.TurnInterrupted:
+                        EndTurnLifecycle();
+                        RenderInterruptedTurn();
                         break;
 
                     case AgentEvent.Status(var msg, _) when msg.StartsWith(
@@ -371,13 +431,23 @@ public sealed class Orchestrator(
                         break;
 
                     case AgentEvent.Status(var msg, _):
-                        display.History.AppendLine(msg, Display.HistoryColor.Dim);
+                        if (!_suppressTurnOutput)
+                            display.History.AppendLine(msg, Display.HistoryColor.Dim);
                         break;
 
                     case AgentEvent.Error(var msg):
+                        // Always visible: a real failure must not be hidden by an
+                        // interrupt. It does not clear suppression, so late output
+                        // from the abandoned turn stays hidden.
                         logger.LogError("Agent error: {Msg}", msg);
                         display.History.AppendLine($"⚠ {msg}");
                         break;
+
+                    default:
+                        // A new AgentEvent case must be handled here; CS8509 does not
+                        // protect switch statements, so this arm fails loudly instead
+                        // of dropping the event silently.
+                        throw new UnreachableException($"Unhandled agent event: {evt.GetType().Name}");
                 }
             }
         }
@@ -386,6 +456,7 @@ public sealed class Orchestrator(
         }
         finally
         {
+            _suppressTurnOutput = false;
             _inputQueue.Stop();
             if (!ct.IsCancellationRequested)
             {
@@ -394,6 +465,20 @@ public sealed class Orchestrator(
                 lifetime.Cancel();
             }
         }
+    }
+
+    /// <summary>Clears the pending quit arm; every turn lifecycle event calls this.</summary>
+    private void ClearEscalation() => Interlocked.Exchange(ref _escalationAt, -1);
+
+    /// <summary>
+    /// Resets the per-turn key state: a turn ending clears the quit arm and stops
+    /// hiding the abandoned turn's output. Every terminal/ready event uses this so
+    /// neither half can be forgotten.
+    /// </summary>
+    private void EndTurnLifecycle()
+    {
+        ClearEscalation();
+        _suppressTurnOutput = false;
     }
 
     // ── Transcription loop ─────────────────────────────────────────

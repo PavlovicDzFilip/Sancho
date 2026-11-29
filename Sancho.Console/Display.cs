@@ -109,7 +109,7 @@ public sealed class Display : IDisposable
     /// On Unix this uses the terminal-side ANSI save (<c>ESC 7</c>) instead of
     /// <see cref="System.Console.GetCursorPosition"/>: the API version issues
     /// a cursor-position query (<c>ESC[6n</c>) and reads the reply from stdin,
-    /// which races with the keyTask's <see cref="System.Console.ReadKey"/>
+    /// which races with <c>KeyboardInput</c>'s <see cref="System.Console.ReadKey"/>
     /// raw-mode reader and intermittently hangs the status draw.
     /// </summary>
     internal static (int Left, int Top) SaveCursorPosition()

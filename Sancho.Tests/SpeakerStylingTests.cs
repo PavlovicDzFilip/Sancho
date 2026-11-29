@@ -123,6 +123,7 @@ public class SpeakerStylingTests
         public List<string> Sent { get; } = [];
 
         public override bool ContinueSession => false;
+        public override bool Interrupt() => false;
         public override void Send(string sentence) => Sent.Add(sentence);
         public override void VerifyAvailable() { }
         public override IReadOnlyList<SessionSummary> ListSessions(string targetDirectory) => [];

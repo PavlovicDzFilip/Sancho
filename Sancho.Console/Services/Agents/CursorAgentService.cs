@@ -26,6 +26,7 @@ public sealed class CursorAgentService : AgentService
 
     private string? _sessionId;
     private int _ready;
+    private CancellationTokenSource? _activeTurn;
     private readonly AgentLaunchOptions _launchOptions;
 
     public CursorAgentService(string? resumeSessionId, ILogger<CursorAgentService> logger, AgentLaunchOptions? launchOptions = null)
@@ -39,6 +40,32 @@ public sealed class CursorAgentService : AgentService
 
     /// <inheritdoc />
     public override bool ContinueSession => _resumeSessionId is not null;
+
+    /// <inheritdoc />
+    public override bool Interrupt()
+    {
+        var turn = Volatile.Read(ref _activeTurn);
+        if (turn is null)
+            return false;
+        try
+        {
+            // Cancel off the key thread: Cancel() runs the process-tree kill callback inline.
+            // A faulted kill callback must not vanish with the discarded task.
+            _ = turn.CancelAsync().ContinueWith(
+                task => _logger.LogWarning(task.Exception, "Interrupting the in-flight cursor-agent turn failed."),
+                TaskContinuationOptions.OnlyOnFaulted);
+            return true;
+        }
+        catch (ObjectDisposedException)
+        {
+            return false; // the turn ended between the read and the cancel
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not interrupt the in-flight cursor-agent turn.");
+            return false;
+        }
+    }
 
     /// <inheritdoc />
     public override void Send(string sentence)
@@ -322,10 +349,28 @@ public sealed class CursorAgentService : AgentService
             {
                 Interlocked.Exchange(ref _ready, 0);
                 turnActive = true;
-                writer.TryWrite(AgentEvent.TurnStart.Instance);
-                await RunTurnAsync(writer, sentence, ct);
-                writer.TryWrite(AgentEvent.TurnComplete.Instance);
-                turnActive = false;
+                var turnCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                Interlocked.Exchange(ref _activeTurn, turnCts);
+                var interrupted = false;
+                try
+                {
+                    writer.TryWrite(AgentEvent.TurnStart.Instance);
+                    await RunTurnAsync(writer, sentence, turnCts.Token);
+                    writer.TryWrite(AgentEvent.TurnComplete.Instance);
+                    turnActive = false;
+                }
+                catch (OperationCanceledException) when (turnCts.IsCancellationRequested && !ct.IsCancellationRequested)
+                {
+                    interrupted = true;
+                    turnActive = false;
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _activeTurn, null);
+                    turnCts.Dispose();
+                }
+
+                if (interrupted) writer.TryWrite(AgentEvent.TurnInterrupted.Instance);
                 Interlocked.Exchange(ref _ready, 1);
                 writer.TryWrite(AgentEvent.Ready.Instance);
             }
@@ -341,6 +386,7 @@ public sealed class CursorAgentService : AgentService
         }
         finally
         {
+            Interlocked.Exchange(ref _activeTurn, null);
             Interlocked.Exchange(ref _ready, 0);
             _input.Writer.TryComplete();
             writer.TryComplete();
@@ -401,11 +447,14 @@ public sealed class CursorAgentService : AgentService
                 await process.WaitForExitAsync(ct);
                 await stderrTask;
 
-                if (process.ExitCode != 0 && !ct.IsCancellationRequested)
+                // A cancellation is always classified as an interrupted turn,
+                // even if the process exited in the same instant.
+                ct.ThrowIfCancellationRequested();
+                if (process.ExitCode != 0)
                     writer.TryWrite(new AgentEvent.Error($"{Executable} exited with code {process.ExitCode}"));
-                else if (!state.Terminal && !ct.IsCancellationRequested)
+                else if (!state.Terminal)
                     writer.TryWrite(new AgentEvent.Error("Cursor ended without a terminal result."));
-                else if (state.SuccessfulTerminal && _sessionId is null && !ct.IsCancellationRequested)
+                else if (state.SuccessfulTerminal && _sessionId is null)
                     throw new InvalidOperationException("Cursor did not return a session ID; refusing to start the next turn in a new conversation.");
         }
         finally

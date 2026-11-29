@@ -126,7 +126,7 @@ public sealed class Orchestrator(
     public async Task RunAsync(CancellationToken ct)
     {
         var keysAvailable = !System.Console.IsInputRedirected;
-        var audioSource = audioSourceFactory.Create();
+        var audioSource = audioSourceFactory.Create(_mute);
         using var audioSourceOwnership = audioSource as IDisposable;
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -199,12 +199,11 @@ public sealed class Orchestrator(
 
         // Resolve both sources and finish setup before starting either capture.
         // Missing loopback support must not leave an already-running microphone.
-        // Both adapters are plain capture: the mic writer applies the mute gate
-        // and then the level meter at the publish boundary, so the meter sees the
-        // gated stream; the loopback writer only meters.
+        // The factory wraps the mic source in the mute decorator; metering stays
+        // at the publish boundary, so the meter sees the gated stream. The
+        // loopback source is not wrapped and only meters.
         var captureTask = audioSource.CaptureAsync(
-            new MuteGatedWriter(new LevelTrackedWriter(channel.Writer, micMonitor), _mute),
-            captureCts.Token);
+            new LevelTrackedWriter(channel.Writer, micMonitor), captureCts.Token);
         var loopbackTask = loopback is null
             ? null
             : loopback.CaptureAsync(

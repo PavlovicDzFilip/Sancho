@@ -83,6 +83,18 @@ A responsibility lives with the component that changes for its own reason and no
 4. **Ownership** — does it manage another component's lifetime, ordering or resources? The composition root owns that, not a leaf or wrapper.
 5. **Dependency direction** — does it make a lower or leaf component depend on policy, infrastructure or another layer? Then it is in the wrong layer.
 
+**The scan — do this first, on the diff, before any other reasoning:**
+
+1. Read the **added** lines only. For each, note the collaborator type, constructor parameter, field, or method call it introduces.
+2. Group equivalent additions. If the same new collaborator/parameter/call appears in **two or more changed files**, name those files.
+3. If those files play the same role — implement one interface, or are products of one factory — that is a finding. State the repeated item and the files.
+4. Do **not** clear the finding because:
+   - the members differ elsewhere (the comparison is of the *new* behavior, not the whole file);
+   - the plan specified it (if the plan is the source, the finding is against the plan);
+   - a proposed remedy would be wrong (a shared helper may be the wrong fix; a wrapper at the boundary is the usual one — the remedy is a separate question).
+
+Record the scan in the review: the repeated items and files, or "none". This is a reading of the diff, not a call-graph analysis.
+
 Severity: **blocker** when the plan or diff introduces it; **should-fix** when it is pre-existing and the change does not make it worse. Remedy: move the responsibility to the component that owns it — a boundary wrapper, the composition root, or the correct layer.
 
 ## Brooks-lint lens

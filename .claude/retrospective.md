@@ -74,3 +74,19 @@ edited, and the change is made through that agent's owner like any other edit.
 - **Targets:** architect (applied); reviewer (applied).
 - **Evidence:** n=1 observation (F4); 5/5 rule-wordings caught it.
 - **Status:** approved (architect + reviewer).
+
+### R-5 — a coordinator accumulated mechanism; no rule caught the growth
+- **Observed:** F3 and F4 added raw key handling (Ctrl+C, F2) to
+  `Orchestrator.HandleKey`. F3's plan review even recorded "Orchestrator breadth —
+  held". The user wants key handling in a separate class: the coordinator should
+  handle commands, not know how they arrive.
+- **Why:** the placement rules fire on new components and cross-file duplication;
+  nothing checked a class's *total* responsibility, and "follow existing patterns"
+  defended the growth.
+- **Proposal:** add "no class growth by accident" (state the one-sentence
+  responsibility; a new kind is a split even if pre-existing) and "mechanism vs
+  policy" (coordinators consume semantic commands; adapters own `ConsoleKey`/
+  `ReadKey`/I/O) to the architect and reviewer (applied 2026-11-29).
+- **Targets:** architect (applied); reviewer (applied).
+- **Evidence:** n=2 observations (F3, F4).
+- **Status:** approved (architect + reviewer).

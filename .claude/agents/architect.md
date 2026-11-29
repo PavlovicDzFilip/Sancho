@@ -81,7 +81,7 @@ For every behaviour, decide where it belongs before choosing components. A respo
 4. **Ownership** — does it manage another component's lifetime, ordering or resources? The composition root owns that, not a leaf or wrapper.
 5. **Dependency direction** — does it make a lower or leaf component depend on policy, infrastructure or another layer? Then it is in the wrong layer.
 
-State in the plan which component owns each such responsibility, or why it is genuinely intrinsic to every member. Before finalising, list each family the plan touches — interfaces with several implementations, closed sets, factory products — and name the single owner of any concern they share; do not distribute it across the members. Do not leave the placement for the engineer to invent.
+State in the plan which component owns each such responsibility, or why it is genuinely intrinsic to every member. Before finalising, scan the components table: if the same new collaborator, parameter or call appears in more than one component that plays the same role (members of one interface, products of one factory), that is a finding — the plan being the source does not exempt it. Name the single owner of the shared concern; do not distribute it across the members. Do not leave the placement for the engineer to invent.
 
 ## Rules
 

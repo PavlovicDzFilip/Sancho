@@ -83,6 +83,12 @@ A responsibility lives with the component that changes for its own reason and no
 4. **Ownership** — does it manage another component's lifetime, ordering or resources? The composition root owns that, not a leaf or wrapper.
 5. **Dependency direction** — does it make a lower or leaf component depend on policy, infrastructure or another layer? Then it is in the wrong layer.
 
+**Do this mechanically — reasoning abstractly is not enough:**
+
+- List every family the change touches: each interface with more than one implementation, each closed set, each factory's products, each sibling handler.
+- For each family, name the members the diff changed and compare what changed in each. The same addition — a call, collaborator, field, guard or line — in multiple members is a finding unless the members genuinely differ.
+- Record the families you checked in the review, so the check leaves evidence rather than intent.
+
 Severity: **blocker** when the plan or diff introduces it; **should-fix** when it is pre-existing and the change does not make it worse. Remedy: move the responsibility to the component that owns it — a boundary wrapper, the composition root, or the correct layer.
 
 ## Brooks-lint lens

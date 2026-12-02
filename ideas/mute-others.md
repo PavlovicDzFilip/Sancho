@@ -26,11 +26,11 @@ the **Others** stream only, available in `--meeting` mode.
   listed in the legend).
 
 ## Considerations
-- Open question: when Others is muted, should capture of the system output
-  stop, or should capture continue and only delivery of its transcriptions be
-  suppressed? Stopping capture may be simpler and cheaper; gating delivery may
-  let the stream resume more quickly. This should be decided before
-  implementation.
+- Mute policy (user guidance, 2026-12-02): stopping capture of the system
+  output is the preferred meaning of muted **if** capture can be restarted
+  quickly when F3 is pressed again. If restarting is slow, keep capturing and
+  suppress delivery of the Others transcriptions instead. Measure the restart
+  latency before choosing; prefer stopping capture when resume is fast.
 - The Me/Others labelling and the microphone mute shortcut already exist, so
   this is an extension of the existing meeting-mode controls rather than a new
   mode.

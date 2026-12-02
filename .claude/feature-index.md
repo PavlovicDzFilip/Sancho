@@ -35,6 +35,49 @@ with silero VAD; no network and no OpenAI backend. Model size is selectable
 **Why it is there:** Sancho is meant to be fully offline — audio and text never leave
 the machine.
 
+### runtime-instance-management — planned
+**What it does now:** Not built. Intended: with focus on the sidebar, Up/Down move
+the highlight and Enter selects an instance; Delete removes the selected instance
+and its saved entry; a Ctrl+key adds a new one. Rename is under consideration.
+**Why it is there:** F7 gives a fixed set of instances defined at launch; the user
+wants basic management of that list from the sidebar without restarting. Idea
+recorded in `docs/feature/instance-management/idea.md`.
+
+### audio-device-recovery — planned
+**What it does now:** Not built. Today a disconnected or powered-off microphone stops
+capture: NAudio logs "Recording stopped with error" and the stream completes, with no
+automatic retry or device switch.
+**Why it is there:** Bluetooth headphones power off on their own, so Sancho can go
+deaf mid-session; the user wants the drop handled deliberately and capture resumed.
+Idea recorded in `docs/feature/audio-device-recovery/idea.md`.
+
+### spoken-agent-replies — planned
+**What it does now:** Not built. Agent replies are text only.
+**Why it is there:** The user wants the agent's replies read aloud through the
+headphones, so they can step away and listen. Idea recorded in
+`docs/feature/spoken-agent-replies/idea.md`.
+
+### utterance-batching — planned (next)
+**What it does now:** Not built. Each completed utterance is sent to the agent
+immediately, so a user who keeps talking gets an answer to the first part.
+**Why it is there:** The user wants the agent to wait until they have finished
+speaking, then send all utterances as one message and respond once. Idea recorded in
+`docs/feature/utterance-batching/idea.md`.
+
+### supervisor-worker-turns — planned
+**What it does now:** Not built. One agent session handles one turn at a time; input
+queues while the agent works, and only Ctrl+C interrupts.
+**Why it is there:** The user wants to keep talking and get quick answers while longer
+work runs in the background, then receive the results. Idea recorded in
+`docs/feature/supervisor-worker-turns/idea.md`.
+
+### image-attachments — planned
+**What it does now:** Not built. The agent receives text only; images cannot be
+attached.
+**Why it is there:** The user wants to paste images into the chat and have the agent
+see them, with a path fallback for backends without native image support. Idea
+recorded in `docs/feature/image-attachments/idea.md`.
+
 ## Conflicts
 
 Cross-feature conflicts that needed a decision, so the next request does not relitigate

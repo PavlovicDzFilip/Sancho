@@ -327,6 +327,8 @@ public class InterruptTurnTests
         {
             [typeof(InputCommand.ToggleMute)] = new InputCommand.ToggleMute(),
             [typeof(InputCommand.InterruptOrQuit)] = new InputCommand.InterruptOrQuit(),
+            [typeof(InputCommand.Scroll)] = new InputCommand.Scroll(
+                ScrollTarget.Chat, ScrollUnit.Line, ScrollDirection.Older),
             [typeof(InputCommand.Ignore)] = new InputCommand.Ignore(),
         };
 

@@ -117,7 +117,6 @@ public sealed class Orchestrator(
 
     public async Task RunAsync(CancellationToken ct)
     {
-        display.Start();
         var audioSource = audioSourceFactory.Create(_mute);
         using var audioSourceOwnership = audioSource as IDisposable;
 
@@ -149,6 +148,14 @@ public sealed class Orchestrator(
         }
         using var loopbackOwnership = loopback as IDisposable;
 
+        // The workspace starts after source creation so the interactive
+        // microphone picker paints in the normal terminal, never inside the
+        // alternate screen. Its help lists only the controls and flags this
+        // run actually has.
+        display.Start(WorkspaceHelp.Compose(cliArgs, _keyboard.IsAvailable));
+
+        // Control hints live in the help panel now; the banner keeps only
+        // mode-specific content.
         if (NotesMode)
         {
             var notesPath = Path.Combine(cliArgs.ResolveWorkingDirectory(),
@@ -156,23 +163,14 @@ public sealed class Orchestrator(
             _notes = new StreamWriter(notesPath, append: true, Encoding.UTF8) { AutoFlush = true };
             display.History.AppendLine(
                 $"📝 Transcribing to {Path.GetFileName(notesPath)} — the assistant is not involved.");
-            display.History.AppendLine("   Speak naturally. Press CTRL + C twice to stop.");
         }
         else
         {
             display.History.AppendLine("🎤 Live transcription + assistant started.");
-            display.History.AppendLine("   Flags: --continue / -c   pick a previous session to resume");
-            display.History.AppendLine(
-                "   Speak naturally. CTRL + C interrupts a running reply; press again within 2 s to quit.");
         }
 
         if (MeetingMode)
             display.History.AppendLine("🎤 Me + 🔊 Others — meeting mode, lines labeled Me/Others.");
-
-        // The gesture is only usable with a console to read keys from; a
-        // redirected run has no mute and should not advertise one.
-        if (_keyboard.IsAvailable)
-            display.History.AppendLine("   Press F2 to mute or unmute the microphone.", Display.HistoryColor.Dim);
 
         if (agentService is { ContinueSession: true })
             PrintContinuedSession();
@@ -258,10 +256,14 @@ public sealed class Orchestrator(
             _notes?.Dispose();
         }
 
-        display.History.AppendLine("✅ Done.");
+        display.Complete();
     }
 
-    private void PrintContinuedSession()
+    /// <summary>
+    /// Prints the resumed session's prior messages into chat in order before
+    /// live content. Internal so the display contract can prove the ordering.
+    /// </summary>
+    internal void PrintContinuedSession()
     {
         // Show the full previous session, in order, untruncated.
         var messages = agentService!.GetSessionMessages();
@@ -311,6 +313,10 @@ public sealed class Orchestrator(
                 }
 
                 HandleInterruptRequest(now);
+                return true;
+
+            case InputCommand.Scroll scroll:
+                display.Scroll(scroll.Target, scroll.Unit, scroll.Direction);
                 return true;
 
             case InputCommand.Ignore:
@@ -529,6 +535,12 @@ public sealed class Orchestrator(
                         else
                         {
                             _inputQueue.Add(sentence, completed.FromMic);
+                            // Plain output prints each utterance once, at
+                            // capture; TryFlushBuffer suppresses its batch echo
+                            // on that path.
+                            if (display.IsPlain)
+                                display.History.AppendLine(
+                                    $"💬 {sentence}", SpeakerColor(completed.FromMic, MeetingMode));
                             TryFlushBuffer();
                         }
                     }
@@ -657,7 +669,13 @@ public sealed class Orchestrator(
         var suffix = MicStatusSuffix(muted);
         if (MeetingMode)
             suffix += $"   others: {LevelMeter(_othersMonitor.Level)}";
-        display.Transcript.SetStatus(_statusBase + suffix, _statusColor);
+
+        // The redirected stream never emits the live meter; only the muted
+        // indicator is part of its status text, and it prints when it changes.
+        var plain = _statusBase + (muted
+            ? MeetingMode ? "   me: 🔇 muted" : "   mic: 🔇 muted"
+            : "");
+        display.Transcript.SetStatus(_statusBase + suffix, plain, _statusColor);
     }
 
     /// <summary>
@@ -736,12 +754,16 @@ public sealed class Orchestrator(
             var batch = _inputQueue.TrySend(agentService!.Send);
             if (batch is null) return;
             // Colourise the whole batch only when meeting mode is on and the
-            // output is a real console; redirected history stays colour-free.
-            var colorize = MeetingMode && !Display.IsOutputRedirected;
-            foreach (var line in batch)
-                display.History.AppendLine(
-                    $"💬 {line.Text}",
-                    SpeakerColor(line.FromMic, colorize));
+            // output is a real console; the plain path already printed each
+            // utterance at capture, so it must not echo the batch again.
+            var colorize = MeetingMode && !display.IsPlain;
+            if (!display.IsPlain)
+            {
+                foreach (var line in batch)
+                    display.History.AppendLine(
+                        $"💬 {line.Text}",
+                        SpeakerColor(line.FromMic, colorize));
+            }
             UpdateTranscript();
         }
         catch (InvalidOperationException ex)

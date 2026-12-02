@@ -18,7 +18,7 @@ public class AgentStatusDisplayTests
     [Theory]
     [InlineData(AgentStatusKind.Stderr)]
     [InlineData(AgentStatusKind.Info)]
-    public async Task DiagnosticsAreDimWhileAssistantTextKeepsItsOwnColor(AgentStatusKind kind)
+    public async Task DiagnosticsAndAssistantTextPrintOnceWithoutAnsiInPlainMode(AgentStatusKind kind)
     {
         const string diagnostic = "ERROR rmcp::transport::worker: worker quit with fatal: Transport channel closed";
         var original = System.Console.Out;
@@ -33,8 +33,10 @@ public class AgentStatusDisplayTests
             await (Task)consume.Invoke(orchestrator, [Events(lifetime, TestContext.Current.CancellationToken), lifetime])!;
         }
         finally { System.Console.SetOut(original); }
-        Assert.Contains(Display.FormatLine(diagnostic, Display.HistoryColor.Dim), output.ToString());
-        Assert.Contains(Display.FormatLine("Hey! I'm here and listening.", Display.HistoryColor.Claude), output.ToString());
+        var text = output.ToString();
+        Assert.Equal(1, Count(text, diagnostic));
+        Assert.Equal(1, Count(text, "Hey! I'm here and listening."));
+        Assert.DoesNotContain("\e[", text);
 
         async IAsyncEnumerable<AgentEvent> Events(CancellationTokenSource source, [EnumeratorCancellation] CancellationToken ct = default)
         {
@@ -42,5 +44,18 @@ public class AgentStatusDisplayTests
             yield return new AgentEvent.AssistantText("Hey! I'm here and listening.");
             await source.CancelAsync();
         }
+    }
+
+    private static int Count(string text, string needle)
+    {
+        var count = 0;
+        var index = 0;
+        while ((index = text.IndexOf(needle, index, StringComparison.Ordinal)) >= 0)
+        {
+            count++;
+            index += needle.Length;
+        }
+
+        return count;
     }
 }

@@ -1,9 +1,11 @@
+using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Logging.Abstractions;
 using Sancho.Console;
 using Sancho.Console.Agents;
 using Sancho.Console.Audio;
 using Sancho.Console.Cli;
 using Sancho.Console.Orchestration;
+using Sancho.Console.Transcription;
 using Xunit;
 
 namespace Sancho.Tests;
@@ -48,10 +50,10 @@ public class SpeakerStylingTests
     }
 
     [Fact]
-    public void RedirectedQueuedLinesHaveNoAnsi()
+    public void RedirectedTranscriptUpdatesPrintNoQueuedOrLiveLines()
     {
-        Assert.True(Display.IsOutputRedirected, "the test host must redirect stdout");
         var display = new Display();
+        Assert.True(display.IsPlain, "the test host must redirect stdout");
         var original = System.Console.Out;
         using var output = new StringWriter();
         try
@@ -62,30 +64,29 @@ public class SpeakerStylingTests
                     new Display.TranscriptLine("Me: hi", Display.HistoryColor.Me),
                     new Display.TranscriptLine("Others: yo", Display.HistoryColor.Others),
                 ],
-                currentDelta: null);
+                currentDelta: "partial words");
         }
         finally
         {
             System.Console.SetOut(original);
         }
 
-        var text = output.ToString();
-        Assert.Contains("  ⏳ Me: hi", text);
-        Assert.Contains("  ⏳ Others: yo", text);
-        Assert.DoesNotContain("\e[", text);
+        // ⏳ and ▶ are interactive-only; the plain stream prints neither.
+        Assert.Equal("", output.ToString());
     }
 
     [Fact]
     public void RedirectedHistoryKeepsSpeakerColoursOut()
     {
-        Assert.True(Display.IsOutputRedirected, "the test host must redirect stdout");
+        var display = new Display();
+        Assert.True(display.IsPlain, "the test host must redirect stdout");
         var agent = new CapturingAgent();
         var orchestrator = new Orchestrator(
             audioSourceFactory: null!,
             transcriptionService: null!,
             cliArgs: CliArgs.Parse(["--meeting"]),
             agentService: agent,
-            display: new Display(),
+            display: display,
             micMonitor: new AudioLevelMonitor(),
             logger: NullLogger<Orchestrator>.Instance);
 
@@ -110,12 +111,71 @@ public class SpeakerStylingTests
     }
 
     [Fact]
+    public async Task CompletedUtterancePrintsOnceAtCapture()
+    {
+        var display = new Display();
+        var orchestrator = new Orchestrator(
+            audioSourceFactory: null!,
+            transcriptionService: null!,
+            cliArgs: CliArgs.Parse([]),
+            agentService: new CapturingAgent(),
+            display: display,
+            micMonitor: new AudioLevelMonitor(),
+            logger: NullLogger<Orchestrator>.Instance);
+
+        var original = System.Console.Out;
+        using var output = new StringWriter();
+        try
+        {
+            System.Console.SetOut(output);
+            using var lifetime = new CancellationTokenSource();
+            await orchestrator.ConsumeTranscriptionEvents(
+                Scripted([new TranscriptionEvent.Completed("hello")],
+                    TestContext.Current.CancellationToken), lifetime,
+                TestContext.Current.CancellationToken);
+        }
+        finally
+        {
+            System.Console.SetOut(original);
+        }
+
+        var text = output.ToString();
+        Assert.Equal(1, Count(text, "💬 hello"));
+        Assert.DoesNotContain("\e[", text);
+    }
+
+    [Fact]
     public void SpeakerColorMapsMeAndOthers()
     {
         Assert.Same(Display.HistoryColor.Me, Orchestrator.SpeakerColor(true, meeting: true));
         Assert.Same(Display.HistoryColor.Others, Orchestrator.SpeakerColor(false, meeting: true));
         Assert.Null(Orchestrator.SpeakerColor(true, meeting: false));
         Assert.Null(Orchestrator.SpeakerColor(false, meeting: false));
+    }
+
+    private static async IAsyncEnumerable<TranscriptionEvent> Scripted(
+        TranscriptionEvent[] events, [EnumeratorCancellation] CancellationToken ct = default)
+    {
+        foreach (var evt in events)
+        {
+            ct.ThrowIfCancellationRequested();
+            yield return evt;
+        }
+
+        await Task.CompletedTask;
+    }
+
+    private static int Count(string text, string needle)
+    {
+        var count = 0;
+        var index = 0;
+        while ((index = text.IndexOf(needle, index, StringComparison.Ordinal)) >= 0)
+        {
+            count++;
+            index += needle.Length;
+        }
+
+        return count;
     }
 
     private sealed class CapturingAgent : AgentService

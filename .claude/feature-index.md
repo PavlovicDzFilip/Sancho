@@ -35,6 +35,17 @@ with silero VAD; no network and no OpenAI backend. Model size is selectable
 **Why it is there:** Sancho is meant to be fully offline — audio and text never leave
 the machine.
 
+### spectre-workspace — active
+**What it does now:** Intended: the interactive terminal is a Spectre.Console workspace
+with a full-height left help/controls panel (about 1/4 width, showing the flags and
+working keys), a scrollable chat history taking most of the remaining width, and the
+queued-message panel beneath it (about 3 lines, growing as messages queue; or a fixed
+~5-line scrollable fallback). Meters/status and an optional reserved input row are still
+open. Redirected output stays a plain line stream.
+**Why it is there:** The hand-rolled single-column display has no persistent help, no
+separated queue and no way to reread earlier chat once the full screen is taken over; the
+user chose Spectre Panels and discarded the earlier two-pane implementation.
+
 ## Conflicts
 
 Cross-feature conflicts that needed a decision, so the next request does not relitigate

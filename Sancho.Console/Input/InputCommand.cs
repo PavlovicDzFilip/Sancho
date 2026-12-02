@@ -1,5 +1,25 @@
 namespace Sancho.Console.Input;
 
+/// <summary>Which pane a scroll intent targets.</summary>
+public enum ScrollTarget
+{
+    /// <summary>The chat history pane.</summary>
+    Chat,
+
+    /// <summary>The queued-message pane.</summary>
+    Queue,
+}
+
+/// <summary>How far one scroll intent moves.</summary>
+public enum ScrollUnit
+{
+    /// <summary>One row.</summary>
+    Line,
+
+    /// <summary>One viewport, minus the overlap row.</summary>
+    Page,
+}
+
 /// <summary>
 /// One semantic input intent the <see cref="Orchestration.Orchestrator"/> can
 /// act on. <see cref="KeyBindings"/> is the only producer; the Orchestrator
@@ -7,6 +27,9 @@ namespace Sancho.Console.Input;
 /// </summary>
 public abstract record InputCommand
 {
+    /// <summary>Scroll one pane by a line or a page, toward older or newer rows.</summary>
+    public sealed record Scroll(ScrollTarget Target, ScrollUnit Unit, ScrollDirection Direction) : InputCommand;
+
     /// <summary>Toggle microphone mute.</summary>
     public sealed record ToggleMute : InputCommand;
 

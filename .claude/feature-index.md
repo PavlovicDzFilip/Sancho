@@ -46,6 +46,24 @@ open. Redirected output stays a plain line stream.
 separated queue and no way to reread earlier chat once the full screen is taken over; the
 user chose Spectre Panels and discarded the earlier two-pane implementation.
 
+### chat-scroll-indicator — shipped
+**What it does now:** When chat history extends beyond the visible pane, the pinned
+status row shows a dim right-aligned cue: `▲ more above` when older lines are hidden
+above, `▼ more below` when newer lines are hidden below (both when mid-history).
+Absent when the chat is empty or fits. Updates on every scroll and repaint.
+**Why it is there:** Users rereading history could not tell that earlier lines existed
+above or how to return to the newest after scrolling up. Extends spectre-workspace;
+implemented in `ScrollViewport` (hidden-row facts) and `WorkspaceView` (one-row cue).
+
+### scroll-render-cache — active
+**What it does now:** Intended: the workspace keeps chat and queue rows pre-folded to
+the pane width; scrolling, mute and status-only repaints only window over them. Folding
+recomputes on a width change and incrementally for appended lines, keeping today's
+output. Scroll cost is independent of chat history length.
+**Why it is there:** Every scroll repaint re-folded the whole 2000-line chat on the
+keyboard thread (~548 ms at capacity), so scrolling stalled and worsened with session
+length. Extends spectre-workspace; must preserve chat-scroll-indicator's row totals.
+
 ## Conflicts
 
 Cross-feature conflicts that needed a decision, so the next request does not relitigate

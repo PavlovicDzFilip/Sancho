@@ -334,7 +334,7 @@ public sealed class Display : IDisposable
     private void WriteRaw(string text) => _output.Write(text);
 
     private static bool IsTerminalIo(Exception ex)
-        => ex is IOException or ObjectDisposedException or NotSupportedException or PlatformNotSupportedException;
+        => ex is IOException or ObjectDisposedException or NotSupportedException;
 
     private static (int Width, int Height) ProductionSize()
     {

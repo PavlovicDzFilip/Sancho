@@ -110,6 +110,11 @@ internal sealed class QueueFoldCache
             }
         }
 
-        return _delta == delta && _hint == hint && _hintAnsi == hintAnsi;
+        // The hint only renders when the queue is empty and there is no live
+        // delta, so a hint/ansi transition in any other state cannot change the
+        // rows and must not force a re-fold.
+        var hintAffectsRows = queue.Count == 0 && string.IsNullOrEmpty(delta);
+        return _delta == delta
+            && (!hintAffectsRows || (_hint == hint && _hintAnsi == hintAnsi));
     }
 }

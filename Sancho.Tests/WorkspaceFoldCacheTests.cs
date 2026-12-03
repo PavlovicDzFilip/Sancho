@@ -57,6 +57,33 @@ public class WorkspaceFoldCacheTests
         WorkspaceState state, int width = Width, int height = Height, bool ansi = false)
         => WorkspaceView.Render(state, width, height, ansi);
 
+    /// <summary>The chat panel's interior, right of the sidebar, found by its bottom-left corner.</summary>
+    private static IReadOnlyList<string> ChatContentRows(IReadOnlyList<string> frame)
+    {
+        var column = Width / 4;
+        var bottom = frame.Count;
+        for (var i = 1; i < frame.Count; i++)
+        {
+            if (frame[i][column] is '└' or '╰')
+            {
+                bottom = i;
+                break;
+            }
+        }
+
+        return frame.Skip(1).Take(bottom - 1).Select(RightRegion).ToArray();
+    }
+
+    /// <summary>The queue panel's rows, which sit at the bottom of the frame.</summary>
+    private static IReadOnlyList<string> QueueRegionRows(
+        IReadOnlyList<string> frame, int queueContentRows)
+        => frame
+            .Skip(frame.Count - (queueContentRows + 2))
+            .Select(RightRegion)
+            .ToArray();
+
+    private static string RightRegion(string row) => row[(Width / 4)..];
+
     [Fact]
     public void ScrollRepaintReusesFoldedRows()
     {
@@ -132,16 +159,33 @@ public class WorkspaceFoldCacheTests
         var cache = new ChatFoldCache();
         var viewport = new ScrollViewport();
         var chat = Chat(100);
+        var queue = new[] { new StyledLine("q0"), new StyledLine("q1") };
 
-        Render(State(chat: chat, status: "status", chatViewport: viewport, chatFold: cache), 80, 24);
+        var shorter = Render(
+            State(chat: chat, queue: queue, status: "status", chatViewport: viewport, chatFold: cache),
+            80, 24);
         var folded = cache.LinesFolded;
 
         var taller = Render(
-            State(chat: chat, status: "status", chatViewport: viewport, chatFold: cache), 80, 25);
+            State(chat: chat, queue: queue, status: "status", chatViewport: viewport, chatFold: cache),
+            80, 25);
 
         Assert.Equal(folded, cache.LinesFolded);
         Assert.Equal(25, taller.Count);
-        Assert.Contains(taller, row => row.Contains("chat-99"));
+
+        // Only the visible window height changes: rows shared with the shorter
+        // frame are byte-identical, aligned at the newest (bottom) row.
+        var shortChat = ChatContentRows(shorter);
+        var tallChat = ChatContentRows(taller);
+        var shared = Math.Min(shortChat.Count, tallChat.Count);
+        Assert.Equal(
+            shortChat.Skip(shortChat.Count - shared),
+            tallChat.Skip(tallChat.Count - shared));
+
+        var queueContent = WorkspaceView.QueueContentRows(24, queue.Length);
+        Assert.Equal(
+            QueueRegionRows(shorter, queueContent),
+            QueueRegionRows(taller, queueContent));
     }
 
     [Fact]
@@ -149,21 +193,27 @@ public class WorkspaceFoldCacheTests
     {
         var cache = new ChatFoldCache();
         var viewport = new ScrollViewport();
-        var chat = Chat(50);
+        var longLine = new StyledLine(string.Join(' ', Enumerable.Repeat("WXYZ", 60)));
+        var chat = Chat(20).Append(longLine).ToArray();
 
-        Render(State(chat: chat, status: "status", chatViewport: viewport, chatFold: cache), 120, 40);
-        Assert.Equal(50, cache.LinesFolded);
+        var wide = Render(
+            State(chat: chat, status: "status", chatViewport: viewport, chatFold: cache), 120, 40);
+        Assert.Equal(21, cache.LinesFolded);
+        var wideRows = wide.Count(row => row.Contains("WXYZ"));
+        Assert.True(wideRows > 0);
 
         var narrow = Render(
             State(chat: chat, status: "status", chatViewport: viewport, chatFold: cache), 80, 24);
 
-        Assert.Equal(100, cache.LinesFolded);
+        Assert.Equal(42, cache.LinesFolded);
         Assert.Equal(Height, narrow.Count);
         Assert.All(narrow, row => Assert.Equal(80, row.GetCellWidth()));
 
-        var longLine = new StyledLine(new string('w', 120));
+        // The same long line wraps into more display rows at the narrower width.
+        var narrowRows = narrow.Count(row => row.Contains("WXYZ"));
         Assert.True(
-            TextFold.FoldLine(longLine, 58).Count > TextFold.FoldLine(longLine, 88).Count);
+            narrowRows > wideRows,
+            $"the narrow width must wrap the long line into more rows ({narrowRows} vs {wideRows})");
     }
 
     [Fact]
@@ -468,7 +518,7 @@ public class WorkspaceFoldCacheTests
     }
 
     [Fact]
-    public void QueueDeltaSurvivesATooSmallFrame()
+    public void QueueArrivalSurvivesATooSmallFrame()
     {
         using var writer = new StringWriter();
         (int, int) size = (80, 24);

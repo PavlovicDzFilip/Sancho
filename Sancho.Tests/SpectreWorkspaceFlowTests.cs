@@ -135,6 +135,33 @@ public class SpectreWorkspaceFlowTests
     }
 
     [Fact]
+    public void EveryEraseMovesTheCursorToTheRowFirst()
+    {
+        using var writer = new StringWriter();
+        (int, int) size = (80, 24);
+        using var display = Interactive(writer, () => size);
+
+        display.Start(Help);
+        display.History.AppendLine("chat line");
+
+        var mark = writer.ToString().Length;
+        display.Transcript.SetStatus(
+            "transcription: connected", "transcription: connected", Display.HistoryColor.Ok);
+        var repaint = writer.ToString()[mark..];
+
+        var erases = 0;
+        for (var i = repaint.IndexOf("\e[K", StringComparison.Ordinal);
+             i >= 0;
+             i = repaint.IndexOf("\e[K", i + 1, StringComparison.Ordinal))
+        {
+            erases++;
+            Assert.Matches(@"\e\[\d+;1H\z", repaint[..i]);
+        }
+
+        Assert.True(erases > 0);
+    }
+
+    [Fact]
     public void CompleteRestoresScreenAndAnnouncesDoneOnce()
     {
         using var writer = new StringWriter();

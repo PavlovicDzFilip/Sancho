@@ -251,8 +251,8 @@ public sealed class Display : IDisposable
                 continue;
 
             WriteRaw($"\e[{i + 1};1H");
-            WriteRaw(rows[i]);
             WriteRaw("\e[K");
+            WriteRaw(rows[i]);
         }
     }
 

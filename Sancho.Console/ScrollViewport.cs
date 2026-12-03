@@ -31,6 +31,26 @@ internal sealed class ScrollViewport
     internal int ScrollFromBottom => _scrollFromBottom;
 
     /// <summary>
+    /// True when the window the next <see cref="Resolve{T}"/> will show does not
+    /// begin at the first row, so older rows lie off-screen above. Mirrors the
+    /// last <see cref="Sync"/>; read it after that call and before
+    /// <see cref="Resolve{T}"/> with the same height.
+    /// </summary>
+    internal bool HasOlderHidden
+        => _lastTotalRows > _lastViewportHeight
+            && _lastTotalRows - _lastViewportHeight - _scrollFromBottom > 0;
+
+    /// <summary>
+    /// True when the window the next <see cref="Resolve{T}"/> will show does not
+    /// end at the newest row, so newer rows lie off-screen below. Mirrors the
+    /// last <see cref="Sync"/>; read it after that call and before
+    /// <see cref="Resolve{T}"/> with the same height.
+    /// </summary>
+    internal bool HasNewerHidden
+        => _lastTotalRows > _lastViewportHeight
+            && _scrollFromBottom > 0;
+
+    /// <summary>
     /// Reconciles the offset with a new content size before a window resolve.
     /// <paramref name="appended"/> and <paramref name="trimmed"/> are the rows
     /// added at the end and dropped from the front since the previous resolve;

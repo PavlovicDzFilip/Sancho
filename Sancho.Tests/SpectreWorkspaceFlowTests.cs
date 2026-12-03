@@ -250,6 +250,143 @@ public class SpectreWorkspaceFlowTests
         Assert.Contains("third", text);
     }
 
+    [Fact]
+    public void ScrollRepaintsTheCueInTheSameFrame()
+    {
+        using var writer = new StringWriter();
+        (int, int) size = (80, 24);
+        using var display = Interactive(writer, () => size);
+
+        display.Start(Help);
+        for (var i = 0; i < 100; i++)
+            display.History.AppendLine($"chat-{i}");
+        display.Transcript.SetStatus(
+            "transcription: connected", "transcription: connected", Display.HistoryColor.Ok);
+
+        AssertCue(display.LastFrame, older: true, newer: false);
+
+        display.Scroll(ScrollTarget.Chat, ScrollUnit.Line, ScrollDirection.Older);
+        AssertCue(display.LastFrame, older: true, newer: true);
+
+        display.Scroll(ScrollTarget.Chat, ScrollUnit.Line, ScrollDirection.Newer);
+        AssertCue(display.LastFrame, older: true, newer: false);
+
+        for (var i = 0; i < 6; i++)
+            display.Scroll(ScrollTarget.Chat, ScrollUnit.Page, ScrollDirection.Older);
+        AssertCue(display.LastFrame, older: false, newer: true);
+    }
+
+    [Fact]
+    public void ChatRowsArrivingWhileScrolledUpKeepTheNewerCue()
+    {
+        using var writer = new StringWriter();
+        (int, int) size = (80, 24);
+        using var display = Interactive(writer, () => size);
+
+        display.Start(Help);
+        for (var i = 0; i < 100; i++)
+            display.History.AppendLine($"chat-{i}");
+        display.Transcript.SetStatus(
+            "transcription: connected", "transcription: connected", Display.HistoryColor.Ok);
+        for (var i = 0; i < 6; i++)
+            display.Scroll(ScrollTarget.Chat, ScrollUnit.Page, ScrollDirection.Older);
+        var before = display.LastFrame.ToArray();
+
+        display.History.AppendLine("arriving while scrolled up");
+        var after = display.LastFrame;
+
+        Assert.DoesNotContain(after, row => row.Contains("arriving while scrolled up"));
+        Assert.Contains(after, row => row.Contains("▼ more below"));
+        Assert.DoesNotContain(after, row => row.Contains("▲ more above"));
+
+        var statusIndex = after.ToList().FindIndex(row => row.Contains("transcription: connected"));
+        for (var i = 0; i < after.Count; i++)
+            if (i != statusIndex)
+                Assert.Equal(before[i], after[i]);
+    }
+
+    [Fact]
+    public void CuePresentStatusTickRewritesOnlyTheStatusRow()
+    {
+        using var writer = new StringWriter();
+        (int, int) size = (80, 24);
+        using var display = Interactive(writer, () => size);
+
+        display.Start(Help);
+        for (var i = 0; i < 100; i++)
+            display.History.AppendLine($"chat-{i}");
+        display.Transcript.SetStatus(
+            "transcription: connected   mic: [▁]", "transcription: connected", Display.HistoryColor.Ok);
+        var before = display.LastFrame.ToArray();
+
+        var mark = writer.ToString().Length;
+        display.Transcript.SetStatus(
+            "transcription: connected   mic: [▃]", "transcription: connected", Display.HistoryColor.Ok);
+        var after = display.LastFrame;
+        var tick = writer.ToString()[mark..];
+
+        Assert.DoesNotContain("\e[2J", tick);
+        var changed = before
+            .Select((row, index) => (row, index))
+            .Where(pair => pair.row != after[pair.index])
+            .ToList();
+        Assert.Single(changed);
+        Assert.Contains("transcription", changed[0].row);
+        Assert.Contains("▲ more above", changed[0].row);
+        Assert.Contains("▲ more above", tick);
+    }
+
+    [Fact]
+    public void QueueScrollLeavesTheChatCueAlone()
+    {
+        using var writer = new StringWriter();
+        (int, int) size = (80, 24);
+        using var display = Interactive(writer, () => size);
+
+        display.Start(Help);
+        for (var i = 0; i < 100; i++)
+            display.History.AppendLine($"chat-{i}");
+        display.Transcript.Set(
+            Enumerable.Range(0, 20).Select(i => new Display.TranscriptLine($"q{i}")).ToArray(),
+            currentDelta: null);
+        display.Transcript.SetStatus(
+            "transcription: connected", "transcription: connected", Display.HistoryColor.Ok);
+
+        var statusBefore = display.LastFrame.Single(row => row.Contains("transcription: connected"));
+        display.Scroll(ScrollTarget.Queue, ScrollUnit.Page, ScrollDirection.Older);
+        var statusAfter = display.LastFrame.Single(row => row.Contains("transcription: connected"));
+
+        Assert.Equal(statusBefore, statusAfter);
+        Assert.Contains("▲ more above", statusAfter);
+    }
+
+    [Fact]
+    public void PlainOutputNeverShowsTheCue()
+    {
+        using var writer = new StringWriter();
+        (int, int) size = (80, 24);
+        using var display = new Display(writer, () => size, OutputMode.Plain);
+
+        display.Start(Help);
+        for (var i = 0; i < 200; i++)
+            display.History.AppendLine($"chat-{i}");
+        display.Transcript.SetStatus(
+            "transcription: connected   mic: [▁]", "transcription: connected", Display.HistoryColor.Ok);
+
+        var text = writer.ToString();
+        Assert.DoesNotContain("▲", text);
+        Assert.DoesNotContain("▼", text);
+        Assert.DoesNotContain("more above", text);
+        Assert.DoesNotContain("more below", text);
+    }
+
+    private static void AssertCue(IReadOnlyList<string> frame, bool older, bool newer)
+    {
+        var status = frame.Single(row => row.Contains("transcription: connected"));
+        Assert.Equal(older, status.Contains("▲ more above", StringComparison.Ordinal));
+        Assert.Equal(newer, status.Contains("▼ more below", StringComparison.Ordinal));
+    }
+
     private static int Count(string text, string needle)
     {
         var count = 0;

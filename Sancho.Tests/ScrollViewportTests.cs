@@ -133,4 +133,106 @@ public class ScrollViewportTests
 
         Assert.Equal(anchored, Resolve(viewport, after, 10));
     }
+
+    [Fact]
+    public void FlagsAreFalseBeforeTheFirstSync()
+    {
+        var viewport = new ScrollViewport();
+
+        Assert.False(viewport.HasOlderHidden);
+        Assert.False(viewport.HasNewerHidden);
+    }
+
+    [Fact]
+    public void EmptyChatHidesNothing()
+    {
+        var viewport = new ScrollViewport();
+        viewport.Sync(0, 16, 0, 0);
+
+        Assert.False(viewport.HasOlderHidden);
+        Assert.False(viewport.HasNewerHidden);
+    }
+
+    [Fact]
+    public void ChatThatFitsHidesNothing()
+    {
+        var viewport = new ScrollViewport();
+        viewport.Sync(5, 16, 0, 0);
+
+        Assert.False(viewport.HasOlderHidden);
+        Assert.False(viewport.HasNewerHidden);
+    }
+
+    [Fact]
+    public void ExactFitHidesNothing()
+    {
+        var viewport = new ScrollViewport();
+        viewport.Sync(16, 16, 0, 0);
+        viewport.ScrollLine(ScrollDirection.Older);
+
+        Assert.False(viewport.HasOlderHidden);
+        Assert.False(viewport.HasNewerHidden);
+    }
+
+    [Fact]
+    public void FollowingLongerChatHidesOlderRowsOnly()
+    {
+        var viewport = new ScrollViewport();
+        viewport.Sync(100, 16, 0, 0);
+
+        Assert.True(viewport.HasOlderHidden);
+        Assert.False(viewport.HasNewerHidden);
+    }
+
+    [Fact]
+    public void OneLineUpHidesNewerAndKeepsOlder()
+    {
+        var viewport = new ScrollViewport();
+        viewport.Sync(100, 16, 0, 0);
+        viewport.ScrollLine(ScrollDirection.Older);
+
+        Assert.True(viewport.HasOlderHidden);
+        Assert.True(viewport.HasNewerHidden);
+    }
+
+    [Fact]
+    public void OldestRowHidesNewerOnly()
+    {
+        var viewport = new ScrollViewport();
+        viewport.Sync(100, 16, 0, 0);
+        for (var i = 0; i < 6; i++)
+            viewport.ScrollPage(ScrollDirection.Older);
+
+        Assert.False(viewport.HasOlderHidden);
+        Assert.True(viewport.HasNewerHidden);
+    }
+
+    [Fact]
+    public void ReturningToTheBottomHidesOlderRowsOnly()
+    {
+        var viewport = new ScrollViewport();
+        viewport.Sync(100, 16, 0, 0);
+        viewport.ScrollPage(ScrollDirection.Older);
+        Assert.True(viewport.HasNewerHidden);
+
+        viewport.ScrollPage(ScrollDirection.Newer);
+
+        Assert.True(viewport.HasOlderHidden);
+        Assert.False(viewport.HasNewerHidden);
+    }
+
+    [Fact]
+    public void TrimmedFrontRowsKeepTheCueThatStillApplies()
+    {
+        const int capacity = 2000;
+        var viewport = new ScrollViewport();
+        viewport.Sync(capacity, 16, 0, 0);
+        Assert.True(viewport.HasOlderHidden);
+
+        // One append and one front trim keep the total at capacity.
+        viewport.Sync(capacity, 16, appended: 1, trimmed: 1);
+
+        Assert.True(viewport.HasOlderHidden);
+        Assert.False(viewport.HasNewerHidden);
+    }
 }

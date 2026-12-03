@@ -39,6 +39,10 @@ internal static class WorkspaceView
     private const int MinimumWidth = 80;
     private const int MinimumHeight = 24;
 
+    private const string OlderHiddenCue = "▲ more above";
+    private const string NewerHiddenCue = "▼ more below";
+    private const int CueGap = 2;
+
     /// <summary>True when the console can take the interactive alternate-screen UI.</summary>
     internal static bool IsTerminalAnsiCapable()
     {
@@ -93,7 +97,7 @@ internal static class WorkspaceView
 
         var sidebar = PanelFor(helpRows.Select(line => new StyledLine(line)));
         var chat = PanelFor(chatWindow);
-        var status = ParagraphFor([new StyledLine(" " + (state.Status ?? ""), state.StatusAnsi)], crop: true);
+        var status = StatusRowFor(state, rightWidth);
         var queue = PanelFor(queueWindow);
 
         var right = new Layout("right").Size(rightWidth).SplitRows(
@@ -246,12 +250,119 @@ internal static class WorkspaceView
                 paragraph.Append("\n");
             first = false;
 
-            var text = row.Ansi is null ? row.Text : $"{row.Ansi}{row.Text}\e[0m";
-            foreach (var run in StyledText.Parse(text))
-                paragraph.Append(run.Text, run.Style);
+            AppendStyledLine(paragraph, row);
         }
 
         return paragraph;
+    }
+
+    private static Paragraph RunsParagraph(IEnumerable<StyledText.Run> runs, bool crop)
+    {
+        var paragraph = new Paragraph
+        {
+            Justification = Justify.Left,
+            Overflow = crop ? Overflow.Crop : Overflow.Fold,
+        };
+
+        foreach (var run in runs)
+            paragraph.Append(run.Text, run.Style);
+
+        return paragraph;
+    }
+
+    private static void AppendStyledLine(Paragraph paragraph, StyledLine line)
+    {
+        foreach (var run in StyledText.Parse(RawText(line)))
+            paragraph.Append(run.Text, run.Style);
+    }
+
+    private static string RawText(StyledLine line)
+        => line.Ansi is null ? line.Text : $"{line.Ansi}{line.Text}\e[0m";
+
+    /// <summary>
+    /// Builds the single pinned status row: the status text on the left and, when
+    /// the chat window hides rows, a dim cue flush right. The row stays one row and
+    /// exactly <paramref name="width"/> cells, so the layout arithmetic is unchanged.
+    /// </summary>
+    private static Paragraph StatusRowFor(WorkspaceState state, int width)
+        => RunsParagraph(
+            ComposeStatusRow(
+                new StyledLine(" " + (state.Status ?? ""), state.StatusAnsi),
+                state.ChatViewport.HasOlderHidden,
+                state.ChatViewport.HasNewerHidden,
+                width),
+            crop: true);
+
+    /// <summary>
+    /// Composes the status text plus the scroll cue into one row of at most
+    /// <paramref name="width"/> cells. With no hidden rows the status runs are
+    /// returned untouched, so the row is identical to the pre-cue output. When a
+    /// cue is present the status truncates on its right, the row pads to the full
+    /// width with a gap before the cue, and the cue is never cut.
+    /// </summary>
+    internal static IReadOnlyList<StyledText.Run> ComposeStatusRow(
+        StyledLine status, bool olderHidden, bool newerHidden, int width)
+    {
+        var statusRuns = StyledText.Parse(RawText(status));
+        if (width <= 0)
+            return statusRuns;
+
+        var cue = HiddenRowsCue(olderHidden, newerHidden);
+        var cueCells = cue.GetCellWidth();
+        if (cueCells == 0)
+            return statusRuns;
+
+        var kept = TruncateRuns(statusRuns, Math.Max(0, width - CueGap - cueCells));
+        var keptCells = kept.Sum(run => run.Text.GetCellWidth());
+
+        var runs = new List<StyledText.Run>(kept);
+        var pad = Math.Max(0, width - cueCells - keptCells);
+        if (pad > 0)
+            runs.Add(new StyledText.Run(new string(' ', pad), Style.Plain));
+        runs.Add(new StyledText.Run(cue, new Style(decoration: Decoration.Dim)));
+        return runs;
+    }
+
+    private static string HiddenRowsCue(bool olderHidden, bool newerHidden)
+    {
+        if (olderHidden && newerHidden)
+            return OlderHiddenCue + new string(' ', CueGap) + NewerHiddenCue;
+        if (olderHidden)
+            return OlderHiddenCue;
+        return newerHidden ? NewerHiddenCue : "";
+    }
+
+    /// <summary>
+    /// Keeps whole runs while they fit and cuts the last one at the cell budget.
+    /// Runs are ANSI-free, so an escape sequence is never split.
+    /// </summary>
+    private static IReadOnlyList<StyledText.Run> TruncateRuns(
+        IReadOnlyList<StyledText.Run> runs, int maxCells)
+    {
+        var kept = new List<StyledText.Run>();
+        var cells = 0;
+        foreach (var run in runs)
+        {
+            var runCells = run.Text.GetCellWidth();
+            if (cells + runCells <= maxCells)
+            {
+                kept.Add(run);
+                cells += runCells;
+                continue;
+            }
+
+            var remaining = maxCells - cells;
+            if (remaining > 0)
+            {
+                var (prefix, _) = SplitAtCellWidth(run.Text, remaining);
+                if (prefix.Length > 0)
+                    kept.Add(run with { Text = prefix });
+            }
+
+            break;
+        }
+
+        return kept;
     }
 
     private static IReadOnlyList<string> RenderToRows(IRenderable renderable, int width, int height, bool ansi)

@@ -347,8 +347,11 @@ public sealed class Orchestrator(
 
         if (agentService?.Interrupt() == true)
         {
-            // The acknowledgement's TurnInterrupted event appends the one
-            // "⏹ Interrupted" line; adding another here would duplicate it.
+            // The press owns this line. Waiting for TurnInterrupted alone can
+            // leave no feedback when a cancellation backend resolves the turn
+            // as TurnComplete or shutdown drops the acknowledgement; not
+            // rendering it on the event keeps the line exactly once.
+            display.History.AppendLine("⏹ Interrupted", Display.HistoryColor.Dim);
             logger.LogDebug("Interrupted the in-flight assistant turn.");
             return;
         }
@@ -367,7 +370,8 @@ public sealed class Orchestrator(
     /// </summary>
     private void RenderInterruptedTurn()
     {
-        display.History.AppendLine("⏹ Interrupted", Display.HistoryColor.Dim);
+        // The press already rendered the one marker, so the acknowledgement
+        // must not add a second line; it only restores the listening cue.
         logger.LogDebug("Assistant turn interrupted.");
         SetHint(IdleHint, Display.HistoryColor.Dim);
         UpdateTranscript();

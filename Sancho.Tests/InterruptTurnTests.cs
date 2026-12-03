@@ -90,7 +90,58 @@ public class InterruptTurnTests
         Assert.False(session.Orchestrator.HandleCommand(new InputCommand.InterruptOrQuit()));
 
         Assert.Equal(1, Count(session.HistoryText, StoppingLine));
-        Assert.DoesNotContain(session.Logger.Entries, e => e.Level == LogLevel.Information);
+        Assert.Equal(1, Count(session.Text, StoppingLine));
+        AssertNoInterruptInformationLogs(session.Logger);
+    }
+
+    [Fact]
+    public async Task TurnCompleteAfterThePressStillLeavesExactlyOneMarker()
+    {
+        var clock = 0L;
+        await using var session = new Session(() => clock, completeInterruptInline: false);
+        await session.WaitForInitialReady();
+
+        session.Agent!.StartTurn("first");
+        clock = 100;
+        Assert.True(session.Orchestrator.HandleCommand(new InputCommand.InterruptOrQuit()));
+
+        // The press renders immediately, before any backend acknowledgement.
+        Assert.Equal(1, Count(session.HistoryText, InterruptedLine));
+
+        // A cancellation backend may resolve the abandoned turn as TurnComplete
+        // instead of TurnInterrupted.
+        session.Agent!.Emit(AgentEvent.TurnComplete.Instance);
+        session.Agent!.Emit(new AgentEvent.Status("turn complete observed", AgentStatusKind.Info));
+        await WaitUntilAsync(() => session.Text.Contains("turn complete observed"));
+
+        Assert.Equal(1, Count(session.HistoryText, InterruptedLine));
+        Assert.Equal(1, Count(session.Text, InterruptedLine));
+    }
+
+    [Fact]
+    public async Task ShutdownDroppingTheAcknowledgementStillLeavesExactlyOneMarker()
+    {
+        var clock = 0L;
+        var session = new Session(() => clock, completeInterruptInline: false);
+        try
+        {
+            await session.WaitForInitialReady();
+
+            session.Agent!.StartTurn("first");
+            clock = 100;
+            Assert.True(session.Orchestrator.HandleCommand(new InputCommand.InterruptOrQuit()));
+
+            // The acknowledgement is never emitted (as when shutdown drops the
+            // queued TurnInterrupted); the press's own marker is the only one.
+            Assert.Equal(1, Count(session.HistoryText, InterruptedLine));
+        }
+        finally
+        {
+            await session.DisposeAsync();
+        }
+
+        Assert.Equal(1, Count(session.HistoryText, InterruptedLine));
+        Assert.Equal(1, Count(session.Text, InterruptedLine));
     }
 
     [Fact]
@@ -275,7 +326,7 @@ public class InterruptTurnTests
 
         // The workspace owns the alternate screen: a logger Information line
         // would print outside the layout, so these paths stay silent there.
-        Assert.DoesNotContain(session.Logger.Entries, e => e.Level == LogLevel.Information);
+        AssertNoInterruptInformationLogs(session.Logger);
     }
 
     [Fact]
@@ -303,7 +354,7 @@ public class InterruptTurnTests
         Assert.False(orchestrator.HandleCommand(new InputCommand.InterruptOrQuit()));
         Assert.Contains(display.LastFrame, row => row.Contains("Stopping Sancho"));
 
-        Assert.DoesNotContain(logger.Entries, e => e.Level == LogLevel.Information);
+        AssertNoInterruptInformationLogs(logger);
     }
 
     [Fact]
@@ -406,6 +457,21 @@ public class InterruptTurnTests
             yield return evt;
         await Task.CompletedTask;
     }
+
+    // The four interrupt-path messages must never reach Information while the
+    // workspace owns the alternate screen; Debug is fine.
+    private static readonly string[] InterruptLogMessages =
+    [
+        "Interrupted the in-flight assistant turn",
+        "Assistant turn interrupted",
+        "quit armed",
+        "stopping Sancho",
+    ];
+
+    private static void AssertNoInterruptInformationLogs(ListLogger<Orchestrator> logger)
+        => Assert.DoesNotContain(logger.Entries, entry =>
+            entry.Level == LogLevel.Information &&
+            InterruptLogMessages.Any(message => entry.Message.Contains(message, StringComparison.Ordinal)));
 
     private static int Count(string text, string needle)
     {

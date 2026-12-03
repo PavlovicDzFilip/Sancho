@@ -307,7 +307,11 @@ public sealed class Orchestrator(
                 var armedAt = Interlocked.Read(ref _escalationAt);
                 if (armedAt >= 0 && now - armedAt < QuitWindowMilliseconds)
                 {
-                    logger.LogInformation(
+                    // Feedback belongs in the chat pane: the workspace owns the
+                    // alternate screen, so a logger Information line would print
+                    // outside the layout.
+                    display.History.AppendLine("⏹ Stopping Sancho…", Display.HistoryColor.Dim);
+                    logger.LogDebug(
                         "Second Ctrl+C while the turn was unresolved (or quit was armed): stopping Sancho.");
                     return false;
                 }
@@ -343,7 +347,9 @@ public sealed class Orchestrator(
 
         if (agentService?.Interrupt() == true)
         {
-            logger.LogInformation("Interrupted the in-flight assistant turn.");
+            // The acknowledgement's TurnInterrupted event appends the one
+            // "⏹ Interrupted" line; adding another here would duplicate it.
+            logger.LogDebug("Interrupted the in-flight assistant turn.");
             return;
         }
 
@@ -351,7 +357,7 @@ public sealed class Orchestrator(
         _suppressTurnOutput = false;
         display.History.AppendLine(
             "⏹ Nothing to interrupt — press Ctrl+C again to quit", Display.HistoryColor.Dim);
-        logger.LogInformation("Ctrl+C with no in-flight turn: quit armed.");
+        logger.LogDebug("Ctrl+C with no in-flight turn: quit armed.");
     }
 
     /// <summary>
@@ -362,7 +368,7 @@ public sealed class Orchestrator(
     private void RenderInterruptedTurn()
     {
         display.History.AppendLine("⏹ Interrupted", Display.HistoryColor.Dim);
-        logger.LogInformation("Assistant turn interrupted.");
+        logger.LogDebug("Assistant turn interrupted.");
         SetHint(IdleHint, Display.HistoryColor.Dim);
         UpdateTranscript();
     }

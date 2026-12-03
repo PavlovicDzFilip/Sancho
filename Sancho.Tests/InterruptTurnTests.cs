@@ -24,6 +24,7 @@ public class InterruptTurnTests
 {
     private const string IdleLine = "⏹ Nothing to interrupt — press Ctrl+C again to quit";
     private const string InterruptedLine = "⏹ Interrupted";
+    private const string StoppingLine = "⏹ Stopping Sancho…";
 
     [Fact]
     public async Task SingleInterruptWritesOneLineAndKeepsTheStreamAlive()
@@ -39,6 +40,7 @@ public class InterruptTurnTests
         Assert.True(session.Orchestrator.HandleCommand(new InputCommand.InterruptOrQuit()));
 
         Assert.Equal(1, Count(session.Text, InterruptedLine));
+        Assert.Equal(1, Count(session.HistoryText, InterruptedLine));
         Assert.DoesNotContain("Assistant stopped", session.Text);
         Assert.False(session.ConsumeCompleted);
         Assert.False(session.LifetimeCancelled);
@@ -86,6 +88,9 @@ public class InterruptTurnTests
 
         clock = 1_100; // +1000 ms, same unresolved turn
         Assert.False(session.Orchestrator.HandleCommand(new InputCommand.InterruptOrQuit()));
+
+        Assert.Equal(1, Count(session.HistoryText, StoppingLine));
+        Assert.DoesNotContain(session.Logger.Entries, e => e.Level == LogLevel.Information);
     }
 
     [Fact]
@@ -184,6 +189,7 @@ public class InterruptTurnTests
         Assert.True(session.Orchestrator.HandleCommand(new InputCommand.InterruptOrQuit()));
 
         Assert.Equal(1, Count(session.Text, IdleLine));
+        Assert.Equal(1, Count(session.HistoryText, IdleLine));
         Assert.Empty(session.Agent!.Sent);
         Assert.Empty(session.Orchestrator.InputQueue.Snapshot());
 
@@ -222,6 +228,7 @@ public class InterruptTurnTests
         clock = 1_000;
         Assert.False(session.Orchestrator.HandleCommand(new InputCommand.InterruptOrQuit()));
         Assert.Null(session.Agent);
+        Assert.Equal(1, Count(session.HistoryText, StoppingLine));
     }
 
     [Fact]
@@ -247,7 +254,7 @@ public class InterruptTurnTests
     }
 
     [Fact]
-    public async Task InterruptIsLoggedAtInformation()
+    public async Task CtrlCFeedbackLandsInHistoryAndLogsNothingAtInformation()
     {
         var clock = 0L;
         await using var session = new Session(() => clock);
@@ -262,11 +269,41 @@ public class InterruptTurnTests
         clock = 2_000;
         Assert.False(session.Orchestrator.HandleCommand(new InputCommand.InterruptOrQuit())); // force quit
 
-        var information = session.Logger.Entries.Where(e => e.Level == LogLevel.Information).Select(e => e.Message).ToArray();
-        Assert.Contains(information, m => m.Contains("Interrupted the in-flight assistant turn"));
-        Assert.Contains(information, m => m.Contains("Assistant turn interrupted"));
-        Assert.Contains(information, m => m.Contains("quit armed"));
-        Assert.Contains(information, m => m.Contains("stopping Sancho"));
+        Assert.Equal(1, Count(session.HistoryText, InterruptedLine));
+        Assert.Equal(1, Count(session.HistoryText, IdleLine));
+        Assert.Equal(1, Count(session.HistoryText, StoppingLine));
+
+        // The workspace owns the alternate screen: a logger Information line
+        // would print outside the layout, so these paths stay silent there.
+        Assert.DoesNotContain(session.Logger.Entries, e => e.Level == LogLevel.Information);
+    }
+
+    [Fact]
+    public void CtrlCFeedbackRendersInsideTheInteractiveWorkspace()
+    {
+        var clock = 0L;
+        using var writer = new StringWriter();
+        using var display = new Display(writer, () => (80, 24), OutputMode.Interactive, () => true);
+        display.Start(WorkspaceHelp.Compose(CliArgs.Parse([]), keyboardAvailable: true));
+        var logger = new ListLogger<Orchestrator>();
+        var orchestrator = new Orchestrator(
+            audioSourceFactory: null!,
+            transcriptionService: null!,
+            cliArgs: CliArgs.Parse([]),
+            agentService: null,
+            display: display,
+            micMonitor: new AudioLevelMonitor(),
+            logger: logger);
+        orchestrator.Clock = () => clock;
+
+        Assert.True(orchestrator.HandleCommand(new InputCommand.InterruptOrQuit()));
+        Assert.Contains(display.LastFrame, row => row.Contains("Nothing to interrupt"));
+
+        clock = 500; // inside the quit window armed by the idle press
+        Assert.False(orchestrator.HandleCommand(new InputCommand.InterruptOrQuit()));
+        Assert.Contains(display.LastFrame, row => row.Contains("Stopping Sancho"));
+
+        Assert.DoesNotContain(logger.Entries, e => e.Level == LogLevel.Information);
     }
 
     [Fact]
@@ -406,6 +443,7 @@ public class InterruptTurnTests
         public Display Display { get; }
         public ListLogger<Orchestrator> Logger { get; } = new();
         public string Text => _captured.Text;
+        public string HistoryText => string.Join('\n', Display.History.Snapshot().Select(line => line.Text));
         public bool ConsumeCompleted => _consume.IsCompleted;
         public bool LifetimeCancelled => _lifetime.IsCancellationRequested;
 

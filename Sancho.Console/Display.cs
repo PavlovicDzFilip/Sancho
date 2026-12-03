@@ -34,6 +34,8 @@ public sealed class Display : IDisposable
     private readonly PlainOutput _plain;
     private readonly ScrollViewport _chatViewport = new();
     private readonly ScrollViewport _queueViewport = new();
+    private readonly ChatFoldCache _chatFold = new();
+    private readonly QueueFoldCache _queueFold = new();
 
     private OutputMode _mode;
     private IReadOnlyList<string> _help = [];
@@ -44,6 +46,7 @@ public sealed class Display : IDisposable
     private int _lastWidth = -1;
     private int _lastHeight = -1;
     private string[]? _lastFrame;
+    private IReadOnlyList<StyledLine>? _lastRenderedChat;
     private int _chatAppended;
     private int _chatTrimmed;
     private int _queueAppended;
@@ -105,6 +108,15 @@ public sealed class Display : IDisposable
 
     /// <summary>The chat pane's scroll state (test seam).</summary>
     internal ScrollViewport ChatViewport => _chatViewport;
+
+    /// <summary>The queue pane's scroll state (test seam).</summary>
+    internal ScrollViewport QueueViewport => _queueViewport;
+
+    /// <summary>Raw chat lines folded so far (test seam; zero on a scroll repaint).</summary>
+    internal int ChatLinesFolded => _chatFold.LinesFolded;
+
+    /// <summary>The chat list handed to the last render (test seam; the retained list itself).</summary>
+    internal IReadOnlyList<StyledLine> LastRenderedChat => _lastRenderedChat ?? [];
 
     internal static string FormatLine(string text, HistoryColor color)
         => $"{color.Ansi}{text}{HistoryColor.Default.Ansi}";
@@ -230,9 +242,19 @@ public sealed class Display : IDisposable
                 WriteRaw(Home);
             }
 
-            var rows = WorkspaceView.Render(BuildStateLocked(), width, height, ansi: true);
+            var state = BuildStateLocked();
+            var rows = WorkspaceView.Render(state, width, height, ansi: true, out var cachesRefreshed);
+            if (cachesRefreshed)
+            {
+                _chatAppended = 0;
+                _chatTrimmed = 0;
+                _queueAppended = 0;
+                _queueTrimmed = 0;
+            }
+
             DiffWrite(rows);
             _lastFrame = rows.ToArray();
+            _lastRenderedChat = state.Chat;
         }
         catch (Exception ex) when (IsTerminalIo(ex))
         {
@@ -257,9 +279,8 @@ public sealed class Display : IDisposable
     }
 
     private WorkspaceState BuildStateLocked()
-    {
-        var state = new WorkspaceState(
-            History.Snapshot(),
+        => new(
+            History.Lines,
             Transcript.QueueSnapshot(),
             Transcript.CurrentDelta,
             Transcript.HintText,
@@ -272,14 +293,9 @@ public sealed class Display : IDisposable
             _chatAppended,
             _chatTrimmed,
             _queueAppended,
-            _queueTrimmed);
-
-        _chatAppended = 0;
-        _chatTrimmed = 0;
-        _queueAppended = 0;
-        _queueTrimmed = 0;
-        return state;
-    }
+            _queueTrimmed,
+            _chatFold,
+            _queueFold);
 
     private void DegradeBeforeFrames()
     {
@@ -342,6 +358,9 @@ public sealed class Display : IDisposable
 
         internal HistoryPanel(Display display) => _display = display;
 
+        /// <summary>The retained raw chat lines themselves, no copy (render input).</summary>
+        internal IReadOnlyList<StyledLine> Lines => _lines;
+
         internal IReadOnlyList<StyledLine> Snapshot()
         {
             lock (_display._renderLock)
@@ -360,6 +379,7 @@ public sealed class Display : IDisposable
                 {
                     _lines.RemoveAt(0);
                     _display._chatTrimmed++;
+                    _display._chatFold.NoteTrimmed();
                 }
 
                 if (_display.IsPlain)

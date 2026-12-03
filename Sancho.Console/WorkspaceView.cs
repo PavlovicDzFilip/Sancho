@@ -1,17 +1,14 @@
-using System.Globalization;
 using System.Text;
 using Spectre.Console;
 using Spectre.Console.Rendering;
 
 namespace Sancho.Console;
 
-/// <summary>One neutral display line: visible text plus an optional raw SGR prefix.</summary>
-internal readonly record struct StyledLine(string Text, string? Ansi = null);
-
 /// <summary>
 /// The workspace's neutral state. It carries text and optional raw SGR strings,
 /// never a <see cref="Display"/> colour or nested type, so the view never
-/// reaches back into the facade.
+/// reaches back into the facade. The optional caches are display-owned: when
+/// absent the view folds cold and still measures the same folded anchor.
 /// </summary>
 internal sealed record WorkspaceState(
     IReadOnlyList<StyledLine> Chat,
@@ -27,7 +24,9 @@ internal sealed record WorkspaceState(
     int ChatAppended = 0,
     int ChatTrimmed = 0,
     int QueueAppended = 0,
-    int QueueTrimmed = 0);
+    int QueueTrimmed = 0,
+    ChatFoldCache? ChatFold = null,
+    QueueFoldCache? QueueFold = null);
 
 /// <summary>
 /// Composes the Spectre layout (help sidebar, chat, pinned status, queue),
@@ -65,8 +64,20 @@ internal static class WorkspaceView
     /// Renders the workspace to exactly <paramref name="height"/> text rows.
     /// The layout is computed from the supplied size, never queried.
     /// </summary>
-    internal static IReadOnlyList<string> Render(WorkspaceState state, int width, int height, bool ansi = true)
+    internal static IReadOnlyList<string> Render(
+        WorkspaceState state, int width, int height, bool ansi = true)
+        => Render(state, width, height, ansi, out _);
+
+    /// <summary>
+    /// Renders the workspace and reports whether a valid frame consumed the
+    /// fold inputs, so the display only clears its append/trim counters after a
+    /// frame that actually refreshed the caches. A too-small frame reports false
+    /// and leaves the counters intact for the next real frame.
+    /// </summary>
+    internal static IReadOnlyList<string> Render(
+        WorkspaceState state, int width, int height, bool ansi, out bool cachesRefreshed)
     {
+        cachesRefreshed = false;
         if (width < MinimumWidth || height < MinimumHeight)
             return TooSmallNotice(width, height);
 
@@ -74,26 +85,37 @@ internal static class WorkspaceView
         var rightWidth = width - sidebarWidth;
         var contentWidth = Math.Max(0, rightWidth - 2);
 
-        var helpRows = FoldLines(state.Help, Math.Max(0, sidebarWidth - 2));
+        var helpRows = TextFold.FoldLines(state.Help, Math.Max(0, sidebarWidth - 2));
         if (helpRows.Count + 2 > height)
             return TooSmallNotice(width, height);
 
-        var queueRows = ComposeQueueRows(state.Queue, state.LiveDelta, state.Hint, state.HintAnsi, contentWidth);
-        var queueContentRows = QueueContentRows(height, queueRows.Count);
+        var queueFold = state.QueueFold is not null
+            ? state.QueueFold.Refresh(
+                state.Queue, state.LiveDelta, state.Hint, state.HintAnsi, contentWidth, state.QueueAppended)
+            : QueueFoldCache.Compose(
+                state.Queue, state.LiveDelta, state.Hint, state.HintAnsi, contentWidth, state.QueueAppended);
+
+        var queueContentRows = QueueContentRows(height, queueFold.Rows.Count);
         var queueRegionRows = queueContentRows + 2;
         var chatContentRows = height - 1 - queueRegionRows - 2;
         if (chatContentRows < 4)
             return TooSmallNotice(width, height);
 
-        var chatRows = FoldStyled(state.Chat, contentWidth);
+        var chatFold = state.ChatFold is not null
+            ? state.ChatFold.Refresh(state.Chat, contentWidth, state.ChatAppended)
+            : TextFold.FoldStyledWithSuffix(state.Chat, state.ChatAppended, contentWidth);
 
+        cachesRefreshed = true;
+
+        // Sync ignores trimmed; the counters may span a skipped frame, which is
+        // harmless because the caches record trims themselves.
         state.ChatViewport.Sync(
-            chatRows.Count, chatContentRows, state.ChatAppended, state.ChatTrimmed);
+            chatFold.Rows.Count, chatContentRows, chatFold.AppendedRows, state.ChatTrimmed);
         state.QueueViewport.Sync(
-            queueRows.Count, queueContentRows, state.QueueAppended, state.QueueTrimmed);
+            queueFold.Rows.Count, queueContentRows, queueFold.AppendedRows, state.QueueTrimmed);
 
-        var chatWindow = state.ChatViewport.Resolve(chatRows, chatContentRows, () => new StyledLine(""));
-        var queueWindow = state.QueueViewport.Resolve(queueRows, queueContentRows, () => new StyledLine(""));
+        var chatWindow = state.ChatViewport.Resolve(chatFold.Rows, chatContentRows, () => new StyledLine(""));
+        var queueWindow = state.QueueViewport.Resolve(queueFold.Rows, queueContentRows, () => new StyledLine(""));
 
         var sidebar = PanelFor(helpRows.Select(line => new StyledLine(line)));
         var chat = PanelFor(chatWindow);
@@ -121,18 +143,7 @@ internal static class WorkspaceView
         string? hint,
         string? hintAnsi,
         int width)
-    {
-        var rows = new List<StyledLine>();
-        foreach (var line in queued)
-            rows.AddRange(FoldLine(new StyledLine($"  ⏳ {line.Text}", line.Ansi), width));
-
-        if (!string.IsNullOrEmpty(currentDelta))
-            rows.AddRange(FoldLine(new StyledLine($"  ▶ {currentDelta}"), width));
-        else if (rows.Count == 0 && !string.IsNullOrEmpty(hint))
-            rows.AddRange(FoldLine(new StyledLine($"  {hint}", hintAnsi), width));
-
-        return rows;
-    }
+        => QueueFoldCache.Compose(queued, currentDelta, hint, hintAnsi, width, rawAppended: 0).Rows;
 
     /// <summary>The queue panel grows from three content rows to the cap, then scrolls.</summary>
     internal static int QueueContentRows(int height, int rowCount)
@@ -144,88 +155,7 @@ internal static class WorkspaceView
 
     /// <summary>Folds plain text to `width` cells, preferring spaces but never losing content.</summary>
     internal static IReadOnlyList<string> FoldLines(IEnumerable<string> lines, int width)
-    {
-        var rows = new List<string>();
-        foreach (var line in lines)
-            rows.AddRange(Fold(line, width));
-        return rows.Count == 0 ? [""] : rows;
-    }
-
-    private static IReadOnlyList<StyledLine> FoldStyled(IEnumerable<StyledLine> lines, int width)
-    {
-        var rows = new List<StyledLine>();
-        foreach (var line in lines)
-            rows.AddRange(FoldLine(line, width));
-        return rows;
-    }
-
-    private static IReadOnlyList<StyledLine> FoldLine(StyledLine line, int width)
-        => Fold(line.Text, width).Select(text => new StyledLine(text, line.Ansi)).ToList();
-
-    private static IReadOnlyList<string> Fold(string text, int width)
-    {
-        if (width <= 0)
-            return [text];
-
-        var rows = new List<string>();
-        foreach (var raw in text.Split('\n'))
-        {
-            if (raw.Length == 0)
-            {
-                rows.Add("");
-                continue;
-            }
-
-            var remaining = raw;
-            while (remaining.Length > 0)
-            {
-                if (remaining.GetCellWidth() <= width)
-                {
-                    rows.Add(remaining);
-                    break;
-                }
-
-                var (prefix, remainder) = SplitAtCellWidth(remaining, width);
-                if (prefix.Length == 0)
-                {
-                    prefix = StringInfo.GetNextTextElement(remaining);
-                    remainder = remaining[prefix.Length..];
-                }
-
-                var lastSpace = prefix.LastIndexOf(' ');
-                if (lastSpace > 0)
-                {
-                    rows.Add(prefix[..lastSpace]);
-                    remaining = remaining[(lastSpace + 1)..];
-                }
-                else
-                {
-                    rows.Add(prefix);
-                    remaining = remainder;
-                }
-            }
-        }
-
-        return rows.Count == 0 ? [""] : rows;
-    }
-
-    private static (string Prefix, string Remainder) SplitAtCellWidth(string text, int width)
-    {
-        var builder = new StringBuilder();
-        var enumerator = StringInfo.GetTextElementEnumerator(text);
-        while (enumerator.MoveNext())
-        {
-            var element = (string)enumerator.Current;
-            if (builder.Length > 0 && (builder + element).ToString().GetCellWidth() > width)
-                break;
-            builder.Append(element);
-            if (builder.ToString().GetCellWidth() >= width)
-                break;
-        }
-
-        var prefix = builder.ToString();
-        return (prefix, text[prefix.Length..]);
-    }
+        => TextFold.FoldLines(lines, width);
 
     private static Panel PanelFor(IEnumerable<StyledLine> rows)
         => new(ParagraphFor(rows))
@@ -353,7 +283,7 @@ internal static class WorkspaceView
             var remaining = maxCells - cells;
             if (remaining > 0)
             {
-                var (prefix, _) = SplitAtCellWidth(run.Text, remaining);
+                var (prefix, _) = TextFold.SplitAtCellWidth(run.Text, remaining);
                 if (prefix.Length > 0)
                     kept.Add(run with { Text = prefix });
             }

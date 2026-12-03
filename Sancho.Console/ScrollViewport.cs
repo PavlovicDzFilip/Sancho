@@ -46,7 +46,7 @@ internal sealed class ScrollViewport
     /// to <see cref="Resolve{T}"/> (Resolve itself does not mutate the offset).
     /// </summary>
     internal bool HasNewerHidden
-        => TopFor(_lastTotalRows, _lastViewportHeight) + _lastViewportHeight < _lastTotalRows;
+        => TopFor(_lastTotalRows, _lastViewportHeight) + _lastViewportHeight < _lastTotalRows; // window ends before the newest row
 
     /// <summary>
     /// Reconciles the offset with a new content size before a window resolve.

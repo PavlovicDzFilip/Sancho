@@ -471,6 +471,8 @@ public class WorkspaceViewTests
         var afterFrame = Render(grown);
 
         var statusIndex = beforeFrame.ToList().FindIndex(row => row.Contains("transcription: connected"));
+        Assert.True(statusIndex >= 0, "the status row must be present in the frame");
+        Assert.Equal(beforeFrame.Count, afterFrame.Count);
         // New rows arrive off-screen while anchored at the oldest row: every
         // non-status row must be byte-identical, so the visible window did not move.
         for (var i = 0; i < beforeFrame.Count; i++)
@@ -496,10 +498,10 @@ public class WorkspaceViewTests
 
         var status = withCue.Single(row => row.Contains("transcription: connected"));
         Assert.EndsWith("▲ more above", status);
-        var cueIndex = status.IndexOf("▲ more above", StringComparison.Ordinal);
-        Assert.Equal(
-            status.GetCellWidth() - "▲ more above".GetCellWidth(),
-            status[..cueIndex].GetCellWidth());
+        var cue = "▲ more above";
+        var cueIndex = status.IndexOf(cue, StringComparison.Ordinal);
+        Assert.Equal(Width, status.GetCellWidth());
+        Assert.Equal(Width - cue.GetCellWidth(), status[..cueIndex].GetCellWidth());
         Assert.Single(withCue, row => row.Contains("▲ more above"));
         Assert.Single(withoutCue, row => row.Contains("transcription: connected"));
 
@@ -532,28 +534,28 @@ public class WorkspaceViewTests
     }
 
     [Fact]
-    public void TruncatedStyledStatusKeepsTheMeterStyleAndTheCueWhole()
+    public void TruncatedStyledStatusKeepsThePartialRunStyleAndTheCueWhole()
     {
-        // Green connection label, then a default-colour meter suffix preceded by
-        // an SGR reset — exactly the shape the orchestrator produces. One cue
-        // leaves 46 cells, so the cut lands inside the meter run and its colour
-        // must survive while the cue stays whole.
+        // Green status text longer than the 46-cell budget, so the cut lands
+        // inside the green run; the surviving partial run must keep its style
+        // and the dim cue must not inherit it.
         var status = new StyledLine(
-            " transcription: connected" + Display.HistoryColor.Default.Ansi
-                + "   mic: [▁▂▃▄▅▆▇█] " + new string('z', 40),
+            " transcription: connected " + new string('z', 60)
+                + Display.HistoryColor.Default.Ansi + "   mic: [▁▂▃▄▅▆▇█]",
             Display.HistoryColor.Ok.Ansi);
 
         var runs = WorkspaceView.ComposeStatusRow(
             status, olderHidden: true, newerHidden: false, width: 60);
 
-        Assert.Equal("▲ more above", runs[^1].Text);
-        Assert.True(runs[^1].Style.Decoration.HasFlag(Decoration.Dim));
+        var cue = runs[^1];
+        Assert.Equal("▲ more above", cue.Text);
+        Assert.True(cue.Style.Decoration.HasFlag(Decoration.Dim));
+        Assert.Equal(Color.Default, cue.Style.Foreground);
 
         var connection = runs.Single(run => run.Text.Contains("transcription"));
         Assert.Equal(Color.FromInt32(2), connection.Style.Foreground);
-
-        var meter = runs.Single(run => run.Text.Contains("▁"));
-        Assert.Equal(Color.Default, meter.Style.Foreground);
+        Assert.Equal(46, connection.Text.GetCellWidth());
+        Assert.DoesNotContain(runs, run => run.Text.Contains("mic:"));
         Assert.Equal(60, runs.Sum(run => run.Text.GetCellWidth()));
     }
 

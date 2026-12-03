@@ -33,22 +33,20 @@ internal sealed class ScrollViewport
     /// <summary>
     /// True when the window the next <see cref="Resolve{T}"/> will show does not
     /// begin at the first row, so older rows lie off-screen above. Mirrors the
-    /// last <see cref="Sync"/>; read it after that call and before
-    /// <see cref="Resolve{T}"/> with the same height.
+    /// last <see cref="Sync"/>; read it after that call, with the height you pass
+    /// to <see cref="Resolve{T}"/> (Resolve itself does not mutate the offset).
     /// </summary>
     internal bool HasOlderHidden
-        => _lastTotalRows > _lastViewportHeight
-            && _lastTotalRows - _lastViewportHeight - _scrollFromBottom > 0;
+        => TopFor(_lastTotalRows, _lastViewportHeight) > 0;
 
     /// <summary>
     /// True when the window the next <see cref="Resolve{T}"/> will show does not
     /// end at the newest row, so newer rows lie off-screen below. Mirrors the
-    /// last <see cref="Sync"/>; read it after that call and before
-    /// <see cref="Resolve{T}"/> with the same height.
+    /// last <see cref="Sync"/>; read it after that call, with the height you pass
+    /// to <see cref="Resolve{T}"/> (Resolve itself does not mutate the offset).
     /// </summary>
     internal bool HasNewerHidden
-        => _lastTotalRows > _lastViewportHeight
-            && _scrollFromBottom > 0;
+        => TopFor(_lastTotalRows, _lastViewportHeight) + _lastViewportHeight < _lastTotalRows;
 
     /// <summary>
     /// Reconciles the offset with a new content size before a window resolve.
@@ -89,7 +87,7 @@ internal sealed class ScrollViewport
         if (height <= 0)
             return visible;
 
-        var top = Math.Max(0, rows.Count - height - _scrollFromBottom);
+        var top = TopFor(rows.Count, height);
         var count = Math.Min(height, Math.Max(0, rows.Count - top));
         for (var i = 0; i < height - count; i++)
             visible.Add(blank());
@@ -123,4 +121,8 @@ internal sealed class ScrollViewport
 
     private static int MaxOffset(int totalRows, int viewportHeight)
         => Math.Max(0, totalRows - viewportHeight);
+
+    /// <summary>The first row the resolved window shows; shared by <see cref="Resolve{T}"/> and the hidden-row facts.</summary>
+    private int TopFor(int totalRows, int height)
+        => Math.Max(0, totalRows - height - _scrollFromBottom);
 }

@@ -471,12 +471,16 @@ public class WorkspaceViewTests
         var afterFrame = Render(grown);
 
         var statusIndex = beforeFrame.ToList().FindIndex(row => row.Contains("transcription: connected"));
-        var changed = beforeFrame
-            .Select((row, index) => (row, index))
-            .Where(pair => pair.row != afterFrame[pair.index])
-            .Select(pair => pair.index)
-            .ToList();
-        Assert.All(changed, index => Assert.Equal(statusIndex, index));
+        // New rows arrive off-screen while anchored at the oldest row: every
+        // non-status row must be byte-identical, so the visible window did not move.
+        for (var i = 0; i < beforeFrame.Count; i++)
+        {
+            if (i == statusIndex)
+                continue;
+            Assert.True(
+                beforeFrame[i] == afterFrame[i],
+                $"Chat rows arriving while scrolled up must not move the window; row {i} changed.");
+        }
         Assert.Contains(afterFrame, row => row.Contains("▼ more below"));
         Assert.DoesNotContain(afterFrame, row => row.Contains("▲ more above"));
     }
@@ -492,7 +496,10 @@ public class WorkspaceViewTests
 
         var status = withCue.Single(row => row.Contains("transcription: connected"));
         Assert.EndsWith("▲ more above", status);
-        Assert.Equal(Width - 12, status.IndexOf("▲ more above", StringComparison.Ordinal));
+        var cueIndex = status.IndexOf("▲ more above", StringComparison.Ordinal);
+        Assert.Equal(
+            status.GetCellWidth() - "▲ more above".GetCellWidth(),
+            status[..cueIndex].GetCellWidth());
         Assert.Single(withCue, row => row.Contains("▲ more above"));
         Assert.Single(withoutCue, row => row.Contains("transcription: connected"));
 
@@ -522,6 +529,32 @@ public class WorkspaceViewTests
         Assert.Contains("▲ more above", statusRow);
         Assert.DoesNotContain("TAIL", statusRow);
         Assert.Equal(Width, statusRow.GetCellWidth());
+    }
+
+    [Fact]
+    public void TruncatedStyledStatusKeepsTheMeterStyleAndTheCueWhole()
+    {
+        // Green connection label, then a default-colour meter suffix preceded by
+        // an SGR reset — exactly the shape the orchestrator produces. One cue
+        // leaves 46 cells, so the cut lands inside the meter run and its colour
+        // must survive while the cue stays whole.
+        var status = new StyledLine(
+            " transcription: connected" + Display.HistoryColor.Default.Ansi
+                + "   mic: [▁▂▃▄▅▆▇█] " + new string('z', 40),
+            Display.HistoryColor.Ok.Ansi);
+
+        var runs = WorkspaceView.ComposeStatusRow(
+            status, olderHidden: true, newerHidden: false, width: 60);
+
+        Assert.Equal("▲ more above", runs[^1].Text);
+        Assert.True(runs[^1].Style.Decoration.HasFlag(Decoration.Dim));
+
+        var connection = runs.Single(run => run.Text.Contains("transcription"));
+        Assert.Equal(Color.FromInt32(2), connection.Style.Foreground);
+
+        var meter = runs.Single(run => run.Text.Contains("▁"));
+        Assert.Equal(Color.Default, meter.Style.Foreground);
+        Assert.Equal(60, runs.Sum(run => run.Text.GetCellWidth()));
     }
 
     [Fact]

@@ -228,19 +228,19 @@ internal static class WorkspaceView
     }
 
     private static Panel PanelFor(IEnumerable<StyledLine> rows)
-        => new(ParagraphFor(rows, crop: false))
+        => new(ParagraphFor(rows))
         {
             Expand = true,
             Padding = new Padding(0, 0, 0, 0),
             UseSafeBorder = true,
         };
 
-    private static Paragraph ParagraphFor(IEnumerable<StyledLine> rows, bool crop)
+    private static Paragraph ParagraphFor(IEnumerable<StyledLine> rows)
     {
         var paragraph = new Paragraph
         {
             Justification = Justify.Left,
-            Overflow = crop ? Overflow.Crop : Overflow.Fold,
+            Overflow = Overflow.Fold,
         };
 
         var first = true;
@@ -256,12 +256,12 @@ internal static class WorkspaceView
         return paragraph;
     }
 
-    private static Paragraph RunsParagraph(IEnumerable<StyledText.Run> runs, bool crop)
+    private static Paragraph RunsParagraph(IEnumerable<StyledText.Run> runs)
     {
         var paragraph = new Paragraph
         {
             Justification = Justify.Left,
-            Overflow = crop ? Overflow.Crop : Overflow.Fold,
+            Overflow = Overflow.Crop,
         };
 
         foreach (var run in runs)
@@ -290,8 +290,7 @@ internal static class WorkspaceView
                 new StyledLine(" " + (state.Status ?? ""), state.StatusAnsi),
                 state.ChatViewport.HasOlderHidden,
                 state.ChatViewport.HasNewerHidden,
-                width),
-            crop: true);
+                width));
 
     /// <summary>
     /// Composes the status text plus the scroll cue into one row of at most

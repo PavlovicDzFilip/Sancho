@@ -92,8 +92,8 @@ public class KeyboardInputTests
         var script = new Script(
             keys:
             [
-                new ConsoleKeyInfo('a', ConsoleKey.A, false, false, false),
-                new ConsoleKeyInfo('\u001b', ConsoleKey.Escape, false, false, false),
+                new ConsoleKeyInfo('\0', ConsoleKey.LeftArrow, false, false, false),
+                new ConsoleKeyInfo('\t', ConsoleKey.Tab, false, false, false),
             ],
             ticks: []);
         using var cts = new CancellationTokenSource();

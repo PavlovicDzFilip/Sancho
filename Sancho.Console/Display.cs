@@ -95,10 +95,18 @@ public sealed class Display : IDisposable
         _plain = new PlainOutput(output);
         History = new HistoryPanel(this);
         Transcript = new TranscriptPanel(this);
+        InputRow = new InputPanel(this);
     }
 
     public HistoryPanel History { get; }
     public TranscriptPanel Transcript { get; }
+
+    /// <summary>
+    /// The single draft and its availability. Named <c>InputRow</c> rather than
+    /// <c>Input</c> so it does not shadow the <c>Sancho.Console.Input</c>
+    /// namespace the facade already imports.
+    /// </summary>
+    public InputPanel InputRow { get; }
 
     /// <summary>True when the run writes the plain line stream instead of the workspace.</summary>
     internal bool IsPlain => _mode == OutputMode.Plain;
@@ -295,7 +303,9 @@ public sealed class Display : IDisposable
             _queueAppended,
             _queueTrimmed,
             _chatFold,
-            _queueFold);
+            _queueFold,
+            InputRow.Draft,
+            InputRow.Available);
 
     private void DegradeBeforeFrames()
     {
@@ -521,6 +531,68 @@ public sealed class Display : IDisposable
             }
 
             return (current.Count - retained, previous.Count - retained);
+        }
+    }
+
+    /// <summary>
+    /// The one draft owner: a single <see cref="Input.DraftText"/> plus whether
+    /// commits can be delivered. Every mutation takes the display's render lock
+    /// and repaints, so a transcription, meter or resize frame sees a stable
+    /// snapshot and the draft survives every repaint.
+    /// </summary>
+    public sealed class InputPanel
+    {
+        private readonly Display _display;
+        private readonly DraftText _draft = new();
+        private bool _available = true;
+
+        internal InputPanel(Display display) => _display = display;
+
+        /// <summary>The raw draft text (test seam).</summary>
+        internal string Draft
+        {
+            get
+            {
+                lock (_display._renderLock)
+                    return _draft.Text;
+            }
+        }
+
+        /// <summary>True when a commit can be delivered (test seam).</summary>
+        internal bool Available
+        {
+            get
+            {
+                lock (_display._renderLock)
+                    return _available;
+            }
+        }
+
+        /// <summary>The trimmed text to deliver, or <c>null</c> when blank (test seam).</summary>
+        internal string? PendingText
+        {
+            get
+            {
+                lock (_display._renderLock)
+                    return _draft.PendingText;
+            }
+        }
+
+        internal void Append(char character) => MutateLocked(() => _draft.Append(character));
+
+        internal void RemoveLastCharacter() => MutateLocked(_draft.RemoveLastCharacter);
+
+        internal void Clear() => MutateLocked(_draft.Clear);
+
+        internal void SetAvailable(bool available) => MutateLocked(() => _available = available);
+
+        private void MutateLocked(Action mutate)
+        {
+            lock (_display._renderLock)
+            {
+                mutate();
+                _display.RepaintLocked();
+            }
         }
     }
 

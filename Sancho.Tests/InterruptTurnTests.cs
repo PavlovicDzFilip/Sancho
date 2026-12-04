@@ -417,6 +417,10 @@ public class InterruptTurnTests
             [typeof(InputCommand.InterruptOrQuit)] = new InputCommand.InterruptOrQuit(),
             [typeof(InputCommand.Scroll)] = new InputCommand.Scroll(
                 ScrollTarget.Chat, ScrollUnit.Line, ScrollDirection.Older),
+            [typeof(InputCommand.InsertCharacter)] = new InputCommand.InsertCharacter('x'),
+            [typeof(InputCommand.RemoveLastCharacter)] = new InputCommand.RemoveLastCharacter(),
+            [typeof(InputCommand.CommitDraft)] = new InputCommand.CommitDraft(),
+            [typeof(InputCommand.ClearDraft)] = new InputCommand.ClearDraft(),
             [typeof(InputCommand.Ignore)] = new InputCommand.Ignore(),
         };
 
@@ -435,7 +439,9 @@ public class InterruptTurnTests
                 audioSourceFactory: null!,
                 transcriptionService: null!,
                 cliArgs: CliArgs.Parse([]),
-                agentService: null,
+                // A non-null agent keeps this out of notes mode, so an
+                // accidentally non-empty commit cannot hit a null notes writer.
+                agentService: new ControllableAgentService(),
                 display: new Display(),
                 micMonitor: new AudioLevelMonitor(),
                 logger: new ListLogger<Orchestrator>());

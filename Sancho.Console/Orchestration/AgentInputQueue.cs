@@ -1,9 +1,10 @@
 namespace Sancho.Console.Orchestration;
 
 /// <summary>
-/// One pending spoken line and the speaker it came from. <see cref="FromMic"/>
-/// is <c>true</c> for the microphone (<c>Me</c>) and <c>false</c> for the
-/// system output (<c>Others</c>); the single-stream modes are always <c>Me</c>.
+/// One pending line and the speaker/stream it came from. <see cref="FromMic"/>
+/// is <c>true</c> for the user's own stream — microphone speech in every mode
+/// and a typed commit, which bypasses capture — and <c>false</c> for the system
+/// output (<c>Others</c>); the single-stream modes are always the user's own.
 /// </summary>
 internal readonly record struct QueuedSpeech(string Text, bool FromMic);
 
@@ -17,15 +18,22 @@ internal sealed class AgentInputQueue
 
     public QueuedSpeech[] Snapshot() { lock (_gate) return [.. _pending]; }
 
-    /// <summary>Queues a line from the microphone (the single-stream convenience).</summary>
-    public void Add(string sentence) => Add(sentence, fromMic: true);
+    /// <summary>Queues a line from the user's own stream (the single-stream convenience).</summary>
+    public bool Add(string sentence) => Add(sentence, fromMic: true);
 
-    public void Add(string sentence, bool fromMic)
+    /// <summary>
+    /// Queues one line and reports whether it was accepted. The stopped flag and
+    /// the append share this lock, so the return is the single atomic authority
+    /// for "accepted or refused" — there is no separate stopped-state query.
+    /// </summary>
+    public bool Add(string sentence, bool fromMic)
     {
         lock (_gate)
         {
-            if (!_stopped)
-                _pending.Add(new QueuedSpeech(sentence, fromMic));
+            if (_stopped)
+                return false;
+            _pending.Add(new QueuedSpeech(sentence, fromMic));
+            return true;
         }
     }
 

@@ -142,4 +142,36 @@ internal static class TextFold
         var prefix = builder.ToString();
         return (prefix, text[prefix.Length..]);
     }
+
+    /// <summary>
+    /// Returns the trailing part of <paramref name="text"/> that fits in
+    /// <paramref name="width"/> cells, keeping whole text elements. Used to keep
+    /// the end of a long draft (and its trailing insertion marker) visible.
+    /// </summary>
+    internal static string TailAtCellWidth(string text, int width)
+    {
+        if (width <= 0)
+            return "";
+        if (text.GetCellWidth() <= width)
+            return text;
+
+        // One char is one cell in the ASCII case the app ships for.
+        if (text.All(char.IsAscii))
+            return text[^width..];
+
+        var starts = StringInfo.ParseCombiningCharacters(text);
+        var cells = 0;
+        var start = text.Length;
+        for (var i = starts.Length - 1; i >= 0; i--)
+        {
+            var end = i + 1 < starts.Length ? starts[i + 1] : text.Length;
+            var elementCells = text[starts[i]..end].GetCellWidth();
+            if (cells + elementCells > width)
+                break;
+            cells += elementCells;
+            start = starts[i];
+        }
+
+        return text[start..];
+    }
 }

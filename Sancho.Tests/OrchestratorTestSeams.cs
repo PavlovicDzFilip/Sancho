@@ -38,9 +38,9 @@ internal static class OrchestratorTestSeams
             logger ?? NullLogger<Orchestrator>.Instance);
 
     internal static void SetNotes(Orchestrator orchestrator, StreamWriter writer)
-        => typeof(Orchestrator)
-            .GetField("_notes", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(orchestrator, writer);
+        => typeof(NotesFile)
+            .GetField("_writer", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(orchestrator.Workspace.Notes, writer);
 }
 
 /// <summary>The default local runner for tests that never execute a command.</summary>

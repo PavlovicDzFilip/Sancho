@@ -1,0 +1,74 @@
+using Sancho.Console;
+using Sancho.Console.Cli;
+using Xunit;
+
+namespace Sancho.Tests;
+
+/// <summary>
+/// The push-only pane API: the descriptor overload reproduces the legacy
+/// one-implicit-pane frame exactly, and a push to a non-selected pane retains
+/// its lines without repainting until that pane is selected.
+/// </summary>
+public class AgentPaneDisplayTests
+{
+    private static readonly IReadOnlyList<string> Help =
+        WorkspaceHelp.Compose(CliArgs.Parse([]), keyboardAvailable: true);
+
+    [Fact]
+    public void DescriptorOverloadAndLegacyConstructorRenderTheSameFrame()
+    {
+        (int, int) size = (80, 24);
+
+        using var legacyWriter = new StringWriter();
+        using var legacy = new Display(legacyWriter, () => size, OutputMode.Interactive, () => true);
+        legacy.Start(Help);
+        legacy.History.AppendLine("one");
+        legacy.History.AppendLine("two");
+        legacy.Transcript.Set(
+            [new Display.TranscriptLine("queued")], currentDelta: "live", hint: "hint",
+            hintColor: Display.HistoryColor.Dim);
+        legacy.Transcript.SetStatus("status", "status", Display.HistoryColor.Ok);
+        legacy.InputRow.Append('h');
+
+        using var paneWriter = new StringWriter();
+        using var pane = new Display(
+            [new AgentDescriptor("agent", 1, "agent")], paneWriter, () => size,
+            OutputMode.Interactive, () => true);
+        pane.Start(Help);
+        pane.AppendLine("agent", "one");
+        pane.AppendLine("agent", "two");
+        pane.SetTranscript(
+            "agent", [new Display.TranscriptLine("queued")], "live", "hint", Display.HistoryColor.Dim);
+        pane.SetStatus("agent", "status", "status", Display.HistoryColor.Ok);
+        pane.SetHint("agent", "hint", Display.HistoryColor.Dim);
+        pane.InputRow.Append('h');
+
+        Assert.Equal(legacy.LastFrame.ToArray(), pane.LastFrame.ToArray());
+    }
+
+    [Fact]
+    public void PushToANonSelectedPaneDoesNotRepaintUntilSelected()
+    {
+        (int, int) size = (80, 24);
+        using var writer = new StringWriter();
+        using var display = new Display(
+            [new AgentDescriptor("first", 1, "first"), new AgentDescriptor("second", 2, "second")],
+            writer, () => size, OutputMode.Interactive, () => true);
+        display.Start(Help);
+
+        Assert.Equal("first", display.SelectedAgentId);
+        Assert.Equal(["first", "second"], display.AgentIds);
+        var before = display.LastFrame.ToArray();
+
+        display.AppendLine("second", "hidden until selected");
+
+        Assert.Equal(before, display.LastFrame.ToArray());
+        Assert.DoesNotContain(
+            display.History.Lines, line => line.Text == "hidden until selected");
+
+        display.SelectAgent("second");
+
+        Assert.Equal("second", display.SelectedAgentId);
+        Assert.Contains(display.LastFrame, row => row.Contains("hidden until selected"));
+    }
+}

@@ -4,20 +4,37 @@ using System.Text;
 namespace Sancho.Console.LocalCommands;
 
 /// <summary>
-/// Presents one local command in chat: the dim prefix echo, sanitised and
-/// capped output lines, and an optional dim exit or start-failure line. It owns
-/// no process, queue or agent state; the injected runner is the only way it
-/// reaches the OS.
+/// Presents one local command in one agent's chat: the dim prefix echo,
+/// sanitised and capped output lines, and an optional dim exit or start-failure
+/// line. It owns no process, queue or agent state; the injected runner is the
+/// only way it reaches the OS.
 /// </summary>
-internal sealed class LocalCommand(ILocalCommandRunner runner, Display display)
+internal sealed class LocalCommand
 {
     internal const int MaxLines = 500;
     internal const int MaxBytes = 64 * 1024;
 
+    private readonly ILocalCommandRunner _runner;
+    private readonly Display _display;
+    private readonly string _agentId;
+
+    internal LocalCommand(ILocalCommandRunner runner, Display display, string agentId)
+    {
+        _runner = runner;
+        _display = display;
+        _agentId = agentId;
+    }
+
+    /// <summary>Targets the selected pane; the one-implicit-pane compatibility seam.</summary>
+    internal LocalCommand(ILocalCommandRunner runner, Display display)
+        : this(runner, display, display.SelectedAgentId)
+    {
+    }
+
     internal async Task RunAsync(string command, string workingDirectory, CancellationToken ct)
     {
         // The command is the trimmed '!' payload; the binding prefix is added here.
-        display.History.AppendLine($"!{command}", Display.HistoryColor.Dim);
+        _display.AppendLine(_agentId, $"!{command}", Display.HistoryColor.Dim);
 
         var lines = 0;
         var bytes = 0;
@@ -35,27 +52,27 @@ internal sealed class LocalCommand(ILocalCommandRunner runner, Display display)
             var lineBytes = Encoding.UTF8.GetByteCount(line) + (lines > 0 ? 1 : 0);
             if (lines >= MaxLines || bytes + lineBytes > MaxBytes)
             {
-                display.History.AppendLine("↳ output truncated", Display.HistoryColor.Dim);
+                _display.AppendLine(_agentId, "↳ output truncated", Display.HistoryColor.Dim);
                 truncated = true;
                 return;
             }
 
             lines++;
             bytes += lineBytes;
-            display.History.AppendLine(line);
+            _display.AppendLine(_agentId, line);
         }
 
-        var result = await runner.RunAsync(command, workingDirectory, OnOutputLine, ct);
+        var result = await _runner.RunAsync(command, workingDirectory, OnOutputLine, ct);
 
         switch (result)
         {
             case LocalCommandResult.Completed { ExitCode: 0 }:
                 break;
             case LocalCommandResult.Completed completed:
-                display.History.AppendLine($"↳ exit {completed.ExitCode}", Display.HistoryColor.Dim);
+                _display.AppendLine(_agentId, $"↳ exit {completed.ExitCode}", Display.HistoryColor.Dim);
                 break;
             case LocalCommandResult.FailedToStart failed:
-                display.History.AppendLine($"⚠ Could not start command: {failed.Message}");
+                _display.AppendLine(_agentId, $"⚠ Could not start command: {failed.Message}");
                 break;
             case LocalCommandResult.Cancelled:
                 // Shutdown: render nothing after the cancellation, including no exit line.

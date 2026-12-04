@@ -46,9 +46,7 @@ public class CandidateDroppedDisplayTests
         var writer = new StreamWriter(path, append: false) { AutoFlush = true };
         try
         {
-            typeof(Orchestrator)
-                .GetField("_notes", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .SetValue(orchestrator, writer);
+            OrchestratorTestSeams.SetNotes(orchestrator, writer);
 
             await DriveAsync(orchestrator,
                 new TranscriptionEvent.Completed("hello"),

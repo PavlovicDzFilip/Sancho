@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Logging.Abstractions;
 using Sancho.Console;
@@ -39,9 +38,7 @@ public class PlainContractTests
         using var output = new StringWriter();
         try
         {
-            typeof(Orchestrator)
-                .GetField("_notes", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .SetValue(orchestrator, writer);
+            OrchestratorTestSeams.SetNotes(orchestrator, writer);
 
             System.Console.SetOut(output);
             using var lifetime = new CancellationTokenSource();

@@ -1,5 +1,4 @@
-﻿using System.Reflection;
-using System.Runtime.CompilerServices;
+﻿using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Logging;
 using Sancho.Console;
 using Sancho.Console.Agents;
@@ -166,7 +165,7 @@ public class TypedInputFlowTests
         var path = Path.Combine(Path.GetTempPath(), "sancho-notes-" + Guid.NewGuid() + ".md");
         var session = new Session(args: new[] { "--notes" }, withAgent: false);
         using var notes = new StreamWriter(path, append: false) { AutoFlush = true };
-        SetNotes(session.Orchestrator, notes);
+        OrchestratorTestSeams.SetNotes(session.Orchestrator, notes);
 
         try
         {
@@ -189,7 +188,7 @@ public class TypedInputFlowTests
     {
         var session = new Session(args: new[] { "--notes" }, withAgent: false);
         using var notes = new ThrowingNotesWriter();
-        SetNotes(session.Orchestrator, notes);
+        OrchestratorTestSeams.SetNotes(session.Orchestrator, notes);
 
         session.Type("hello");
         Assert.True(session.Commit());
@@ -234,6 +233,13 @@ public class TypedInputFlowTests
 
         Assert.Equal("hello", session.Display.InputRow.Draft);
         Assert.False(session.Display.InputRow.Available);
+        Assert.Empty(session.Agent.Sent);
+        Assert.Empty(session.Orchestrator.InputQueue.Snapshot());
+
+        // AC17's "no later commit sends anything" is pinned here too, not only
+        // at the live-but-unavailable seam.
+        Assert.True(session.Commit());
+        Assert.Equal("hello", session.Display.InputRow.Draft);
         Assert.Empty(session.Agent.Sent);
         Assert.Empty(session.Orchestrator.InputQueue.Snapshot());
     }
@@ -341,11 +347,6 @@ public class TypedInputFlowTests
         var run = StyledText.Parse(row).Single(run => run.Text.Contains(text));
         Assert.Equal(expected, run.Style.Foreground);
     }
-
-    private static void SetNotes(Orchestrator orchestrator, StreamWriter writer)
-        => typeof(Orchestrator)
-            .GetField("_notes", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(orchestrator, writer);
 
     private static async IAsyncEnumerable<TranscriptionEvent> Scripted(
         TranscriptionEvent[] events, [EnumeratorCancellation] CancellationToken ct = default)

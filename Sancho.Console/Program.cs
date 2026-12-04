@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using System.Diagnostics;
 using System.Text;
 using Sancho.Console;
 using Sancho.Console.Audio;
@@ -369,11 +370,28 @@ async Task<int> Run()
         {
             var entry = plannedAgent.Entry;
             var plan = AgentStartPlanner.Plan(
-                entry, globalBackend, roster is not null, IsAvailable);
+                entry,
+                globalBackend,
+                roster is not null,
+                directoryExists: !plannedAgent.MissingDirectory,
+                IsAvailable);
             AgentService? agent = null;
-            var failure = plan.Failure;
-            if (plan.Decision == AgentStartDecision.Start)
-                (agent, failure) = CreateAgentFor(entry, plan.Backend!);
+            string? failure;
+            switch (plan)
+            {
+                case AgentStartPlan.Started started:
+                    (agent, failure) = CreateAgentFor(entry, started.Backend);
+                    break;
+                case AgentStartPlan.Notes:
+                    failure = null;
+                    break;
+                case AgentStartPlan.NotStarted notStarted:
+                    failure = notStarted.Failure;
+                    break;
+                default:
+                    throw new UnreachableException(
+                        $"Unhandled agent start plan: {plan.GetType().Name}");
+            }
 
             var workspace = new AgentWorkspace(
                 plannedAgent.Descriptor,

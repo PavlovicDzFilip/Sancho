@@ -28,9 +28,11 @@ public class MultiAgentProcessTests
         try
         {
             Directory.CreateDirectory(directory);
-            // An empty PATH makes hermes provably unavailable regardless of
-            // what the developer machine has installed.
-            var result = await Run(directory, emptyPath: true, "--agent", "hermes");
+            // On Unix the run checks ffmpeg before the backend, so the child
+            // PATH gets a fake ffmpeg that exits 0; hermes stays absent. On
+            // Windows ffmpeg is not checked, so an empty PATH is enough.
+            var path = OperatingSystem.IsWindows() ? "" : CreateFfmpegShim(directory);
+            var result = await Run(directory, path, "--agent", "hermes");
             Assert.Equal(2, result.ExitCode);
             Assert.Contains("hermes", result.Output, StringComparison.OrdinalIgnoreCase);
         }
@@ -60,9 +62,8 @@ public class MultiAgentProcessTests
         // unavailable backend: the planner marks it, the workspace fails it.
         var plan = AgentStartPlanner.Plan(
             new AgentRosterEntry("api", Directory.GetCurrentDirectory(), "hermes", false, false, null),
-            globalBackend: null, rosterRun: true, _ => false);
-        Assert.Equal(AgentStartDecision.Unavailable, plan.Decision);
-        workspace.Fail(plan.Failure!);
+            globalBackend: null, rosterRun: true, directoryExists: true, _ => false);
+        workspace.Fail(Assert.IsType<AgentStartPlan.NotStarted>(plan).Failure);
 
         Assert.True(workspace.IsFailed);
         Assert.False(workspace.InputQueue.Add("refused"));
@@ -172,8 +173,22 @@ public class MultiAgentProcessTests
         }
     }
 
+    /// <summary>A Unix ffmpeg shim that satisfies the preflight check without capture.</summary>
+    private static string CreateFfmpegShim(string root)
+    {
+        var shims = Path.Combine(root, "shims");
+        Directory.CreateDirectory(shims);
+        var ffmpeg = Path.Combine(shims, "ffmpeg");
+        File.WriteAllText(ffmpeg, "#!/bin/sh\nexit 0\n");
+        File.SetUnixFileMode(ffmpeg,
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
+            | UnixFileMode.GroupRead | UnixFileMode.GroupExecute
+            | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+        return shims;
+    }
+
     private static async Task<(int ExitCode, string Output)> Run(
-        string configDirectory, bool emptyPath = false, params string[] arguments)
+        string configDirectory, string? pathOverride = null, params string[] arguments)
     {
         var host = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet";
         var info = new ProcessStartInfo(host)
@@ -191,8 +206,8 @@ public class MultiAgentProcessTests
                  }.Concat(arguments))
             info.ArgumentList.Add(argument);
         info.Environment["SANCHO_CONFIG_DIR"] = configDirectory;
-        if (emptyPath)
-            info.Environment["PATH"] = "";
+        if (pathOverride is not null)
+            info.Environment["PATH"] = pathOverride;
         if (Directory.Exists(configDirectory))
             info.WorkingDirectory = configDirectory;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));

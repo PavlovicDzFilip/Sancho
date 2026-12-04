@@ -112,7 +112,13 @@ public class CliSurfaceTests
             var arguments = flag == "--dir" ? new[] { "--dir", project } : new[] { flag };
             var result = await Run(directory, arguments);
             Assert.Equal(2, result.ExitCode);
-            Assert.Contains("roster", result.Output, StringComparison.OrdinalIgnoreCase);
+
+            // macOS rejects --meeting before the roster is read; the other
+            // cases reach the roster-conflict message.
+            var expected = flag == "--meeting" && OperatingSystem.IsMacOS()
+                ? "--meeting supports"
+                : "roster";
+            Assert.Contains(expected, result.Output, StringComparison.OrdinalIgnoreCase);
         }
         finally
         {

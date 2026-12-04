@@ -1,5 +1,4 @@
 using Sancho.Console.Config;
-using Sancho.Console.Orchestration;
 using Xunit;
 
 namespace Sancho.Tests;
@@ -21,51 +20,51 @@ public class AgentStartPlannerTests
         var missing = Path.Combine(Path.GetTempPath(), "sancho-missing-" + Guid.NewGuid());
 
         var plan = AgentStartPlanner.Plan(
-            Entry(backend: "dummy", directory: missing), null, rosterRun: true, _ => true);
+            Entry(backend: "dummy", directory: missing),
+            globalBackend: null, rosterRun: true, directoryExists: false, _ => true);
 
-        Assert.Equal(AgentStartDecision.MissingDirectory, plan.Decision);
-        Assert.Contains(missing, plan.Failure);
+        var notStarted = Assert.IsType<AgentStartPlan.NotStarted>(plan);
+        Assert.Contains(missing, notStarted.Failure);
     }
 
     [Fact]
     public void UnavailableKnownBackendBecomesAnErroredRow()
     {
         var plan = AgentStartPlanner.Plan(
-            Entry(backend: "hermes"), globalBackend: null, rosterRun: true, _ => false);
+            Entry(backend: "hermes"),
+            globalBackend: null, rosterRun: true, directoryExists: true, _ => false);
 
-        Assert.Equal(AgentStartDecision.Unavailable, plan.Decision);
-        Assert.Equal("hermes", plan.Backend);
-        Assert.Contains("hermes", plan.Failure);
+        var notStarted = Assert.IsType<AgentStartPlan.NotStarted>(plan);
+        Assert.Contains("hermes", notStarted.Failure);
     }
 
     [Fact]
     public void AvailableBackendStarts()
     {
         var plan = AgentStartPlanner.Plan(
-            Entry(backend: "claude"), globalBackend: null, rosterRun: true, _ => true);
+            Entry(backend: "claude"),
+            globalBackend: null, rosterRun: true, directoryExists: true, _ => true);
 
-        Assert.Equal(AgentStartDecision.Start, plan.Decision);
-        Assert.Equal("claude", plan.Backend);
-        Assert.Null(plan.Failure);
+        Assert.Equal("claude", Assert.IsType<AgentStartPlan.Started>(plan).Backend);
     }
 
     [Fact]
     public void NotesEntryStartsWithoutCheckingAvailability()
     {
         var plan = AgentStartPlanner.Plan(
-            Entry(backend: "claude", notes: true), globalBackend: null, rosterRun: true, _ => false);
+            Entry(backend: "claude", notes: true),
+            globalBackend: null, rosterRun: true, directoryExists: true, _ => false);
 
-        Assert.Equal(AgentStartDecision.Notes, plan.Decision);
-        Assert.Null(plan.Failure);
+        Assert.IsType<AgentStartPlan.Notes>(plan);
     }
 
     [Fact]
     public void MissingGlobalBackendIsReported()
     {
-        var plan = AgentStartPlanner.Plan(Entry(), globalBackend: null, rosterRun: true, _ => true);
+        var plan = AgentStartPlanner.Plan(
+            Entry(), globalBackend: null, rosterRun: true, directoryExists: true, _ => true);
 
-        Assert.Equal(AgentStartDecision.NoBackend, plan.Decision);
-        Assert.NotNull(plan.Failure);
+        Assert.IsType<AgentStartPlan.NotStarted>(plan);
     }
 
     [Fact]
@@ -73,8 +72,13 @@ public class AgentStartPlannerTests
     {
         // The no-roster path keeps VerifyAvailable, which throws to exit 2.
         var plan = AgentStartPlanner.Plan(
-            Entry(backend: "hermes"), globalBackend: null, rosterRun: false, _ => false);
+            Entry(backend: "hermes"),
+            globalBackend: null, rosterRun: false, directoryExists: true, _ => false);
 
-        Assert.Equal(AgentStartDecision.Start, plan.Decision);
+        Assert.IsType<AgentStartPlan.Started>(plan);
     }
+
+    [Fact]
+    public void PlanCasesAreExactlyTheHandledSet()
+        => ClosedUnionAssertions.AssertCases<AgentStartPlan>("Notes", "NotStarted", "Started");
 }

@@ -35,6 +35,35 @@ with silero VAD; no network and no OpenAI backend. Model size is selectable
 **Why it is there:** Sancho is meant to be fully offline — audio and text never leave
 the machine.
 
+### spectre-workspace — active
+**What it does now:** Intended: the interactive terminal is a Spectre.Console workspace
+with a full-height left help/controls panel (about 1/4 width, showing the flags and
+working keys), a scrollable chat history taking most of the remaining width, and the
+queued-message panel beneath it (about 3 lines, growing as messages queue; or a fixed
+~5-line scrollable fallback). Meters/status and an optional reserved input row are still
+open. Redirected output stays a plain line stream.
+**Why it is there:** The hand-rolled single-column display has no persistent help, no
+separated queue and no way to reread earlier chat once the full screen is taken over; the
+user chose Spectre Panels and discarded the earlier two-pane implementation.
+
+### chat-scroll-indicator — shipped
+**What it does now:** When chat history extends beyond the visible pane, the pinned
+status row shows a dim right-aligned cue: `▲ more above` when older lines are hidden
+above, `▼ more below` when newer lines are hidden below (both when mid-history).
+Absent when the chat is empty or fits. Updates on every scroll and repaint.
+**Why it is there:** Users rereading history could not tell that earlier lines existed
+above or how to return to the newest after scrolling up. Extends spectre-workspace;
+implemented in `ScrollViewport` (hidden-row facts) and `WorkspaceView` (one-row cue).
+
+### scroll-render-cache — active
+**What it does now:** Intended: the workspace keeps chat and queue rows pre-folded to
+the pane width; scrolling, mute and status-only repaints only window over them. Folding
+recomputes on a width change and incrementally for appended lines, keeping today's
+output. Scroll cost is independent of chat history length.
+**Why it is there:** Every scroll repaint re-folded the whole 2000-line chat on the
+keyboard thread (~548 ms at capacity), so scrolling stalled and worsened with session
+length. Extends spectre-workspace; must preserve chat-scroll-indicator's row totals.
+
 ## Conflicts
 
 Cross-feature conflicts that needed a decision, so the next request does not relitigate

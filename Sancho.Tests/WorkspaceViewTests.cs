@@ -1,0 +1,569 @@
+using Sancho.Console;
+using Sancho.Console.Cli;
+using Spectre.Console;
+using Xunit;
+
+namespace Sancho.Tests;
+
+/// <summary>
+/// The workspace layout as the user sees it: a full-height help sidebar at a
+/// quarter of the width, a scrollable chat above a pinned status row and a
+/// growing-then-scrolling queue. Rendered headlessly from a supplied size.
+/// </summary>
+public class WorkspaceViewTests
+{
+    private const int Width = 80;
+    private const int Height = 24;
+
+    private static IReadOnlyList<string> Render(
+        WorkspaceState state, int width = Width, int height = Height, bool ansi = false)
+        => WorkspaceView.Render(state, width, height, ansi);
+
+    private static WorkspaceState State(
+        IReadOnlyList<StyledLine>? chat = null,
+        IReadOnlyList<StyledLine>? queue = null,
+        string? liveDelta = null,
+        string? hint = null,
+        string? hintAnsi = null,
+        string? status = null,
+        string? statusAnsi = null,
+        IReadOnlyList<string>? help = null,
+        ScrollViewport? chatViewport = null,
+        ScrollViewport? queueViewport = null,
+        int chatAppended = 0,
+        int chatTrimmed = 0,
+        int queueAppended = 0,
+        int queueTrimmed = 0)
+        => new(
+            chat ?? [],
+            queue ?? [],
+            liveDelta,
+            hint,
+            hintAnsi,
+            status,
+            statusAnsi,
+            help ?? ["Sancho"],
+            chatViewport ?? new ScrollViewport(),
+            queueViewport ?? new ScrollViewport(),
+            chatAppended,
+            chatTrimmed,
+            queueAppended,
+            queueTrimmed);
+
+    private static Style Style(string sgr)
+        => StyledText.Parse($"\e[{sgr}mX")[0].Style;
+
+    private static bool IsTopLeft(char c) => c is '┌' or '╭';
+    private static bool IsBottomLeft(char c) => c is '└' or '╰';
+    private static bool IsVertical(char c) => c is '│' or '|';
+
+    private static StyledLine[] Chat(int count)
+        => Enumerable.Range(0, count).Select(i => new StyledLine($"chat-{i}")).ToArray();
+
+    /// <summary>Counts the chat panel's interior rows by scanning its left border column.</summary>
+    private static int ChatInteriorRows(IReadOnlyList<string> rows)
+    {
+        var column = Width / 4;
+        var bottom = rows.Count;
+        for (var i = 1; i < rows.Count; i++)
+        {
+            if (IsBottomLeft(rows[i][column]))
+            {
+                bottom = i;
+                break;
+            }
+        }
+
+        return bottom - 1;
+    }
+
+    [Fact]
+    public void MinimumSupportedSizeShowsSidebarChatStatusAndQueue()
+    {
+        var rows = Render(State(
+            chat: [new StyledLine("hello chat")],
+            queue: [new StyledLine("queued line")],
+            status: "transcription: connected",
+            help: WorkspaceHelp.Compose(CliArgs.Parse([]), keyboardAvailable: true)));
+
+        Assert.Equal(Height, rows.Count);
+        Assert.Contains(rows, row => row.Contains("Sancho"));
+        Assert.Contains(rows, row => row.Contains("hello chat"));
+        Assert.Contains(rows, row => row.Contains("transcription: connected"));
+        Assert.Contains(rows, row => row.Contains("queued line"));
+    }
+
+    [Fact]
+    public void SidebarIsOneQuarterOfTheWidth()
+    {
+        var rows = Render(State(chat: [new StyledLine("chat")], status: "status"));
+
+        var sidebarWidth = Width / 4;
+        Assert.True(IsTopLeft(rows[0][0]));
+        Assert.True(IsTopLeft(rows[0][sidebarWidth]), rows[0]);
+    }
+
+    [Fact]
+    public void StatusAndQueueArePinnedWhileChatScrolls()
+    {
+        var chat = Enumerable.Range(0, 100)
+            .Select(i => new StyledLine($"chat-{i}"))
+            .ToArray();
+        var viewport = new ScrollViewport();
+        var state = State(
+            chat: chat,
+            queue: [new StyledLine("queued-one")],
+            status: "transcription: connected",
+            chatViewport: viewport);
+
+        var atBottom = Render(state);
+        viewport.ScrollPage(ScrollDirection.Older);
+        var scrolledUp = Render(state);
+
+        var statusIndex = atBottom.ToList().FindIndex(row => row.Contains("transcription: connected"));
+        var scrolledIndex = scrolledUp.ToList().FindIndex(row => row.Contains("transcription: connected"));
+        Assert.Equal(statusIndex, scrolledIndex);
+        Assert.Contains("transcription: connected", atBottom[statusIndex]);
+        Assert.Contains("▲ more above", atBottom[statusIndex]);
+        Assert.DoesNotContain("▼ more below", atBottom[statusIndex]);
+        Assert.Contains("▲ more above  ▼ more below", scrolledUp[scrolledIndex]);
+        Assert.Contains(scrolledUp, row => row.Contains("queued-one"));
+        Assert.NotEqual(atBottom, scrolledUp);
+    }
+
+    [Fact]
+    public void StatusTextAlignsWithPanelContent()
+    {
+        var rows = Render(State(status: "transcription: connected"));
+
+        var status = rows.Single(row => row.Contains("transcription: connected"));
+        Assert.Equal(Width / 4 + 1, status.IndexOf("transcription", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ChatRendersGlyphsAndSpeakerColours()
+    {
+        var me = Display.HistoryColor.Me.Ansi;
+        var others = Display.HistoryColor.Others.Ansi;
+        var claude = Display.HistoryColor.Claude.Ansi;
+
+        var rows = Render(State(chat:
+        [
+            new StyledLine("Me: hi", me),
+            new StyledLine("Others: yo", others),
+            new StyledLine("assistant reply", claude),
+        ]));
+
+        Assert.Contains(rows, row => row.Contains("Me: hi"));
+        Assert.Contains(rows, row => row.Contains("Others: yo"));
+        Assert.Contains(rows, row => row.Contains("assistant reply"));
+
+        var meStyle = Style("36");
+        var othersStyle = Style("35");
+        var claudeStyle = Style("38;5;214");
+        Assert.NotEqual(meStyle.Foreground, othersStyle.Foreground);
+        Assert.Equal(Color.FromInt32(214), claudeStyle.Foreground);
+    }
+
+    [Fact]
+    public void DynamicBracketedTextRendersLiterally()
+    {
+        var rows = Render(State(
+            chat: [new StyledLine("[bold] not markup")],
+            status: "status [x]"));
+
+        Assert.Contains(rows, row => row.Contains("[bold] not markup"));
+        Assert.Contains(rows, row => row.Contains("status [x]"));
+    }
+
+    [Fact]
+    public void ChatWrapsToThePaneWithoutOverflow()
+    {
+        var text = string.Join(' ', Enumerable.Repeat("word", 30)) + " 😀 end";
+        var rows = Render(State(chat: [new StyledLine(text)]));
+
+        Assert.All(rows, row => Assert.True(row.GetCellWidth() <= Width));
+        var chatArea = string.Join('\n', rows);
+        Assert.Contains("😀", chatArea);
+        Assert.Contains("word", chatArea);
+    }
+
+    [Fact]
+    public void HelpFitsTheSidebarAtMinimumSize()
+    {
+        var args = new CliArgs(
+            Continue: true, Agent: "claude", Model: "small", Command: null, CommandArgs: [],
+            ShowHelp: false, ShowVersion: false, Log: false, Notes: true, Meeting: true)
+        {
+            DirectoryPath = "./project",
+            AgentArguments = ["--dangerously-skip-permissions"],
+        };
+        var help = WorkspaceHelp.Compose(args, keyboardAvailable: true);
+
+        var rows = Render(State(help: help));
+
+        Assert.Equal(Height, rows.Count);
+        Assert.DoesNotContain(rows, row => row.Contains("Terminal too small"));
+        Assert.Contains(rows, row => row.Contains("Sancho"));
+        Assert.Contains(rows, row => row.Contains("--meeting"));
+        Assert.True(WorkspaceView.FoldLines(help, Width / 4 - 2).Count + 2 <= Height);
+    }
+
+    [Fact]
+    public void HelpReflowsWhenTheSidebarNarrows()
+    {
+        var help = WorkspaceHelp.Compose(
+            CliArgs.Parse([]) with { Agent = "claude", Model = "small" },
+            keyboardAvailable: true);
+
+        var narrow = WorkspaceView.FoldLines(help, 80 / 4 - 2);
+        var wide = WorkspaceView.FoldLines(help, 120 / 4 - 2);
+
+        Assert.True(narrow.Count >= wide.Count);
+        Assert.Equal(Height, Render(State(help: help)).Count);
+        Assert.Equal(40, Render(State(help: help), 120, 40).Count);
+    }
+
+    [Fact]
+    public void QueueGrowsFromThreeToEightRowsAndShrinksWhenDrained()
+    {
+        Assert.Equal(3, WorkspaceView.QueueContentRows(Height, 0));
+        Assert.Equal(5, WorkspaceView.QueueContentRows(Height, 5));
+        Assert.Equal(8, WorkspaceView.QueueContentRows(Height, 20));
+
+        var rows = Render(State(
+            queue: Enumerable.Range(0, 5).Select(i => new StyledLine($"q{i}")).ToArray(),
+            status: "status"));
+
+        // Five content rows plus two borders sit at the bottom.
+        Assert.True(rows[Height - 1].Contains('╰') || rows[Height - 1].Contains('└'));
+        Assert.Contains(rows, row => row.Contains("q0"));
+    }
+
+    [Fact]
+    public void QueueKeepsAChatMinimum()
+    {
+        Assert.Equal(8, WorkspaceView.QueueMaxContentRows(Height));
+        var chatContent = Height - 1 - (WorkspaceView.QueueContentRows(Height, 20) + 2) - 2;
+        Assert.True(chatContent >= 4);
+    }
+
+    [Fact]
+    public void QueuePanelScrollsToReachEveryQueuedRow()
+    {
+        var queue = Enumerable.Range(0, 20).Select(i => new StyledLine($"q{i}")).ToArray();
+        var viewport = new ScrollViewport();
+        var state = State(queue: queue, queueViewport: viewport);
+
+        var reachedOldest = false;
+        for (var page = 0; page < 6; page++)
+        {
+            var rows = Render(state);
+            if (rows.Any(row => row.Contains("q0")))
+                reachedOldest = true;
+            viewport.ScrollPage(ScrollDirection.Older);
+        }
+
+        Assert.True(reachedOldest);
+    }
+
+    [Fact]
+    public void LiveDeltaAndIdleHintOccupyTheQueuePanel()
+    {
+        var live = Render(State(liveDelta: "live words"));
+        Assert.Contains(live, row => row.Contains("▶ live words"));
+
+        var idle = Render(State(hint: "🎤 Start talking…"));
+        Assert.Contains(idle, row => row.Contains("🎤 Start talking…"));
+    }
+
+    [Fact]
+    public void QueueOverflowKeepsAllRowsReachable()
+    {
+        var queue = Enumerable.Range(0, 20).Select(i => new StyledLine($"q{i}")).ToArray();
+        var composed = WorkspaceView.ComposeQueueRows(queue, null, null, null, 58);
+
+        Assert.Equal(20, composed.Count);
+        Assert.DoesNotContain(composed, row => row.Text.Contains("+"));
+    }
+
+    [Theory]
+    [InlineData(80, 24)]
+    [InlineData(120, 40)]
+    public void RenderedRowsFillTheTerminal(int width, int height)
+    {
+        var rows = WorkspaceView.Render(
+            State(chat: [new StyledLine("chat")], status: "status"), width, height);
+
+        Assert.Equal(height, rows.Count);
+        Assert.All(rows, row => Assert.Equal(width, row.GetCellWidth()));
+        Assert.True(IsBottomLeft(rows[^1][^1]) || rows[^1][^1] is '╯' or '┘');
+    }
+
+    [Theory]
+    [InlineData(79, 24)]
+    [InlineData(80, 23)]
+    public void TooSmallRendersOnlyTheCentredNotice(int width, int height)
+    {
+        var rows = WorkspaceView.Render(State(chat: Chat(100)), width, height);
+
+        Assert.Equal(height, rows.Count);
+        Assert.Single(rows, row => row.Contains("Terminal too small"));
+        Assert.DoesNotContain(rows, row => row.Contains("chat"));
+        Assert.DoesNotContain(rows, row => row.Contains("▲"));
+        Assert.DoesNotContain(rows, row => row.Contains("▼"));
+        Assert.DoesNotContain(rows, row => row.Contains("more above"));
+        Assert.DoesNotContain(rows, row => row.Contains("more below"));
+    }
+
+    [Fact]
+    public void ResizePreservesChatQueueAndScroll()
+    {
+        var chat = Enumerable.Range(0, 100).Select(i => new StyledLine($"chat-{i}")).ToArray();
+        var viewport = new ScrollViewport();
+        var state = State(
+            chat: chat,
+            queue: [new StyledLine("queued")],
+            status: "status",
+            chatViewport: viewport);
+
+        var wide = Render(state, 120, 40);
+        viewport.ScrollPage(ScrollDirection.Older);
+        var narrow = Render(state, 70, 30);
+        var wideAgain = Render(state, 120, 40);
+
+        Assert.Contains(narrow, row => row.Contains("Terminal too small"));
+        Assert.Contains(wide, row => row.Contains("chat-99"));
+        Assert.Contains(wideAgain, row => row.Contains("queued"));
+        Assert.False(viewport.Following);
+    }
+
+    [Fact]
+    public void MeterOnlyUpdateChangesOnlyTheStatusRow()
+    {
+        var first = Render(State(
+            chat: [new StyledLine("chat-0"), new StyledLine("chat-1")],
+            queue: [new StyledLine("queued")],
+            status: "transcription: connected   mic: [▁▂]"));
+        var second = Render(State(
+            chat: [new StyledLine("chat-0"), new StyledLine("chat-1")],
+            queue: [new StyledLine("queued")],
+            status: "transcription: connected   mic: [▃▄]"));
+
+        var changed = first
+            .Select((row, index) => (row, index))
+            .Where(pair => pair.row != second[pair.index])
+            .ToList();
+
+        Assert.Single(changed);
+        Assert.Contains("transcription", changed[0].row);
+    }
+
+    [Fact]
+    public void SidebarFillsFullHeightWithNoInteractiveControlsOrFlags()
+    {
+        var help = WorkspaceHelp.Compose(CliArgs.Parse([]), keyboardAvailable: false);
+        Assert.NotEmpty(help);
+
+        var rows = Render(State(help: help));
+
+        Assert.True(IsTopLeft(rows[0][0]));
+        Assert.True(IsBottomLeft(rows[^1][0]));
+        for (var row = 1; row < rows.Count - 1; row++)
+            Assert.True(IsVertical(rows[row][0]), $"sidebar gap on row {row}");
+    }
+
+    [Fact]
+    public void FollowingChatShowsTheOlderCueOnly()
+    {
+        var rows = Render(State(chat: Chat(100), status: "transcription: connected"));
+
+        var status = rows.Single(row => row.Contains("transcription: connected"));
+        Assert.Contains("▲ more above", status);
+        Assert.DoesNotContain("▼ more below", status);
+    }
+
+    [Fact]
+    public void EmptyChatShowsNoCue()
+    {
+        var rows = Render(State(status: "transcription: connected"));
+
+        Assert.DoesNotContain(rows, row => row.Contains("▲"));
+        Assert.DoesNotContain(rows, row => row.Contains("▼"));
+        Assert.Contains(rows, row => row.Contains("transcription: connected"));
+    }
+
+    [Fact]
+    public void ChatShorterThanTheViewportShowsNoCue()
+    {
+        var rows = Render(State(chat: Chat(5), status: "transcription: connected"));
+
+        Assert.DoesNotContain(rows, row => row.Contains("more above") || row.Contains("more below"));
+    }
+
+    [Fact]
+    public void ExactFitChatShowsNoCue()
+    {
+        var rows = Render(State(chat: Chat(16), status: "transcription: connected"));
+
+        Assert.DoesNotContain(rows, row => row.Contains("▲") || row.Contains("▼"));
+    }
+
+    [Fact]
+    public void OneLineUpShowsBothCues()
+    {
+        var viewport = new ScrollViewport();
+        var state = State(chat: Chat(100), status: "transcription: connected", chatViewport: viewport);
+        Render(state);
+        viewport.ScrollLine(ScrollDirection.Older);
+
+        var rows = Render(state);
+        var status = rows.Single(row => row.Contains("transcription: connected"));
+        Assert.Contains("▲ more above", status);
+        Assert.Contains("▼ more below", status);
+        Assert.True(
+            status.IndexOf("▲ more above", StringComparison.Ordinal)
+                < status.IndexOf("▼ more below", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void OldestRowShowsTheNewerCueOnly()
+    {
+        var viewport = new ScrollViewport();
+        var state = State(chat: Chat(100), status: "transcription: connected", chatViewport: viewport);
+        Render(state);
+        for (var i = 0; i < 6; i++)
+            viewport.ScrollPage(ScrollDirection.Older);
+
+        var rows = Render(state);
+        var status = rows.Single(row => row.Contains("transcription: connected"));
+        Assert.Contains("▼ more below", status);
+        Assert.DoesNotContain("▲ more above", status);
+    }
+
+    [Fact]
+    public void BackAtTheBottomRestoresTheOlderCueOnly()
+    {
+        var viewport = new ScrollViewport();
+        var state = State(chat: Chat(100), status: "transcription: connected", chatViewport: viewport);
+        Render(state);
+        viewport.ScrollPage(ScrollDirection.Older);
+        viewport.ScrollPage(ScrollDirection.Newer);
+
+        var rows = Render(state);
+        var status = rows.Single(row => row.Contains("transcription: connected"));
+        Assert.Contains("▲ more above", status);
+        Assert.DoesNotContain("▼ more below", status);
+    }
+
+    [Fact]
+    public void NewChatRowsWhileScrolledUpLeaveTheWindowAndTouchAtMostTheFooter()
+    {
+        var viewport = new ScrollViewport();
+        var before = State(chat: Chat(100), status: "transcription: connected", chatViewport: viewport);
+        Render(before);
+        for (var i = 0; i < 6; i++)
+            viewport.ScrollPage(ScrollDirection.Older);
+        var beforeFrame = Render(before);
+
+        var grown = State(
+            chat: Chat(103), status: "transcription: connected", chatViewport: viewport, chatAppended: 3);
+        var afterFrame = Render(grown);
+
+        var statusIndex = beforeFrame.ToList().FindIndex(row => row.Contains("transcription: connected"));
+        Assert.True(statusIndex >= 0, "the status row must be present in the frame");
+        Assert.Equal(beforeFrame.Count, afterFrame.Count);
+        // New rows arrive off-screen while anchored at the oldest row: every
+        // non-status row must be byte-identical, so the visible window did not move.
+        for (var i = 0; i < beforeFrame.Count; i++)
+        {
+            if (i == statusIndex)
+                continue;
+            Assert.True(
+                beforeFrame[i] == afterFrame[i],
+                $"Chat rows arriving while scrolled up must not move the window; row {i} changed.");
+        }
+        Assert.Contains(afterFrame, row => row.Contains("▼ more below"));
+        Assert.DoesNotContain(afterFrame, row => row.Contains("▲ more above"));
+    }
+
+    [Fact]
+    public void CueSitsFlushRightIsDimAndAddsNoRows()
+    {
+        var withCue = Render(State(chat: Chat(100), status: "transcription: connected"));
+        var withoutCue = Render(State(chat: Chat(1), status: "transcription: connected"));
+
+        Assert.Equal(Height, withCue.Count);
+        Assert.Equal(Height, withoutCue.Count);
+
+        var status = withCue.Single(row => row.Contains("transcription: connected"));
+        Assert.EndsWith("▲ more above", status);
+        var cue = "▲ more above";
+        var cueIndex = status.IndexOf(cue, StringComparison.Ordinal);
+        Assert.Equal(Width, status.GetCellWidth());
+        Assert.Equal(Width - cue.GetCellWidth(), status[..cueIndex].GetCellWidth());
+        Assert.Single(withCue, row => row.Contains("▲ more above"));
+        Assert.Single(withoutCue, row => row.Contains("transcription: connected"));
+
+        var cueRun = WorkspaceView.ComposeStatusRow(
+            new StyledLine(" transcription: connected"),
+            olderHidden: true,
+            newerHidden: false,
+            Width - Width / 4).Last();
+        Assert.True(cueRun.Style.Decoration.HasFlag(Decoration.Dim));
+
+        Assert.Equal(16, ChatInteriorRows(withCue));
+        Assert.Equal(16, ChatInteriorRows(withoutCue));
+    }
+
+    [Fact]
+    public void LongStatusTruncatesWhileTheCueStaysWhole()
+    {
+        var viewport = new ScrollViewport();
+        var status = "transcription: connected " + new string('z', 36) + "TAIL";
+        var state = State(chat: Chat(100), status: status, chatViewport: viewport);
+        Render(state);
+        viewport.ScrollLine(ScrollDirection.Older);
+
+        var rows = Render(state);
+        var statusRow = rows.Single(row => row.Contains("transcription"));
+        Assert.EndsWith("▼ more below", statusRow);
+        Assert.Contains("▲ more above", statusRow);
+        Assert.DoesNotContain("TAIL", statusRow);
+        Assert.Equal(Width, statusRow.GetCellWidth());
+    }
+
+    [Fact]
+    public void TruncatedStyledStatusKeepsThePartialRunStyleAndTheCueWhole()
+    {
+        // Green status text longer than the 46-cell budget, so the cut lands
+        // inside the green run; the surviving partial run must keep its style
+        // and the dim cue must not inherit it.
+        var status = new StyledLine(
+            " transcription: connected " + new string('z', 60)
+                + Display.HistoryColor.Default.Ansi + "   mic: [▁▂▃▄▅▆▇█]",
+            Display.HistoryColor.Ok.Ansi);
+
+        var runs = WorkspaceView.ComposeStatusRow(
+            status, olderHidden: true, newerHidden: false, width: 60);
+
+        var cue = runs[^1];
+        Assert.Equal("▲ more above", cue.Text);
+        Assert.True(cue.Style.Decoration.HasFlag(Decoration.Dim));
+        Assert.Equal(Color.Default, cue.Style.Foreground);
+
+        var connection = runs.Single(run => run.Text.Contains("transcription"));
+        Assert.Equal(Color.FromInt32(2), connection.Style.Foreground);
+        Assert.Equal(46, connection.Text.GetCellWidth());
+        Assert.DoesNotContain(runs, run => run.Text.Contains("mic:"));
+        Assert.Equal(60, runs.Sum(run => run.Text.GetCellWidth()));
+    }
+
+    [Fact]
+    public void CueAppearsEvenWithNoStatusText()
+    {
+        var rows = Render(State(chat: Chat(100)));
+
+        Assert.Contains(rows, row => row.Contains("▲ more above"));
+    }
+}

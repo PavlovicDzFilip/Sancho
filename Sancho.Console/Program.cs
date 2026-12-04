@@ -7,6 +7,7 @@ using Sancho.Console.Audio;
 using Sancho.Console.Cli;
 using Sancho.Console.Config;
 using Sancho.Console.Logging;
+using Sancho.Console.LocalCommands;
 using Sancho.Console.Orchestration;
 using Sancho.Console.Agents;
 using Sancho.Console.Transcription;
@@ -324,6 +325,7 @@ async Task<int> Run(LogFileWriter? logFile)
     services.AddSingleton<Display>();
     services.AddSingleton<AudioLevelMonitor>();
     services.AddSingleton<AudioSourceFactory>();
+    services.AddSingleton<ILocalCommandRunner, ShellCommandRunner>();
     services.AddSingleton<WhisperModelSpec>(whisperSpec); // resolved above: defaults < config < flags
     services.AddSingleton<LocalSttModels>();
     services.AddSingleton<LocalTranscriptionService>();
@@ -346,6 +348,7 @@ async Task<int> Run(LogFileWriter? logFile)
             null,
             sp.GetRequiredService<Display>(),
             sp.GetRequiredService<AudioLevelMonitor>(),
+            sp.GetRequiredService<ILocalCommandRunner>(),
             sp.GetRequiredService<ILogger<Orchestrator>>()));
     }
     else

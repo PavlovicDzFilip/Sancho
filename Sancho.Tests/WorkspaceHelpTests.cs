@@ -89,6 +89,24 @@ public class WorkspaceHelpTests
     }
 
     [Fact]
+    public void HelpListsTheTypedPrefixesWhenKeysAreAvailable()
+    {
+        var text = string.Join('\n', WorkspaceHelp.Compose(CliArgs.Parse([]), keyboardAvailable: true));
+
+        Assert.Contains("!cmd: run locally", text);
+        Assert.Contains("/cmd: agent command", text);
+    }
+
+    [Fact]
+    public void HelpOmitsTheTypedPrefixesWhenStdinIsRedirected()
+    {
+        var text = string.Join('\n', WorkspaceHelp.Compose(CliArgs.Parse([]), keyboardAvailable: false));
+
+        Assert.DoesNotContain("!cmd", text);
+        Assert.DoesNotContain("/cmd", text);
+    }
+
+    [Fact]
     public void HelpListsOnlyPassedFlags()
     {
         var text = string.Join('\n', WorkspaceHelp.Compose(CliArgs.Parse([]), keyboardAvailable: true));

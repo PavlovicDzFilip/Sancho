@@ -116,7 +116,7 @@ public class MeetingHintTests
         // A dedicated plain display keeps cue assertions off the shared console.
         var display = new Display(
             new StringWriter(), () => (80, 24), OutputMode.Plain, () => false);
-        var orchestrator = new Orchestrator(
+        var orchestrator = OrchestratorTestSeams.Create(
             audioSourceFactory: null!,
             transcriptionService: null!,
             cliArgs: CliArgs.Parse(args),

@@ -81,7 +81,7 @@ public class SpeakerStylingTests
         var display = new Display();
         Assert.True(display.IsPlain, "the test host must redirect stdout");
         var agent = new CapturingAgent();
-        var orchestrator = new Orchestrator(
+        var orchestrator = OrchestratorTestSeams.Create(
             audioSourceFactory: null!,
             transcriptionService: null!,
             cliArgs: CliArgs.Parse(["--meeting"]),
@@ -114,7 +114,7 @@ public class SpeakerStylingTests
     public async Task CompletedUtterancePrintsOnceAtCapture()
     {
         var display = new Display();
-        var orchestrator = new Orchestrator(
+        var orchestrator = OrchestratorTestSeams.Create(
             audioSourceFactory: null!,
             transcriptionService: null!,
             cliArgs: CliArgs.Parse([]),

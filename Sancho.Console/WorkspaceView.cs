@@ -1,4 +1,3 @@
-using System.Text;
 using Spectre.Console;
 using Spectre.Console.Rendering;
 
@@ -376,33 +375,10 @@ internal static class WorkspaceView
 
     private static string PadToCells(string row, int width)
     {
-        var visible = StripAnsi(row);
+        var visible = StyledText.ToPlain(row);
         var cells = visible.GetCellWidth();
         if (cells >= width)
             return row;
         return row + new string(' ', width - cells);
-    }
-
-    private static string StripAnsi(string text)
-    {
-        if (text.IndexOf('\e') < 0)
-            return text;
-
-        var plain = new StringBuilder(text.Length);
-        for (var i = 0; i < text.Length; i++)
-        {
-            if (text[i] == '\e' && i + 1 < text.Length && text[i + 1] == '[')
-            {
-                var end = text.IndexOf('m', i + 2);
-                if (end < 0)
-                    break;
-                i = end;
-                continue;
-            }
-
-            plain.Append(text[i]);
-        }
-
-        return plain.ToString();
     }
 }

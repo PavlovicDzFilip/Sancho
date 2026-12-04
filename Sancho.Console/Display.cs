@@ -363,6 +363,8 @@ public sealed class Display : IDisposable
     /// <summary>Chat history — scrolls inside its own pane.</summary>
     public sealed class HistoryPanel
     {
+        private const string ToolCallLabel = "🔧 Tool Call";
+
         private readonly Display _display;
         private readonly List<StyledLine> _lines = [];
 
@@ -379,8 +381,36 @@ public sealed class Display : IDisposable
 
         /// <summary>Append one complete line to the chat pane.</summary>
         public void AppendLine(string text, HistoryColor? color = null)
+            => AppendStyled(new StyledLine(text, (color ?? HistoryColor.Default).Ansi));
+
+        /// <summary>
+        /// Appends the one dim line for a closed tool-call run. The full logical
+        /// line is retained; the fold hint marks it for single-row trimming so a
+        /// resize re-trims it and the count/failure tail survives.
+        /// </summary>
+        internal void AppendToolCall(ToolCallSummary summary)
         {
-            var styled = new StyledLine(text, (color ?? HistoryColor.Default).Ansi);
+            var tail = ToolCallTail(summary);
+            var text = ToolCallHead(summary) + tail;
+            AppendStyled(new StyledLine(text, HistoryColor.Dim.Ansi, new FoldHint(tail)));
+        }
+
+        private static string ToolCallHead(ToolCallSummary summary)
+            => (summary.Name, summary.Preview) switch
+            {
+                ("", _) => ToolCallLabel,
+                (var name, "") => $"{ToolCallLabel} {name}",
+                (var name, var preview) => $"{ToolCallLabel} {name}: {preview}",
+            };
+
+        private static string ToolCallTail(ToolCallSummary summary)
+        {
+            var tail = summary.UseCount > 1 ? $" (+{summary.UseCount - 1})" : "";
+            return summary.Failed ? tail + " ✗" : tail;
+        }
+
+        private void AppendStyled(StyledLine styled)
+        {
             lock (_display._renderLock)
             {
                 _lines.Add(styled);
@@ -393,7 +423,7 @@ public sealed class Display : IDisposable
                 }
 
                 if (_display.IsPlain)
-                    _display._plain.Line(text);
+                    _display._plain.Line(styled.Text);
                 else
                     _display.RepaintLocked();
             }

@@ -65,6 +65,17 @@ public class AgentRosterTests
     }
 
     [Fact]
+    public void PresentFileWithoutAgentsArrayNamesTheFile()
+    {
+        using var temp = new TempDir();
+        var path = temp.Write("{}");
+
+        var error = Assert.Throws<RosterException>(() => AgentRoster.Load(temp.Path, path));
+        Assert.Contains(path, error.Message);
+        Assert.Contains("agents", error.Message);
+    }
+
+    [Fact]
     public void EntryResolvesRelativeDirectoryAndDefaults()
     {
         using var temp = new TempDir();

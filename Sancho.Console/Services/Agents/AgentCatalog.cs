@@ -18,6 +18,9 @@ internal sealed class AgentCatalog
     private readonly AgentLaunchOptions _baseOptions;
     private readonly Func<string, string, IReadOnlyList<AgentService.SessionSummary>> _listSessions;
 
+    /// <param name="listSessions">
+    /// Test seam for the real per-backend stores; production leaves it null.
+    /// </param>
     internal AgentCatalog(
         ILoggerFactory loggerFactory,
         AgentLaunchOptions baseOptions,

@@ -48,6 +48,22 @@ public class SelectionGestureTests
     }
 
     [Fact]
+    public void TabInANoRosterRunKeepsNormalFocusAndTypingWorks()
+    {
+        var display = new Display(
+            new StringWriter(), () => (80, 24), OutputMode.Plain, () => false);
+        var orchestrator = OrchestratorTestSeams.Create(
+            null!, null!, CliArgs.Parse([]), agentService: null, display,
+            new AudioLevelMonitor(), logger: NullLogger<Orchestrator>.Instance);
+
+        Assert.True(orchestrator.HandleCommand(new InputCommand.FocusNext()));
+        Assert.Equal(FocusPanel.Normal, display.Focus);
+
+        Assert.True(orchestrator.HandleCommand(new InputCommand.InsertCharacter('x')));
+        Assert.Equal("x", display.InputRow.Draft);
+    }
+
+    [Fact]
     public void TabTogglesAgentsFocus()
     {
         var (display, orchestrator) = Create();

@@ -146,6 +146,9 @@ public sealed class Display : IDisposable
     /// <summary>True when the run writes the plain line stream instead of the workspace.</summary>
     internal bool IsPlain => _mode == OutputMode.Plain;
 
+    /// <summary>True when a roster exists and the Agents panel can receive focus.</summary>
+    internal bool ShowRoster => _showRoster;
+
     /// <summary>The last rendered frame (test seam; empty before the first frame).</summary>
     internal IReadOnlyList<string> LastFrame => _lastFrame ?? [];
 

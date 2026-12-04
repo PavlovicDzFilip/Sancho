@@ -4,6 +4,7 @@ using Sancho.Console;
 using Sancho.Console.Agents;
 using Sancho.Console.Audio;
 using Sancho.Console.Cli;
+using Sancho.Console.Config;
 using Sancho.Console.Orchestration;
 using Xunit;
 
@@ -11,23 +12,25 @@ namespace Sancho.Tests;
 
 /// <summary>
 /// Multi-agent startup and shutdown at composition boundaries. The full
-/// process path needs a downloaded whisper model, so the run-path cases drive
-/// the same workspace/orchestrator seams in-process; the backend-availability
-/// case runs before model download and stays a real process test.
+/// process path needs a downloaded whisper model and a capture device, so the
+/// run-path cases drive the same workspace/orchestrator seams in-process; the
+/// backend-availability case runs before model download and stays a real
+/// process test. The key-press case proves the press sequence and that a
+/// failed workspace closes its notes writer; it does not drive RunAsync's
+/// awaited shutdown of real backend processes.
 /// </summary>
 public class MultiAgentProcessTests
 {
     [Fact]
     public async Task NoRosterUnavailableBackendExitsTwo()
     {
-        if (AgentDetector.IsOnPath("hermes"))
-            Assert.Skip("hermes is installed in this environment.");
-
         var directory = Path.Combine(Path.GetTempPath(), "sancho-no-roster-" + Guid.NewGuid());
         try
         {
             Directory.CreateDirectory(directory);
-            var result = await Run(directory, "--agent", "hermes");
+            // An empty PATH makes hermes provably unavailable regardless of
+            // what the developer machine has installed.
+            var result = await Run(directory, emptyPath: true, "--agent", "hermes");
             Assert.Equal(2, result.ExitCode);
             Assert.Contains("hermes", result.Output, StringComparison.OrdinalIgnoreCase);
         }
@@ -53,8 +56,13 @@ public class MultiAgentProcessTests
             NullLogger<Orchestrator>.Instance);
         display.Start(["Sancho"]);
 
-        // The same state Program reaches for a known-but-unavailable backend.
-        workspace.Fail("Assistant unavailable — 'hermes' is not installed or not logged in.");
+        // The same decision and state Program reaches for a known-but-
+        // unavailable backend: the planner marks it, the workspace fails it.
+        var plan = AgentStartPlanner.Plan(
+            new AgentRosterEntry("api", Directory.GetCurrentDirectory(), "hermes", false, false, null),
+            globalBackend: null, rosterRun: true, _ => false);
+        Assert.Equal(AgentStartDecision.Unavailable, plan.Decision);
+        workspace.Fail(plan.Failure!);
 
         Assert.True(workspace.IsFailed);
         Assert.False(workspace.InputQueue.Add("refused"));
@@ -117,7 +125,7 @@ public class MultiAgentProcessTests
     }
 
     [Fact]
-    public async Task SecondInterruptQuitsAndTerminatesEveryBackendAndNotesFile()
+    public async Task SecondPressRequestsQuitAndFailClosesTheNotesWriter()
     {
         var root = Path.Combine(Path.GetTempPath(), "sancho-shutdown-" + Guid.NewGuid());
         try
@@ -148,7 +156,8 @@ public class MultiAgentProcessTests
             Assert.False(orchestrator.HandleCancelKeyPress()); // quit request
             Assert.True(orchestrator.HandleCancelKeyPress()); // escape hatch
 
-            // Shutdown closes the notes writer: the file can be reopened exclusively.
+            // The failure path (also used by startup-unavailable entries)
+            // closes the notes writer: the file can be reopened exclusively.
             notes.Fail("run stopped");
             var notesFile = Assert.Single(Directory.GetFiles(root, "sancho-notes-*.md"));
             using (new FileStream(notesFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
@@ -163,9 +172,11 @@ public class MultiAgentProcessTests
         }
     }
 
-    private static async Task<(int ExitCode, string Output)> Run(string configDirectory, params string[] arguments)
+    private static async Task<(int ExitCode, string Output)> Run(
+        string configDirectory, bool emptyPath = false, params string[] arguments)
     {
-        var info = new ProcessStartInfo("dotnet")
+        var host = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet";
+        var info = new ProcessStartInfo(host)
         {
             UseShellExecute = false,
             RedirectStandardOutput = true,
@@ -180,6 +191,8 @@ public class MultiAgentProcessTests
                  }.Concat(arguments))
             info.ArgumentList.Add(argument);
         info.Environment["SANCHO_CONFIG_DIR"] = configDirectory;
+        if (emptyPath)
+            info.Environment["PATH"] = "";
         if (Directory.Exists(configDirectory))
             info.WorkingDirectory = configDirectory;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));

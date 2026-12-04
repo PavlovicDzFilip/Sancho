@@ -84,7 +84,7 @@ static string? ResolveAgent(CliArgs cliArgs, SanchoConfig stored)
     var explicitName = (cliArgs.Agent ?? stored.Agent)?.ToLowerInvariant();
     if (explicitName is not null)
     {
-        if (explicitName is not ("claude" or "cursor" or "hermes" or "codex" or "dummy"))
+        if (!AgentCatalog.IsKnownBackend(explicitName))
         {
             AnsiConsole.MarkupLine($"[red]Agent '{explicitName}' is not supported yet. Use 'claude', 'cursor', 'hermes', 'codex' or 'dummy'.[/]");
             return null;
@@ -346,27 +346,19 @@ async Task<int> Run()
             return available;
         }
 
-        // No roster keeps today's exit-2 on an unavailable explicit backend; a
-        // roster entry becomes an errored row instead.
-        (AgentService? Agent, string? Failure) CreateAgentFor(AgentRosterEntry entry)
+        // The planner owns the start/notes/errored-row decision; this only
+        // constructs the service once the decision is Start. No roster keeps
+        // today's exit-2 on an unavailable explicit backend.
+        (AgentService? Agent, string? Failure) CreateAgentFor(AgentRosterEntry entry, string backend)
         {
-            var backend = entry.Backend ?? globalBackend;
-            if (backend is null)
-                return (null, "Assistant unavailable — no backend resolved.");
-            if (roster is null)
-            {
-                catalog.Verify(backend);
-                return (catalog.Create(backend, entry.Directory,
-                    catalog.ResolveLatestSession(backend, entry.Directory)), null);
-            }
-            if (!IsAvailable(backend))
-                return (null, $"Assistant unavailable — '{backend}' is not installed or not logged in.");
             try
             {
+                if (roster is null)
+                    catalog.Verify(backend);
                 return (catalog.Create(backend, entry.Directory,
                     catalog.ResolveLatestSession(backend, entry.Directory)), null);
             }
-            catch (InvalidOperationException ex)
+            catch (InvalidOperationException ex) when (roster is not null)
             {
                 return (null, $"Assistant unavailable — {ex.Message}");
             }
@@ -376,12 +368,12 @@ async Task<int> Run()
         foreach (var plannedAgent in planned)
         {
             var entry = plannedAgent.Entry;
+            var plan = AgentStartPlanner.Plan(
+                entry, globalBackend, roster is not null, IsAvailable);
             AgentService? agent = null;
-            string? failure = null;
-            if (plannedAgent.MissingDirectory)
-                failure = $"Directory '{entry.Directory}' does not exist.";
-            else if (!entry.Notes)
-                (agent, failure) = CreateAgentFor(entry);
+            var failure = plan.Failure;
+            if (plan.Decision == AgentStartDecision.Start)
+                (agent, failure) = CreateAgentFor(entry, plan.Backend!);
 
             var workspace = new AgentWorkspace(
                 plannedAgent.Descriptor,

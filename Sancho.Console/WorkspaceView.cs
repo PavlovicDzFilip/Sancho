@@ -117,7 +117,7 @@ internal static class WorkspaceView
             var rosterRows = roster
                 .SelectMany(line => TextFold.FoldLine(line, sidebarInterior))
                 .ToList();
-            var combined = state.Focus == FocusPanel.Agents
+            var combined = rosterOnly
                 ? rosterRows
                 : rosterRows.Concat(helpRows.Select(line => new StyledLine(line))).ToList();
             leftRows = CapRows(combined, Math.Max(0, height - 2));

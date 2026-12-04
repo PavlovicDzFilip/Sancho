@@ -64,7 +64,10 @@ public static class AgentRoster
             throw new RosterException($"Invalid agents file '{path}'{position}: {ex.Message}");
         }
 
-        if (document?.Agents is null || document.Agents.Count == 0)
+        if (document?.Agents is null)
+            throw new RosterException(
+                $"Invalid agents file '{path}': expected an 'agents' array.");
+        if (document.Agents.Count == 0)
             return null;
 
         var parsed = new List<ParsedEntry>(document.Agents.Count);

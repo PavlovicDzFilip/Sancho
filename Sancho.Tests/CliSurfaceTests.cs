@@ -90,8 +90,11 @@ public class CliSurfaceTests
         }
     }
 
-    [Fact]
-    public async Task RosterConflictsExitTwo()
+    [Theory]
+    [InlineData("--dir")]
+    [InlineData("--notes")]
+    [InlineData("--meeting")]
+    public async Task RosterConflictsExitTwo(string flag)
     {
         var directory = Path.Combine(Path.GetTempPath(), "sancho-cli-roster-" + Guid.NewGuid());
         var project = Path.Combine(directory, "project");
@@ -106,7 +109,8 @@ public class CliSurfaceTests
                 }),
                 TestContext.Current.CancellationToken);
 
-            var result = await Run(directory, "--dir", project);
+            var arguments = flag == "--dir" ? new[] { "--dir", project } : new[] { flag };
+            var result = await Run(directory, arguments);
             Assert.Equal(2, result.ExitCode);
             Assert.Contains("roster", result.Output, StringComparison.OrdinalIgnoreCase);
         }

@@ -363,6 +363,10 @@ public sealed class Orchestrator
 
             case InputCommand.FocusNext:
             case InputCommand.FocusPrevious:
+                // Without a roster there is no Agents panel: Tab keeps today's
+                // single-agent behaviour and must never hide the input row.
+                if (!_display.ShowRoster)
+                    return true;
                 _display.SetFocus(_display.Focus == FocusPanel.Agents
                     ? FocusPanel.Normal
                     : FocusPanel.Agents);

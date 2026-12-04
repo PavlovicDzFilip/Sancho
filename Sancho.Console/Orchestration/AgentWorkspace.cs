@@ -284,7 +284,7 @@ internal sealed class AgentWorkspace : IDisposable
     private bool SubmitAgentCommand(string message)
     {
         if (NotesMode)
-            return RenderPrefixError("⚠ No agent in --notes mode — /commands need an agent");
+            return RenderPrefixError("⚠ No agent — this agent is in notes mode");
 
         if (!InputQueue.AddVerbatim(message))
             return false;

@@ -121,7 +121,7 @@ public class TypedCommandRoutingTests
 
         session.Type("/review");
         Assert.True(session.Commit());
-        AssertPrefixError(session, "⚠ No agent in --notes mode — /commands need an agent");
+        AssertPrefixError(session, "⚠ No agent — this agent is in notes mode");
         Assert.Equal("", NotesText());
         Assert.Empty(session.Agent.Sent);
     }

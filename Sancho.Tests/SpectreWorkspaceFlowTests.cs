@@ -271,7 +271,7 @@ public class SpectreWorkspaceFlowTests
         display.Scroll(ScrollTarget.Chat, ScrollUnit.Line, ScrollDirection.Newer);
         AssertCue(display.LastFrame, older: true, newer: false);
 
-        for (var i = 0; i < 7; i++)
+        while (display.ChatViewport.HasOlderHidden)
             display.Scroll(ScrollTarget.Chat, ScrollUnit.Page, ScrollDirection.Older);
         AssertCue(display.LastFrame, older: false, newer: true);
     }
@@ -288,7 +288,7 @@ public class SpectreWorkspaceFlowTests
             display.History.AppendLine($"chat-{i}");
         display.Transcript.SetStatus(
             "transcription: connected", "transcription: connected", Display.HistoryColor.Ok);
-        for (var i = 0; i < 7; i++)
+        while (display.ChatViewport.HasOlderHidden)
             display.Scroll(ScrollTarget.Chat, ScrollUnit.Page, ScrollDirection.Older);
         var before = display.LastFrame.ToArray();
 
@@ -401,7 +401,8 @@ public class SpectreWorkspaceFlowTests
             .Where(pair => pair.row != after[pair.index])
             .ToList();
         Assert.Single(changed);
-        Assert.Equal(after.Count - 1, changed[0].index);
+        // The input panel's content row sits between its top and bottom borders.
+        Assert.Equal(after.Count - 2, changed[0].index);
         Assert.Contains("❯ h▌", after[changed[0].index]);
     }
 
@@ -419,7 +420,7 @@ public class SpectreWorkspaceFlowTests
             [new Display.TranscriptLine("pending speech")], currentDelta: null);
 
         Assert.Contains("pending speech", display.LastFrame.Single(row => row.Contains("⏳")));
-        Assert.Contains("❯ hi▌", display.LastFrame[^1]);
+        Assert.Contains("❯ hi▌", display.LastFrame[^2]);
     }
 
     [Fact]
@@ -434,7 +435,7 @@ public class SpectreWorkspaceFlowTests
 
         size = (120, 40);
         display.Transcript.SetStatus("status", "status", Display.HistoryColor.Ok);
-        Assert.Contains("❯ hi▌", display.LastFrame[^1]);
+        Assert.Contains("❯ hi▌", display.LastFrame[^2]);
 
         size = (70, 30);
         display.Transcript.SetStatus("status", "status", Display.HistoryColor.Ok);
@@ -443,7 +444,7 @@ public class SpectreWorkspaceFlowTests
 
         size = (120, 40);
         display.Transcript.SetStatus("status", "status", Display.HistoryColor.Ok);
-        Assert.Contains("❯ hi▌", display.LastFrame[^1]);
+        Assert.Contains("❯ hi▌", display.LastFrame[^2]);
     }
 
     [Fact]
@@ -456,9 +457,9 @@ public class SpectreWorkspaceFlowTests
         display.InputRow.SetAvailable(false);
         display.Start(Help);
 
-        Assert.Contains("⏸ input unavailable", display.LastFrame[^1]);
-        Assert.DoesNotContain("❯", display.LastFrame[^1]);
-        Assert.DoesNotContain("▌", display.LastFrame[^1]);
+        Assert.Contains("⏸ input unavailable", display.LastFrame[^2]);
+        Assert.DoesNotContain("❯", display.LastFrame[^2]);
+        Assert.DoesNotContain("▌", display.LastFrame[^2]);
     }
 
     private static void AssertCue(IReadOnlyList<string> frame, bool older, bool newer)

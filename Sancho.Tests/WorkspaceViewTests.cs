@@ -239,8 +239,8 @@ public class WorkspaceViewTests
             queue: Enumerable.Range(0, 5).Select(i => new StyledLine($"q{i}")).ToArray(),
             status: "status"));
 
-        // Five content rows plus two borders sit above the reserved input row.
-        Assert.True(rows[Height - 2].Contains('╰') || rows[Height - 2].Contains('└'));
+        // Five content rows plus two borders sit above the input panel.
+        Assert.True(rows[Height - 4].Contains('╰') || rows[Height - 4].Contains('└'));
         Assert.Contains(rows, row => row.Contains("q0"));
     }
 
@@ -248,7 +248,7 @@ public class WorkspaceViewTests
     public void QueueKeepsAChatMinimum()
     {
         Assert.Equal(8, WorkspaceView.QueueMaxContentRows(Height));
-        var chatContent = Height - 1 - 1 - (WorkspaceView.QueueContentRows(Height, 20) + 2) - 2;
+        var chatContent = Height - 4 - (WorkspaceView.QueueContentRows(Height, 20) + 2) - 2;
         Assert.True(chatContent >= 4);
     }
 
@@ -301,21 +301,25 @@ public class WorkspaceViewTests
 
         Assert.Equal(height, rows.Count);
         Assert.All(rows, row => Assert.Equal(width, row.GetCellWidth()));
-        // The queue's bottom-right corner is the last panel row; the reserved
-        // input row sits below it.
-        Assert.True(IsBottomLeft(rows[^2][^1]) || rows[^2][^1] is '╯' or '┘');
-        Assert.Contains("❯", rows[^1]);
+        // The input panel's bottom-right corner is the last row; its content
+        // sits between the top and bottom borders.
+        Assert.True(rows[^1][^1] is '╯' or '┘');
+        Assert.Contains("❯", rows[^2]);
     }
 
     [Fact]
-    public void InputRowIsTheLastRowAndChatHasFifteenRowsAtMinimum()
+    public void InputPanelSitsBelowTheQueueAndChatHasThirteenRowsAtMinimum()
     {
         var rows = Render(State(chat: Chat(100), status: "status"));
 
-        Assert.Contains("❯ Type a message…", rows[^1]);
-        Assert.Equal(15, ChatInteriorRows(rows));
+        // Three rows: top border, one content row, bottom border.
+        Assert.True(IsTopLeft(rows[^3][Width / 4]));
+        Assert.True(IsVertical(rows[^2][Width / 4]));
+        Assert.True(IsBottomLeft(rows[^1][Width / 4]));
+        Assert.Contains("❯ Type a message…", rows[^2]);
+        Assert.Equal(13, ChatInteriorRows(rows));
         Assert.DoesNotContain(
-            rows.Take(rows.Count - 1), row => row.Contains("❯ Type a message…"));
+            rows.Take(rows.Count - 2), row => row.Contains("❯ Type a message…"));
     }
 
     [Fact]
@@ -323,8 +327,8 @@ public class WorkspaceViewTests
     {
         var rows = Render(State());
 
-        Assert.Contains("❯ Type a message…", rows[^1]);
-        Assert.DoesNotContain("▌", rows[^1]);
+        Assert.Contains("❯ Type a message…", rows[^2]);
+        Assert.DoesNotContain("▌", rows[^2]);
     }
 
     [Fact]
@@ -332,7 +336,7 @@ public class WorkspaceViewTests
     {
         var rows = Render(State(draft: "hello"));
 
-        Assert.Contains("❯ hello▌", rows[^1]);
+        Assert.Contains("❯ hello▌", rows[^2]);
     }
 
     [Fact]
@@ -341,10 +345,15 @@ public class WorkspaceViewTests
         var draft = string.Concat(Enumerable.Repeat("abcdefghij", 30));
         var rows = Render(State(draft: draft));
 
-        Assert.Equal(Width, rows[^1].GetCellWidth());
-        Assert.Contains("❯ ", rows[^1]);
-        Assert.EndsWith("▌", rows[^1].TrimEnd());
-        Assert.False(rows[^1].Contains(draft), "the whole draft cannot fit on one row");
+        // The content never spills past the interior: the right border and the
+        // marker both survive the trim.
+        var interior = rows[^2][(Width / 4 + 1)..^1];
+        Assert.True(
+            interior.GetCellWidth() <= Width - Width / 4 - 2,
+            $"input content must fit the panel interior ({interior.GetCellWidth()} cells)");
+        Assert.Contains("❯ ", rows[^2]);
+        Assert.EndsWith("▌", interior.TrimEnd());
+        Assert.False(rows[^2].Contains(draft), "the whole draft cannot fit on one row");
     }
 
     [Fact]
@@ -352,9 +361,9 @@ public class WorkspaceViewTests
     {
         var rows = Render(State(inputAvailable: false));
 
-        Assert.Contains("⏸ input unavailable", rows[^1]);
-        Assert.DoesNotContain("❯", rows[^1]);
-        Assert.DoesNotContain("▌", rows[^1]);
+        Assert.Contains("⏸ input unavailable", rows[^2]);
+        Assert.DoesNotContain("❯", rows[^2]);
+        Assert.DoesNotContain("▌", rows[^2]);
     }
 
     [Fact]
@@ -364,8 +373,10 @@ public class WorkspaceViewTests
         var with = Render(State(chat: Chat(20), status: "status", draft: "hello"));
 
         Assert.Equal(without.Count, with.Count);
-        Assert.Equal(without.SkipLast(1), with.SkipLast(1));
-        Assert.NotEqual(without[^1], with[^1]);
+        // Only the input content row differs; both borders are unchanged.
+        Assert.Equal(without.SkipLast(2), with.SkipLast(2));
+        Assert.Equal(without[^1], with[^1]);
+        Assert.NotEqual(without[^2], with[^2]);
     }
 
     [Theory]
@@ -472,7 +483,7 @@ public class WorkspaceViewTests
     [Fact]
     public void ExactFitChatShowsNoCue()
     {
-        var rows = Render(State(chat: Chat(15), status: "transcription: connected"));
+        var rows = Render(State(chat: Chat(13), status: "transcription: connected"));
 
         Assert.DoesNotContain(rows, row => row.Contains("▲") || row.Contains("▼"));
     }
@@ -500,7 +511,7 @@ public class WorkspaceViewTests
         var viewport = new ScrollViewport();
         var state = State(chat: Chat(100), status: "transcription: connected", chatViewport: viewport);
         Render(state);
-        for (var i = 0; i < 7; i++)
+        while (viewport.HasOlderHidden)
             viewport.ScrollPage(ScrollDirection.Older);
 
         var rows = Render(state);
@@ -530,7 +541,7 @@ public class WorkspaceViewTests
         var viewport = new ScrollViewport();
         var before = State(chat: Chat(100), status: "transcription: connected", chatViewport: viewport);
         Render(before);
-        for (var i = 0; i < 7; i++)
+        while (viewport.HasOlderHidden)
             viewport.ScrollPage(ScrollDirection.Older);
         var beforeFrame = Render(before);
 
@@ -580,8 +591,8 @@ public class WorkspaceViewTests
             Width - Width / 4).Last();
         Assert.True(cueRun.Style.Decoration.HasFlag(Decoration.Dim));
 
-        Assert.Equal(15, ChatInteriorRows(withCue));
-        Assert.Equal(15, ChatInteriorRows(withoutCue));
+        Assert.Equal(13, ChatInteriorRows(withCue));
+        Assert.Equal(13, ChatInteriorRows(withoutCue));
     }
 
     [Fact]

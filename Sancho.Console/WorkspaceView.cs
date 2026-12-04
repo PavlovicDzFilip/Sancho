@@ -39,9 +39,12 @@ internal static class WorkspaceView
     private const int MinimumWidth = 80;
     private const int MinimumHeight = 24;
 
-    // Right-column rows that are fixed chrome rather than panes: the pinned
-    // status line and the reserved input row.
-    private const int PinnedRowCount = 2;
+    // The right column reserves the status line plus the input panel's two
+    // borders and one content row; both are fixed chrome, not scrollable panes.
+    internal const int InputPanelRows = 3;
+    private const int PinnedRowCount = 1 + InputPanelRows;
+
+    private const string DimAnsi = "\e[2m";
 
     private const string OlderHiddenCue = "▲ more above";
     private const string NewerHiddenCue = "▼ more below";
@@ -102,7 +105,7 @@ internal static class WorkspaceView
 
         var queueContentRows = QueueContentRows(height, queueFold.Rows.Count);
         var queueRegionRows = queueContentRows + 2;
-        // Chat, status, queue, input, top to bottom: the two pinned rows sit
+        // Chat, status, queue, input, top to bottom: the pinned rows sit
         // outside the queue region and the chat's two borders.
         var chatContentRows = height - PinnedRowCount - queueRegionRows - 2;
         if (chatContentRows < 4)
@@ -128,13 +131,13 @@ internal static class WorkspaceView
         var chat = PanelFor(chatWindow);
         var status = StatusRowFor(state, rightWidth);
         var queue = PanelFor(queueWindow);
-        var input = InputRowFor(state, rightWidth);
+        var input = PanelFor([InputRowFor(state, contentWidth)]);
 
         var right = new Layout("right").Size(rightWidth).SplitRows(
             new Layout("chat").Size(chatContentRows + 2).Update(chat),
             new Layout("status").Size(1).Update(status),
             new Layout("queue").Size(queueRegionRows).Update(queue),
-            new Layout("input").Size(1).Update(input));
+            new Layout("input").Size(InputPanelRows).Update(input));
         var left = new Layout("left").Size(sidebarWidth).Update(sidebar);
         var root = new Layout("root").SplitColumns(left, right);
 
@@ -219,26 +222,23 @@ internal static class WorkspaceView
         => line.Ansi is null ? line.Text : $"{line.Ansi}{line.Text}\e[0m";
 
     /// <summary>
-    /// Builds the one reserved input row: a dim placeholder when empty, a dim
-    /// unavailable notice when commits cannot be delivered, and otherwise the
-    /// draft tail with a trailing insertion marker so the marker is always visible.
+    /// Builds the input panel's single content row: a dim placeholder when empty,
+    /// a dim unavailable notice when commits cannot be delivered, and otherwise
+    /// the draft tail with a trailing insertion marker so the marker is always
+    /// visible. The tail is sized to the panel interior so it never collides
+    /// with the border.
     /// </summary>
-    private static Paragraph InputRowFor(WorkspaceState state, int width)
+    private static StyledLine InputRowFor(WorkspaceState state, int interiorWidth)
     {
-        var dim = new Style(decoration: Decoration.Dim);
         if (!state.InputAvailable)
-            return RunsParagraph(new[] { new StyledText.Run(" ⏸ input unavailable", dim) });
+            return new StyledLine(" ⏸ input unavailable", DimAnsi);
         if (state.Draft.Length == 0)
-            return RunsParagraph(new[] { new StyledText.Run(" ❯ Type a message…", dim) });
+            return new StyledLine(" ❯ Type a message…", DimAnsi);
 
         const string prefix = " ❯ ";
         const string marker = "▌";
-        var budget = Math.Max(0, width - prefix.GetCellWidth() - marker.GetCellWidth());
-        return RunsParagraph(new[]
-        {
-            new StyledText.Run(
-                prefix + TextFold.TailAtCellWidth(state.Draft, budget) + marker, Style.Plain),
-        });
+        var budget = Math.Max(0, interiorWidth - prefix.GetCellWidth() - marker.GetCellWidth());
+        return new StyledLine(prefix + TextFold.TailAtCellWidth(state.Draft, budget) + marker);
     }
 
     /// <summary>

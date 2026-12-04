@@ -13,7 +13,7 @@ git clone --branch master https://github.com/PavlovicDzFilip/Sancho.git
 cd Sancho
 dotnet --list-sdks
 ffmpeg -version
-dotnet run --project Sancho.Console -- --agent dummy --model tiny --log
+dotnet run --project Sancho.Console -- --agent dummy --model tiny
 ```
 
 Use an ordinary interactive desktop terminal. When multiple inputs are available, Sancho offers a microphone picker, including connected headset microphones. Select your intended microphone and check the displayed device name. Disconnected analog ports and system-output monitors are excluded. The first run restores dependencies and downloads the tiny English Whisper model and VAD model. Wait for that to finish before speaking. Tiny is a fast initial check; repeat with `--model small` if recognition accuracy is poor. Both models are English-only. Audio decoding and transcription run locally after the downloads.
@@ -24,7 +24,7 @@ If you already cloned the repository:
 git fetch origin
 git switch master
 git pull --ff-only
-dotnet run --project Sancho.Console -- --agent dummy --model tiny --log
+dotnet run --project Sancho.Console -- --agent dummy --model tiny
 ```
 
 Use the source checkout for the latest changes; the normal release installer downloads the released version, which may lag behind master.
@@ -41,7 +41,7 @@ The important result is real speech appearing correctly. A dummy reply is only a
 As a second check without the assistant display, run transcription-only notes mode:
 
 ```bash
-dotnet run --project Sancho.Console -- --notes --model tiny --log
+dotnet run --project Sancho.Console -- --notes --model tiny
 ```
 
 Recognized utterances are appended to `sancho-notes-YYYY-MM-DD.md` in the current directory.
@@ -52,7 +52,7 @@ Run `sancho-transcription-test --meeting` on the configured laptop, or add `--me
 
 ## If it fails
 
-Send the Ubuntu version (`cat /etc/os-release`), architecture (`uname -m`), the command used, the visible error, and the relevant portion of `~/.sancho/sancho.log`. The log contains recognized speech; review it before sharing. `SANCHO_CONFIG_DIR` can change the log directory.
+Send the Ubuntu version (`cat /etc/os-release`), architecture (`uname -m`), the command used, the visible error, and the relevant portion of the terminal output. `SANCHO_CONFIG_DIR` can change the config directory.
 
 Linux capture uses the selected PulseAudio/PipeWire source. If device listing is unavailable, Sancho announces default input capture with an ALSA fallback; install `pulseaudio-utils` to enable selection. Explicit selections never silently fall back to another microphone. Check the selected input and mute state in Sound settings. If Sancho reports repeated full-scale microphone samples, lower input volume or microphone boost, or try another microphone. The warning is based on the audio signal and does not identify a CPU or driver. A high average volume alone does not count as clipping.
 

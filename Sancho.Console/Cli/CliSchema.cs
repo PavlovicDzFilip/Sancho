@@ -63,11 +63,6 @@ internal static class CliSchema
         {
             Description = "Transcribe mic and system audio, labeled Me/Others (Windows/Linux).", Recursive = true
         });
-        root.Options.Add(new Option<bool>("--log")
-        {
-            Description = "Mirror this run and agent diagnostics to ~/.sancho/sancho.log; not persisted.", Recursive = true
-        });
-
         var config = new Command("config", "View or persist user configuration.");
         var get = new Command("get", "Show all configuration or a single key.")
         {

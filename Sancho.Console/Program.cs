@@ -1,22 +1,21 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Console;
 using System.Text;
 using Sancho.Console;
 using Sancho.Console.Audio;
 using Sancho.Console.Cli;
 using Sancho.Console.Config;
-using Sancho.Console.Logging;
 using Sancho.Console.LocalCommands;
 using Sancho.Console.Orchestration;
 using Sancho.Console.Agents;
 using Sancho.Console.Transcription;
+using Serilog;
 using Spectre.Console;
 // Display is in the root namespace
 
 // Unicode output: Windows consoles default to a legacy codepage and render
 // sancho's emoji/box-drawing UI as '?'. UTF-8 also keeps redirected output
-// (e.g. the --log pipe) decodable.
+// decodable.
 try
 {
     Console.OutputEncoding = Encoding.UTF8;
@@ -216,7 +215,7 @@ static IReadOnlyList<AgentService.SessionSummary> ListAgentSessions(string agent
 
 // ── Run path ───────────────────────────────────────────────────────
 
-async Task<int> Run(LogFileWriter? logFile)
+async Task<int> Run()
 {
     string targetDir;
     try
@@ -305,22 +304,10 @@ async Task<int> Run(LogFileWriter? logFile)
     services.AddLogging(builder =>
     {
         builder.ClearProviders();
-        builder.AddConsole(options => options.FormatterName = "raw");
-        if (logFile is not null)
-        {
-            // The file logger carries the Debug/Trace diagnostics the console
-            // hides; the console mirror already carries Information and above.
-            builder.SetMinimumLevel(LogLevel.Trace);
-            builder.AddFilter<ConsoleLoggerProvider>(null, LogLevel.Information);
-        }
-        else
-        {
-            builder.SetMinimumLevel(LogLevel.Information);
-        }
+        // Message-only console output: ANSI styling in messages renders raw,
+        // with no level, category, or timestamp prefix.
+        builder.AddSerilog(ConsoleLogging.CreateLogger(), dispose: true);
     });
-    if (logFile is not null)
-        services.AddSingleton<ILoggerProvider>(new FileLogProvider(logFile));
-    services.AddSingleton<ConsoleFormatter, RawConsoleFormatter>();
     services.AddSingleton(stored);
     services.AddSingleton<Display>();
     services.AddSingleton<AudioLevelMonitor>();
@@ -404,21 +391,18 @@ async Task<int> Run(LogFileWriter? logFile)
     }
 }
 
-LogFileWriter? logFile = null;
-if (cliArgs.Log)
-{
-    logFile = new LogFileWriter(SanchoPaths.LogFile);
-    var previousOut = Console.Out;
-    Console.SetOut(new TeeTextWriter(previousOut, logFile));
-    try
-    {
-        return await Run(logFile);
-    }
-    finally
-    {
-        Console.SetOut(previousOut);
-        logFile.Dispose();
-    }
-}
+return await Run();
 
-return await Run(null);
+/// <summary>Console logging in Sancho's raw display style.</summary>
+internal static class ConsoleLogging
+{
+    /// <summary>
+    /// Message-only console sink (no level, category, or timestamp prefix), so
+    /// ANSI escape codes in messages render as colour rather than literal text.
+    /// </summary>
+    internal static Serilog.Core.Logger CreateLogger() =>
+        new LoggerConfiguration()
+            .MinimumLevel.Information()
+            .WriteTo.Console(outputTemplate: "{Message:lj}{NewLine}{Exception}")
+            .CreateLogger();
+}

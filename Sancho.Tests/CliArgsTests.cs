@@ -62,7 +62,7 @@ public class CliArgsTests
     public void RootHelpIsGeneratedFromRegisteredOptions()
     {
         var help = HelpText.Render();
-        foreach (var option in new[] { "--agent", "--model", "--dir", "--continue", "--notes", "--meeting", "--log", "--help", "--version" })
+        foreach (var option in new[] { "--agent", "--model", "--dir", "--continue", "--notes", "--meeting", "--help", "--version" })
             Assert.Contains(option, help);
         Assert.Contains("config", help);
         Assert.Contains("Everything after --", help);
@@ -201,7 +201,6 @@ public class CliArgsTests
         Assert.Null(a.Command);
         Assert.False(a.ShowHelp);
         Assert.False(a.ShowVersion);
-        Assert.False(a.Log);
         Assert.False(a.Notes);
         Assert.False(a.Meeting);
     }
@@ -209,21 +208,17 @@ public class CliArgsTests
     [Fact]
     public void BoolFlags_Parse()
     {
-        var a = CliArgs.Parse(["-c", "--log", "--notes", "--meeting"]);
+        var a = CliArgs.Parse(["-c", "--notes", "--meeting"]);
 
         Assert.True(a.Continue);
-        Assert.True(a.Log);
         Assert.True(a.Notes);
         Assert.True(a.Meeting);
     }
 
     [Fact]
-    public void LogFlag_DoesNotConsumeNextFlag()
+    public void LogFlag_IsRejected()
     {
-        var a = CliArgs.Parse(["--log", "--notes"]);
-
-        Assert.True(a.Log);
-        Assert.True(a.Notes);
+        Assert.Throws<UsageError>(() => CliArgs.Parse(["--log"]));
     }
 
     [Fact]

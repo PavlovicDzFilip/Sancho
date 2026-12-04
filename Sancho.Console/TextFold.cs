@@ -71,9 +71,32 @@ internal static class TextFold
         return rows.Count == 0 ? [""] : rows;
     }
 
-    /// <summary>Folds one styled line, carrying its SGR prefix onto every display row.</summary>
+    /// <summary>
+    /// Folds one styled line, carrying its SGR prefix onto every display row. A
+    /// line with a <see cref="FoldHint"/> folds to exactly one row: the head is
+    /// trimmed at a cell/grapheme boundary with a trailing ellipsis and the
+    /// protected tail is kept intact. A hinted line that already fits, and any
+    /// non-positive width, returns the text unchanged and hint-less.
+    /// </summary>
     internal static IReadOnlyList<StyledLine> FoldLine(StyledLine line, int width)
-        => Fold(line.Text, width).Select(text => new StyledLine(text, line.Ansi)).ToList();
+    {
+        if (line.Hint is { } hint)
+            return [FoldHintedRow(line, hint, width)];
+
+        return Fold(line.Text, width).Select(text => new StyledLine(text, line.Ansi)).ToList();
+    }
+
+    private static StyledLine FoldHintedRow(StyledLine line, FoldHint hint, int width)
+    {
+        if (width <= 0 || line.Text.GetCellWidth() <= width)
+            return new StyledLine(line.Text, line.Ansi);
+
+        var tail = hint.Tail;
+        var head = line.Text[..^tail.Length];
+        var budget = Math.Max(0, width - tail.GetCellWidth() - 1);
+        var (prefix, _) = SplitAtCellWidth(head, budget);
+        return new StyledLine(prefix.TrimEnd(' ') + "…" + tail, line.Ansi);
+    }
 
     /// <summary>
     /// Folds every styled line once and returns the rows alongside each raw

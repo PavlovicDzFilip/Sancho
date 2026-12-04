@@ -14,6 +14,17 @@ internal static class StyledText
     internal readonly record struct Run(string Text, Style Style);
 
     /// <summary>
+    /// The visible text of an SGR-coloured string: it reuses <see cref="Parse"/>,
+    /// so the dialect's one escape loop also owns plain-string stripping.
+    /// </summary>
+    internal static string ToPlain(string text)
+    {
+        if (text.IndexOf('\e') < 0)
+            return text;
+        return string.Concat(Parse(text).Select(run => run.Text));
+    }
+
+    /// <summary>
     /// Splits an SGR-coloured string into styled runs. Escape sequences are
     /// removed from the text; unknown parameters fall back to the current
     /// style instead of throwing.

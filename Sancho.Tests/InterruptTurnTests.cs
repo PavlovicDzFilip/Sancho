@@ -210,6 +210,42 @@ public class InterruptTurnTests
     }
 
     [Fact]
+    public async Task PendingToolRunIsDiscardedWhenTheTurnIsInterrupted()
+    {
+        using var writer = new StringWriter();
+        using var display = new Display(writer, () => (80, 24), OutputMode.Interactive, () => true);
+        display.Start(WorkspaceHelp.Compose(CliArgs.Parse([]), keyboardAvailable: true));
+        var agent = new ToolRunInterruptAgent();
+        var orchestrator = new Orchestrator(
+            audioSourceFactory: null!,
+            transcriptionService: null!,
+            cliArgs: CliArgs.Parse([]),
+            agentService: agent,
+            display: display,
+            micMonitor: new AudioLevelMonitor(),
+            logger: new ListLogger<Orchestrator>());
+        orchestrator.Clock = () => 100;
+
+        using var lifetime = new CancellationTokenSource();
+        var consume = orchestrator.ConsumeAgentEventsAsync(agent.RunAsync(lifetime.Token), lifetime);
+
+        // The stream resumes only after the consumer has recorded the ToolUse,
+        // so the run is genuinely pending when the press begins.
+        await agent.ToolUseProcessed;
+
+        Assert.True(orchestrator.HandleCommand(new InputCommand.InterruptOrQuit()));
+
+        // The terminal event closes the suppressed run: it must discard, not flush.
+        agent.ReleaseTerminal();
+        await consume;
+
+        var history = string.Join('\n', display.History.Snapshot().Select(line => line.Text));
+        Assert.Contains(InterruptedLine, history);
+        Assert.DoesNotContain("🔧 Tool Call", history);
+        Assert.DoesNotContain("🔧 Tool Call", writer.ToString());
+    }
+
+    [Fact]
     public async Task ErrorAfterThePressIsAlwaysShown()
     {
         var clock = 0L;
@@ -564,6 +600,41 @@ public class InterruptTurnTests
         public override void Write(string? value) { lock (_gate) _text.Append(value); }
         public override void WriteLine(string? value) { lock (_gate) _text.AppendLine(value); }
         public string Text { get { lock (_gate) return _text.ToString(); } }
+    }
+
+    /// <summary>
+    /// Test backend that yields a tool run and then waits for the test to release
+    /// the turn's terminal events, so a pending run is deterministic before the
+    /// press. It signals once the consumer has processed the ToolUse.
+    /// </summary>
+    private sealed class ToolRunInterruptAgent : AgentService
+    {
+        private readonly TaskCompletionSource _toolUseProcessed =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _release =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task ToolUseProcessed => _toolUseProcessed.Task;
+
+        public void ReleaseTerminal() => _release.TrySetResult();
+
+        public override async IAsyncEnumerable<AgentEvent> RunAsync(
+            [EnumeratorCancellation] CancellationToken ct = default)
+        {
+            yield return AgentEvent.TurnStart.Instance;
+            yield return new AgentEvent.ToolUse("Bash", "rm -rf");
+            _toolUseProcessed.TrySetResult();
+            await _release.Task.WaitAsync(ct);
+            yield return AgentEvent.TurnInterrupted.Instance;
+            yield return AgentEvent.Ready.Instance;
+        }
+
+        public override bool ContinueSession => false;
+        public override void Send(string sentence) { }
+        public override bool Interrupt() => true;
+        public override IReadOnlyList<SessionSummary> ListSessions(string targetDirectory) => [];
+        public override IReadOnlyList<(bool IsUser, string Text)> GetSessionMessages() => [];
+        public override void VerifyAvailable() { }
     }
 
     /// <summary>

@@ -40,6 +40,11 @@ public sealed class Orchestrator(
     private readonly AudioLevelMonitor _othersMonitor = new();
     private string? _currentDelta;
 
+    // The pending run of successive tool calls. Every mutation happens here on
+    // the single agent-event consumer thread; the keyboard task only flips the
+    // suppression flag and never touches the run.
+    private readonly ToolCallRun _toolRun = new();
+
     // One mute per captured stream, owned by this run. Each gates its own
     // stream at the capture call site and drives the key toggle and status
     // rendering. The Others mute is only ever applied in meeting mode.
@@ -544,6 +549,11 @@ public sealed class Orchestrator(
         {
             await foreach (var evt in events.WithCancellation(ct))
             {
+                // Every event except a tool event is a run boundary: close first,
+                // so the run's line precedes the boundary event's own output.
+                if (evt is not (AgentEvent.ToolUse or AgentEvent.ToolResult))
+                    CloseToolRun();
+
                 switch (evt)
                 {
                     case AgentEvent.Ready:
@@ -565,14 +575,12 @@ public sealed class Orchestrator(
 
                     case AgentEvent.ToolUse(var name, var preview):
                         if (!_suppressTurnOutput)
-                            display.History.AppendLine($"🔧 {name}: {preview}", Display.HistoryColor.Dim);
+                            _toolRun.AddUse(name, preview);
                         break;
 
-                    case AgentEvent.ToolResult(var toolId, var isError):
+                    case AgentEvent.ToolResult(_, var isError):
                         if (!_suppressTurnOutput)
-                            display.History.AppendLine(
-                                $"tool {toolId}… {(isError ? "✗" : "✓")}",
-                                color: Display.HistoryColor.Dim);
+                            _toolRun.AddResult(isError);
                         break;
 
                     case AgentEvent.TurnComplete:
@@ -618,6 +626,9 @@ public sealed class Orchestrator(
         }
         finally
         {
+            // Close (or discard, while suppression is still set) before the flag
+            // clears, so a boundary flush and the end flush cannot double-emit.
+            CloseToolRun();
             _suppressTurnOutput = false;
             _inputQueue.Stop();
             display.InputRow.SetAvailable(false);
@@ -632,6 +643,23 @@ public sealed class Orchestrator(
 
     /// <summary>Clears the pending quit arm; every turn lifecycle event calls this.</summary>
     private void ClearEscalation() => Interlocked.Exchange(ref _escalationAt, -1);
+
+    /// <summary>
+    /// Emits the pending tool-call run at its boundary, or discards it while the
+    /// turn's output is suppressed. Runs only on the agent-event consumer thread;
+    /// <see cref="ToolCallRun.TryClose"/> empties the run so it cannot be emitted twice.
+    /// </summary>
+    private void CloseToolRun()
+    {
+        if (_suppressTurnOutput)
+        {
+            _toolRun.Discard();
+            return;
+        }
+
+        if (_toolRun.TryClose(out var summary))
+            display.History.AppendToolCall(summary);
+    }
 
     /// <summary>
     /// Resets the per-turn key state: a turn ending clears the quit arm and stops

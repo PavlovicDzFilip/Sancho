@@ -24,6 +24,9 @@ internal static class WorkspaceHelp
             lines.Add("F2: mute mic");
             lines.Add("Arrows, PgUp/PgDn: chat");
             lines.Add("Shift+Arrows/PgUp/PgDn: queue");
+            lines.Add("Type: message");
+            lines.Add("Enter: send");
+            lines.Add("Esc: clear");
         }
         else
         {

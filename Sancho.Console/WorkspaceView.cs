@@ -26,7 +26,9 @@ internal sealed record WorkspaceState(
     int QueueAppended = 0,
     int QueueTrimmed = 0,
     ChatFoldCache? ChatFold = null,
-    QueueFoldCache? QueueFold = null);
+    QueueFoldCache? QueueFold = null,
+    string Draft = "",
+    bool InputAvailable = true);
 
 /// <summary>
 /// Composes the Spectre layout (help sidebar, chat, pinned status, queue),
@@ -37,6 +39,10 @@ internal static class WorkspaceView
 {
     private const int MinimumWidth = 80;
     private const int MinimumHeight = 24;
+
+    // Right-column rows that are fixed chrome rather than panes: the pinned
+    // status line and the reserved input row.
+    private const int PinnedRowCount = 2;
 
     private const string OlderHiddenCue = "▲ more above";
     private const string NewerHiddenCue = "▼ more below";
@@ -97,7 +103,9 @@ internal static class WorkspaceView
 
         var queueContentRows = QueueContentRows(height, queueFold.Rows.Count);
         var queueRegionRows = queueContentRows + 2;
-        var chatContentRows = height - 1 - queueRegionRows - 2;
+        // Chat, status, queue, input, top to bottom: the two pinned rows sit
+        // outside the queue region and the chat's two borders.
+        var chatContentRows = height - PinnedRowCount - queueRegionRows - 2;
         if (chatContentRows < 4)
             return TooSmallNotice(width, height);
 
@@ -121,11 +129,13 @@ internal static class WorkspaceView
         var chat = PanelFor(chatWindow);
         var status = StatusRowFor(state, rightWidth);
         var queue = PanelFor(queueWindow);
+        var input = InputRowFor(state, rightWidth);
 
         var right = new Layout("right").Size(rightWidth).SplitRows(
             new Layout("chat").Size(chatContentRows + 2).Update(chat),
             new Layout("status").Size(1).Update(status),
-            new Layout("queue").Size(queueRegionRows).Update(queue));
+            new Layout("queue").Size(queueRegionRows).Update(queue),
+            new Layout("input").Size(1).Update(input));
         var left = new Layout("left").Size(sidebarWidth).Update(sidebar);
         var root = new Layout("root").SplitColumns(left, right);
 
@@ -151,7 +161,7 @@ internal static class WorkspaceView
 
     /// <summary>The queue cap that still leaves the chat at least four content rows.</summary>
     internal static int QueueMaxContentRows(int height)
-        => Math.Min(8, Math.Max(3, height - 1 - 2 - 4 - 2));
+        => Math.Min(8, Math.Max(3, height - PinnedRowCount - 2 - 4 - 2));
 
     /// <summary>Folds plain text to `width` cells, preferring spaces but never losing content.</summary>
     internal static IReadOnlyList<string> FoldLines(IEnumerable<string> lines, int width)
@@ -208,6 +218,29 @@ internal static class WorkspaceView
 
     private static string RawText(StyledLine line)
         => line.Ansi is null ? line.Text : $"{line.Ansi}{line.Text}\e[0m";
+
+    /// <summary>
+    /// Builds the one reserved input row: a dim placeholder when empty, a dim
+    /// unavailable notice when commits cannot be delivered, and otherwise the
+    /// draft tail with a trailing insertion marker so the marker is always visible.
+    /// </summary>
+    private static Paragraph InputRowFor(WorkspaceState state, int width)
+    {
+        var dim = new Style(decoration: Decoration.Dim);
+        if (!state.InputAvailable)
+            return RunsParagraph(new[] { new StyledText.Run(" ⏸ input unavailable", dim) });
+        if (state.Draft.Length == 0)
+            return RunsParagraph(new[] { new StyledText.Run(" ❯ Type a message…", dim) });
+
+        const string prefix = " ❯ ";
+        const string marker = "▌";
+        var budget = Math.Max(0, width - prefix.GetCellWidth() - marker.GetCellWidth());
+        return RunsParagraph(new[]
+        {
+            new StyledText.Run(
+                prefix + TextFold.TailAtCellWidth(state.Draft, budget) + marker, Style.Plain),
+        });
+    }
 
     /// <summary>
     /// Builds the single pinned status row: the status text on the left and, when

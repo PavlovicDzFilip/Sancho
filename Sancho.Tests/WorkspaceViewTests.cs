@@ -33,7 +33,9 @@ public class WorkspaceViewTests
         int chatAppended = 0,
         int chatTrimmed = 0,
         int queueAppended = 0,
-        int queueTrimmed = 0)
+        int queueTrimmed = 0,
+        string draft = "",
+        bool inputAvailable = true)
         => new(
             chat ?? [],
             queue ?? [],
@@ -48,7 +50,9 @@ public class WorkspaceViewTests
             chatAppended,
             chatTrimmed,
             queueAppended,
-            queueTrimmed);
+            queueTrimmed,
+            Draft: draft,
+            InputAvailable: inputAvailable);
 
     private static Style Style(string sgr)
         => StyledText.Parse($"\e[{sgr}mX")[0].Style;
@@ -235,8 +239,8 @@ public class WorkspaceViewTests
             queue: Enumerable.Range(0, 5).Select(i => new StyledLine($"q{i}")).ToArray(),
             status: "status"));
 
-        // Five content rows plus two borders sit at the bottom.
-        Assert.True(rows[Height - 1].Contains('╰') || rows[Height - 1].Contains('└'));
+        // Five content rows plus two borders sit above the reserved input row.
+        Assert.True(rows[Height - 2].Contains('╰') || rows[Height - 2].Contains('└'));
         Assert.Contains(rows, row => row.Contains("q0"));
     }
 
@@ -244,7 +248,7 @@ public class WorkspaceViewTests
     public void QueueKeepsAChatMinimum()
     {
         Assert.Equal(8, WorkspaceView.QueueMaxContentRows(Height));
-        var chatContent = Height - 1 - (WorkspaceView.QueueContentRows(Height, 20) + 2) - 2;
+        var chatContent = Height - 1 - 1 - (WorkspaceView.QueueContentRows(Height, 20) + 2) - 2;
         Assert.True(chatContent >= 4);
     }
 
@@ -293,11 +297,75 @@ public class WorkspaceViewTests
     public void RenderedRowsFillTheTerminal(int width, int height)
     {
         var rows = WorkspaceView.Render(
-            State(chat: [new StyledLine("chat")], status: "status"), width, height);
+            State(chat: [new StyledLine("chat")], status: "status"), width, height, ansi: false);
 
         Assert.Equal(height, rows.Count);
         Assert.All(rows, row => Assert.Equal(width, row.GetCellWidth()));
-        Assert.True(IsBottomLeft(rows[^1][^1]) || rows[^1][^1] is '╯' or '┘');
+        // The queue's bottom-right corner is the last panel row; the reserved
+        // input row sits below it.
+        Assert.True(IsBottomLeft(rows[^2][^1]) || rows[^2][^1] is '╯' or '┘');
+        Assert.Contains("❯", rows[^1]);
+    }
+
+    [Fact]
+    public void InputRowIsTheLastRowAndChatHasFifteenRowsAtMinimum()
+    {
+        var rows = Render(State(chat: Chat(100), status: "status"));
+
+        Assert.Contains("❯ Type a message…", rows[^1]);
+        Assert.Equal(15, ChatInteriorRows(rows));
+        Assert.DoesNotContain(
+            rows.Take(rows.Count - 1), row => row.Contains("❯ Type a message…"));
+    }
+
+    [Fact]
+    public void EmptyAvailableInputRowShowsThePlaceholder()
+    {
+        var rows = Render(State());
+
+        Assert.Contains("❯ Type a message…", rows[^1]);
+        Assert.DoesNotContain("▌", rows[^1]);
+    }
+
+    [Fact]
+    public void DraftIsDrawnWithATrailingMarker()
+    {
+        var rows = Render(State(draft: "hello"));
+
+        Assert.Contains("❯ hello▌", rows[^1]);
+    }
+
+    [Fact]
+    public void LongDraftShowsItsTailAndKeepsTheMarkerVisible()
+    {
+        var draft = string.Concat(Enumerable.Repeat("abcdefghij", 30));
+        var rows = Render(State(draft: draft));
+
+        Assert.Equal(Width, rows[^1].GetCellWidth());
+        Assert.Contains("❯ ", rows[^1]);
+        Assert.EndsWith("▌", rows[^1].TrimEnd());
+        Assert.False(rows[^1].Contains(draft), "the whole draft cannot fit on one row");
+    }
+
+    [Fact]
+    public void UnavailableInputRowShowsTheNoticeWithoutAMarker()
+    {
+        var rows = Render(State(inputAvailable: false));
+
+        Assert.Contains("⏸ input unavailable", rows[^1]);
+        Assert.DoesNotContain("❯", rows[^1]);
+        Assert.DoesNotContain("▌", rows[^1]);
+    }
+
+    [Fact]
+    public void DraftDoesNotChangeTheLayout()
+    {
+        var without = Render(State(chat: Chat(20), status: "status"));
+        var with = Render(State(chat: Chat(20), status: "status", draft: "hello"));
+
+        Assert.Equal(without.Count, with.Count);
+        Assert.Equal(without.SkipLast(1), with.SkipLast(1));
+        Assert.NotEqual(without[^1], with[^1]);
     }
 
     [Theory]
@@ -404,7 +472,7 @@ public class WorkspaceViewTests
     [Fact]
     public void ExactFitChatShowsNoCue()
     {
-        var rows = Render(State(chat: Chat(16), status: "transcription: connected"));
+        var rows = Render(State(chat: Chat(15), status: "transcription: connected"));
 
         Assert.DoesNotContain(rows, row => row.Contains("▲") || row.Contains("▼"));
     }
@@ -432,7 +500,7 @@ public class WorkspaceViewTests
         var viewport = new ScrollViewport();
         var state = State(chat: Chat(100), status: "transcription: connected", chatViewport: viewport);
         Render(state);
-        for (var i = 0; i < 6; i++)
+        for (var i = 0; i < 7; i++)
             viewport.ScrollPage(ScrollDirection.Older);
 
         var rows = Render(state);
@@ -462,7 +530,7 @@ public class WorkspaceViewTests
         var viewport = new ScrollViewport();
         var before = State(chat: Chat(100), status: "transcription: connected", chatViewport: viewport);
         Render(before);
-        for (var i = 0; i < 6; i++)
+        for (var i = 0; i < 7; i++)
             viewport.ScrollPage(ScrollDirection.Older);
         var beforeFrame = Render(before);
 
@@ -512,8 +580,8 @@ public class WorkspaceViewTests
             Width - Width / 4).Last();
         Assert.True(cueRun.Style.Decoration.HasFlag(Decoration.Dim));
 
-        Assert.Equal(16, ChatInteriorRows(withCue));
-        Assert.Equal(16, ChatInteriorRows(withoutCue));
+        Assert.Equal(15, ChatInteriorRows(withCue));
+        Assert.Equal(15, ChatInteriorRows(withoutCue));
     }
 
     [Fact]

@@ -86,6 +86,29 @@ public class AgentInputQueueTests
     }
 
     [Fact]
+    public void AddWhileLiveIsAccepted()
+    {
+        var queue = new AgentInputQueue();
+
+        Assert.True(queue.Add("accepted"));
+
+        Assert.Equal(new[] { "accepted" }, queue.Snapshot().Select(line => line.Text));
+    }
+
+    [Fact]
+    public void AddAfterStopIsRefused()
+    {
+        var queue = new AgentInputQueue();
+        queue.Add("pending request");
+        queue.Stop();
+
+        Assert.False(queue.Add("refused"));
+        Assert.False(queue.Add("refused too"));
+
+        Assert.Equal(new[] { "pending request" }, queue.Snapshot().Select(line => line.Text));
+    }
+
+    [Fact]
     public void SpeechDuringBusyTurnBatchesIntoExactlyOneNextTurn()
     {
         var queue = new AgentInputQueue();

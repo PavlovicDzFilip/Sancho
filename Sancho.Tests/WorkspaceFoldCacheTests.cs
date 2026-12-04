@@ -74,11 +74,12 @@ public class WorkspaceFoldCacheTests
         return frame.Skip(1).Take(bottom - 1).Select(RightRegion).ToArray();
     }
 
-    /// <summary>The queue panel's rows, which sit at the bottom of the frame.</summary>
+    /// <summary>The queue panel's rows, which sit above the reserved input row.</summary>
     private static IReadOnlyList<string> QueueRegionRows(
         IReadOnlyList<string> frame, int queueContentRows)
         => frame
-            .Skip(frame.Count - (queueContentRows + 2))
+            .Skip(frame.Count - 1 - (queueContentRows + 2))
+            .Take(queueContentRows + 2)
             .Select(RightRegion)
             .ToArray();
 
@@ -104,7 +105,7 @@ public class WorkspaceFoldCacheTests
         var scrolled = Render(state);
 
         Assert.Equal(100, cache.LinesFolded);
-        Assert.Contains(scrolled, row => row.Contains("chat-70"));
+        Assert.Contains(scrolled, row => row.Contains("chat-71"));
         Assert.DoesNotContain(scrolled, row => row.Contains("chat-99"));
     }
 

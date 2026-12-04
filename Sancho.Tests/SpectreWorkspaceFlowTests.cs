@@ -271,7 +271,7 @@ public class SpectreWorkspaceFlowTests
         display.Scroll(ScrollTarget.Chat, ScrollUnit.Line, ScrollDirection.Newer);
         AssertCue(display.LastFrame, older: true, newer: false);
 
-        for (var i = 0; i < 6; i++)
+        for (var i = 0; i < 7; i++)
             display.Scroll(ScrollTarget.Chat, ScrollUnit.Page, ScrollDirection.Older);
         AssertCue(display.LastFrame, older: false, newer: true);
     }
@@ -288,7 +288,7 @@ public class SpectreWorkspaceFlowTests
             display.History.AppendLine($"chat-{i}");
         display.Transcript.SetStatus(
             "transcription: connected", "transcription: connected", Display.HistoryColor.Ok);
-        for (var i = 0; i < 6; i++)
+        for (var i = 0; i < 7; i++)
             display.Scroll(ScrollTarget.Chat, ScrollUnit.Page, ScrollDirection.Older);
         var before = display.LastFrame.ToArray();
 
@@ -378,6 +378,87 @@ public class SpectreWorkspaceFlowTests
         Assert.DoesNotContain("▼", text);
         Assert.DoesNotContain("more above", text);
         Assert.DoesNotContain("more below", text);
+    }
+
+    [Fact]
+    public void TypingRewritesOnlyTheInputRowWithoutClearingTheScreen()
+    {
+        using var writer = new StringWriter();
+        (int, int) size = (80, 24);
+        using var display = Interactive(writer, () => size);
+        display.Start(Help);
+        display.History.AppendLine("chat line");
+        var before = display.LastFrame.ToArray();
+
+        var mark = writer.ToString().Length;
+        display.InputRow.Append('h');
+        var after = display.LastFrame;
+        var tick = writer.ToString()[mark..];
+
+        Assert.DoesNotContain("\e[2J", tick);
+        var changed = before
+            .Select((row, index) => (row, index))
+            .Where(pair => pair.row != after[pair.index])
+            .ToList();
+        Assert.Single(changed);
+        Assert.Equal(after.Count - 1, changed[0].index);
+        Assert.Contains("❯ h▌", after[changed[0].index]);
+    }
+
+    [Fact]
+    public void TranscriptionRepaintLeavesTheDraftAndMarkerIntact()
+    {
+        using var writer = new StringWriter();
+        (int, int) size = (80, 24);
+        using var display = Interactive(writer, () => size);
+        display.Start(Help);
+        display.InputRow.Append('h');
+        display.InputRow.Append('i');
+
+        display.Transcript.Set(
+            [new Display.TranscriptLine("pending speech")], currentDelta: null);
+
+        Assert.Contains("pending speech", display.LastFrame.Single(row => row.Contains("⏳")));
+        Assert.Contains("❯ hi▌", display.LastFrame[^1]);
+    }
+
+    [Fact]
+    public void ResizePreservesTheDraftAndRepaintsIt()
+    {
+        using var writer = new StringWriter();
+        (int, int) size = (80, 24);
+        using var display = Interactive(writer, () => size);
+        display.Start(Help);
+        display.InputRow.Append('h');
+        display.InputRow.Append('i');
+
+        size = (120, 40);
+        display.Transcript.SetStatus("status", "status", Display.HistoryColor.Ok);
+        Assert.Contains("❯ hi▌", display.LastFrame[^1]);
+
+        size = (70, 30);
+        display.Transcript.SetStatus("status", "status", Display.HistoryColor.Ok);
+        Assert.Contains(display.LastFrame, row => row.Contains("Terminal too small"));
+        Assert.DoesNotContain(display.LastFrame, row => row.Contains("❯"));
+
+        size = (120, 40);
+        display.Transcript.SetStatus("status", "status", Display.HistoryColor.Ok);
+        Assert.Contains("❯ hi▌", display.LastFrame[^1]);
+    }
+
+    [Fact]
+    public void RedirectedStdinInputRowIsUnavailable()
+    {
+        using var writer = new StringWriter();
+        (int, int) size = (80, 24);
+        using var display = Interactive(writer, () => size);
+
+        display.InputRow.SetAvailable(false);
+        display.Start(Help);
+
+        Assert.Contains("⏸ input unavailable", display.LastFrame[^1]);
+        Assert.DoesNotContain("❯", display.LastFrame[^1]);
+        Assert.DoesNotContain("▌", display.LastFrame[^1]);
     }
 
     private static void AssertCue(IReadOnlyList<string> frame, bool older, bool newer)

@@ -34,6 +34,24 @@ public static class KeyBindings
         if (key.Key == ConsoleKey.PageDown)
             return new InputCommand.Scroll(target, ScrollUnit.Page, ScrollDirection.Newer);
 
+        // Everything still holding Control or Alt is ignored: the input row
+        // never becomes a home for shortcuts, and AltGr-composed characters do
+        // not type (the app is English-only).
+        if ((key.Modifiers & (ConsoleModifiers.Control | ConsoleModifiers.Alt)) != 0)
+            return new InputCommand.Ignore();
+
+        // Enter, Escape and Backspace are identified by identity (with character
+        // fallbacks for terminals that report only the char). Printable typing
+        // uses KeyChar, never ConsoleKey, before the printable test.
+        if (key.Key == ConsoleKey.Enter || key.KeyChar is '\r' or '\n')
+            return new InputCommand.CommitDraft();
+        if (key.Key == ConsoleKey.Escape || key.KeyChar == '\u001b')
+            return new InputCommand.ClearDraft();
+        if (key.Key == ConsoleKey.Backspace || key.KeyChar == '\b')
+            return new InputCommand.RemoveLastCharacter();
+        if (key.KeyChar != '\0' && !char.IsControl(key.KeyChar))
+            return new InputCommand.InsertCharacter(key.KeyChar);
+
         return new InputCommand.Ignore();
     }
 }

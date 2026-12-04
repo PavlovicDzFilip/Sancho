@@ -39,6 +39,18 @@ public abstract record InputCommand
     /// </summary>
     public sealed record InterruptOrQuit : InputCommand;
 
+    /// <summary>Append one printable character to the input draft.</summary>
+    public sealed record InsertCharacter(char Character) : InputCommand;
+
+    /// <summary>Delete the last character of the input draft; a no-op when empty.</summary>
+    public sealed record RemoveLastCharacter : InputCommand;
+
+    /// <summary>Deliver the trimmed draft, then clear it when delivery is accepted.</summary>
+    public sealed record CommitDraft : InputCommand;
+
+    /// <summary>Discard a non-empty input draft without delivering it.</summary>
+    public sealed record ClearDraft : InputCommand;
+
     /// <summary>
     /// No intent: an unbound key maps here so <see cref="KeyBindings"/> is
     /// total. The key reader skips it and never dispatches it.

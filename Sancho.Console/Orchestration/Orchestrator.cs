@@ -151,7 +151,9 @@ public sealed class Orchestrator(
         // The workspace starts after source creation so the interactive
         // microphone picker paints in the normal terminal, never inside the
         // alternate screen. Its help lists only the controls and flags this
-        // run actually has.
+        // run actually has. A redirected-stdin run paints the reserved input
+        // row as unavailable and reads no keys.
+        display.InputRow.SetAvailable(_keyboard.IsAvailable);
         display.Start(WorkspaceHelp.Compose(cliArgs, _keyboard.IsAvailable));
 
         // Control hints live in the help panel now; the banner keeps only
@@ -323,6 +325,22 @@ public sealed class Orchestrator(
                 display.Scroll(scroll.Target, scroll.Unit, scroll.Direction);
                 return true;
 
+            case InputCommand.InsertCharacter insert:
+                display.InputRow.Append(insert.Character);
+                return true;
+
+            case InputCommand.RemoveLastCharacter:
+                display.InputRow.RemoveLastCharacter();
+                return true;
+
+            case InputCommand.ClearDraft:
+                display.InputRow.Clear();
+                return true;
+
+            case InputCommand.CommitDraft:
+                CommitTypedDraft();
+                return true;
+
             case InputCommand.Ignore:
                 return true;
 
@@ -332,6 +350,79 @@ public sealed class Orchestrator(
                 // of dropping the command silently.
                 throw new UnreachableException($"Unhandled input command: {command.GetType().Name}");
         }
+    }
+
+    /// <summary>
+    /// Delivers the input row's trimmed draft through the same funnel as one
+    /// completed spoken utterance, then clears it only when delivery was
+    /// accepted. An unavailable row or a refused send keeps the draft, so a
+    /// stop/commit race cannot silently lose text. A failed delivery is logged,
+    /// keeps the draft and never faults the key loop.
+    /// </summary>
+    internal void CommitTypedDraft()
+    {
+        if (!display.InputRow.Available)
+            return;
+
+        var pending = display.InputRow.PendingText;
+        if (pending is null)
+        {
+            display.InputRow.Clear();
+            return;
+        }
+
+        bool accepted;
+        try
+        {
+            accepted = SubmitUtterance(pending, fromMic: true);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The commit was not confirmed, so the text stays. Retrying is safe;
+            // see ADR-0011 for the duplicate window when the throwing send
+            // already left the line queued.
+            logger.LogError(ex, "Typed commit failed");
+            return;
+        }
+
+        if (accepted)
+        {
+            display.InputRow.Clear();
+            // A busy assistant has no Ready event, so the queue panel would
+            // otherwise hide a typed commit that TryFlushBuffer did not send.
+            UpdateTranscript();
+        }
+        else if (!NotesMode)
+        {
+            display.InputRow.SetAvailable(false);
+        }
+    }
+
+    /// <summary>
+    /// The single delivery funnel shared by a completed spoken utterance and a
+    /// typed commit. It owns meeting labelling, notes writing, queue insertion,
+    /// the plain echo and the flush, and decides acceptance before any output.
+    /// Assumes a non-empty trimmed line. Returns false when delivery was
+    /// refused, so the caller can keep the user's text.
+    /// </summary>
+    internal bool SubmitUtterance(string text, bool fromMic)
+    {
+        if (MeetingMode)
+            text = (fromMic ? "Me: " : "Others: ") + text;
+
+        if (NotesMode)
+            return AppendNote(text);
+
+        if (!_inputQueue.Add(text, fromMic))
+            return false;
+
+        // Plain output prints each utterance once, at capture; TryFlushBuffer
+        // suppresses its batch echo on that path.
+        if (display.IsPlain)
+            display.History.AppendLine($"💬 {text}", SpeakerColor(fromMic, MeetingMode));
+
+        TryFlushBuffer();
+        return true;
     }
 
     /// <summary>
@@ -474,6 +565,7 @@ public sealed class Orchestrator(
         {
             _suppressTurnOutput = false;
             _inputQueue.Stop();
+            display.InputRow.SetAvailable(false);
             if (!ct.IsCancellationRequested)
             {
                 display.History.AppendLine("🛑 Assistant stopped — restart Sancho to resume.", Display.HistoryColor.Error);
@@ -536,25 +628,10 @@ public sealed class Orchestrator(
                     SetHint(IdleHint, Display.HistoryColor.Dim);
                     var sentence = completed.Transcript.Trim();
                     if (!string.IsNullOrWhiteSpace(sentence))
-                    {
-                        if (MeetingMode)
-                            sentence = (completed.FromMic ? "Me: " : "Others: ") + sentence;
+                        SubmitUtterance(sentence, completed.FromMic);
 
-                        if (NotesMode)
-                            AppendNote(sentence);
-                        else
-                        {
-                            _inputQueue.Add(sentence, completed.FromMic);
-                            // Plain output prints each utterance once, at
-                            // capture; TryFlushBuffer suppresses its batch echo
-                            // on that path.
-                            if (display.IsPlain)
-                                display.History.AppendLine(
-                                    $"💬 {sentence}", SpeakerColor(completed.FromMic, MeetingMode));
-                            TryFlushBuffer();
-                        }
-                    }
-
+                    // Kept here because this refresh also covers an empty or
+                    // hint-only completion, which the funnel never sees.
                     UpdateTranscript();
                     SetStatus("transcription: connected", Display.HistoryColor.Ok);
                     break;
@@ -615,16 +692,18 @@ public sealed class Orchestrator(
     /// Appends one transcribed utterance to the notes file (<c>--notes</c>
     /// mode). One line per utterance; failures warn but never kill the run.
     /// </summary>
-    private void AppendNote(string text)
+    private bool AppendNote(string text)
     {
         try
         {
             _notes!.WriteLine(text);
+            return true;
         }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException)
         {
             logger.LogError("Could not write notes: {Message}", ex.Message);
             display.History.AppendLine($"⚠ Could not write notes: {ex.Message}", Display.HistoryColor.Error);
+            return false;
         }
     }
 

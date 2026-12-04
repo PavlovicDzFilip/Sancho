@@ -27,6 +27,16 @@ public class WorkspaceHelpTests
     }
 
     [Fact]
+    public void HelpListsTypedControlsWhenKeysAreAvailable()
+    {
+        var text = string.Join('\n', WorkspaceHelp.Compose(CliArgs.Parse([]), keyboardAvailable: true));
+
+        Assert.Contains("Type: message", text);
+        Assert.Contains("Enter: send", text);
+        Assert.Contains("Esc: clear", text);
+    }
+
+    [Fact]
     public void HelpOffersNoInteractiveControlsWhenStdinIsRedirected()
     {
         var help = WorkspaceHelp.Compose(CliArgs.Parse([]), keyboardAvailable: false);
@@ -36,6 +46,16 @@ public class WorkspaceHelpTests
         Assert.DoesNotContain("Ctrl+C", text);
         Assert.DoesNotContain("F2", text);
         Assert.DoesNotContain("Arrows", text);
+    }
+
+    [Fact]
+    public void HelpOmitsTypedControlsWhenStdinIsRedirected()
+    {
+        var text = string.Join('\n', WorkspaceHelp.Compose(CliArgs.Parse([]), keyboardAvailable: false));
+
+        Assert.DoesNotContain("Type: message", text);
+        Assert.DoesNotContain("Enter: send", text);
+        Assert.DoesNotContain("Esc: clear", text);
     }
 
     [Fact]

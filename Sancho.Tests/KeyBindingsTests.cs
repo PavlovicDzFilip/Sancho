@@ -5,8 +5,8 @@ using Xunit;
 namespace Sancho.Tests;
 
 /// <summary>
-/// Pure key→intent mapping: Ctrl+C interrupts or quits, F2 toggles mute, and
-/// every unbound key is ignored.
+/// Pure key→intent mapping: owned controls win first, then the input row's
+/// commit/edit keys, then printable typing; everything else is ignored.
 /// </summary>
 public class KeyBindingsTests
 {
@@ -55,20 +55,91 @@ public class KeyBindingsTests
     }
 
     [Fact]
-    public void OtherKeysAreIgnored()
+    public void PrintableCharactersInsert()
+    {
+        Assert.Equal(
+            'a',
+            Assert.IsType<InputCommand.InsertCharacter>(KeyBindings.Map(Key(ConsoleKey.A, 'a'))).Character);
+        Assert.Equal(
+            'Z',
+            Assert.IsType<InputCommand.InsertCharacter>(
+                KeyBindings.Map(Key(ConsoleKey.Z, 'Z', shift: true))).Character);
+        Assert.Equal(
+            ' ',
+            Assert.IsType<InputCommand.InsertCharacter>(
+                KeyBindings.Map(Key(ConsoleKey.Spacebar, ' '))).Character);
+        Assert.Equal(
+            '?',
+            Assert.IsType<InputCommand.InsertCharacter>(
+                KeyBindings.Map(Key(ConsoleKey.NoName, '?'))).Character);
+    }
+
+    [Fact]
+    public void EnterCommitsTheDraft()
+    {
+        Assert.IsType<InputCommand.CommitDraft>(
+            KeyBindings.Map(Key(ConsoleKey.Enter, '\r')));
+        Assert.IsType<InputCommand.CommitDraft>(
+            KeyBindings.Map(Key(ConsoleKey.NoName, '\r')));
+    }
+
+    [Fact]
+    public void PastedNewlineCommits()
+    {
+        Assert.IsType<InputCommand.CommitDraft>(
+            KeyBindings.Map(Key(ConsoleKey.NoName, '\n')));
+    }
+
+    [Fact]
+    public void EscapeClearsTheDraft()
+    {
+        Assert.IsType<InputCommand.ClearDraft>(
+            KeyBindings.Map(Key(ConsoleKey.Escape, '\u001b')));
+        Assert.IsType<InputCommand.ClearDraft>(
+            KeyBindings.Map(Key(ConsoleKey.NoName, '\u001b')));
+    }
+
+    [Fact]
+    public void BackspaceRemovesTheLastCharacter()
+    {
+        Assert.IsType<InputCommand.RemoveLastCharacter>(
+            KeyBindings.Map(Key(ConsoleKey.Backspace, '\b')));
+        Assert.IsType<InputCommand.RemoveLastCharacter>(
+            KeyBindings.Map(Key(ConsoleKey.NoName, '\b')));
+    }
+
+    [Fact]
+    public void ControlCAndF2AndScrollKeepTheirOwners()
+    {
+        // These keys carry a character too; the owned branches must win before
+        // the printable test can steal them.
+        Assert.IsType<InputCommand.InterruptOrQuit>(
+            KeyBindings.Map(Key(ConsoleKey.C, 'c', control: true)));
+        Assert.IsType<InputCommand.ToggleMute>(
+            KeyBindings.Map(Key(ConsoleKey.F2, '\0', shift: true)));
+        Assert.Equal(
+            ScrollTarget.Queue,
+            Assert.IsType<InputCommand.Scroll>(
+                KeyBindings.Map(Key(ConsoleKey.UpArrow, '\0', shift: true))).Target);
+    }
+
+    [Fact]
+    public void ControlAndAltCombinationsOtherThanCtrlCAreIgnored()
     {
         foreach (var key in new[]
                  {
-                     Key(ConsoleKey.A, 'a'),
-                     Key(ConsoleKey.Escape),
-                     Key(ConsoleKey.Enter),
-                     Key(ConsoleKey.Backspace),
+                     Key(ConsoleKey.A, 'a', control: true),
+                     Key(ConsoleKey.A, 'a', alt: true),
+                     Key(ConsoleKey.Tab, '\t'),
                      Key(ConsoleKey.LeftArrow),
                      Key(ConsoleKey.RightArrow),
+                     Key(ConsoleKey.Home),
+                     Key(ConsoleKey.End),
+                     Key(ConsoleKey.Delete),
                      Key(ConsoleKey.F1),
                      Key(ConsoleKey.F12),
-                     Key(ConsoleKey.A, 'a', control: true),
-                     Key(ConsoleKey.Escape, control: true),
+                     Key(ConsoleKey.Enter, '\r', control: true),
+                     Key(ConsoleKey.Escape, '\u001b', control: true),
                  })
             Assert.IsType<InputCommand.Ignore>(KeyBindings.Map(key));
     }

@@ -22,7 +22,7 @@ public class LocalCommandTests
         };
 
         // The orchestrator hands over the already-trimmed payload.
-        await new LocalCommand(runner, display).RunAsync("echo hi", "/work", TestContext.Current.CancellationToken);
+        await new LocalCommand(runner, display, display.SelectedAgentId).RunAsync("echo hi", "/work", TestContext.Current.CancellationToken);
 
         Assert.Equal(["!echo hi", "first", "second"], Lines(display));
         Assert.Equal("echo hi", runner.Command);
@@ -35,7 +35,7 @@ public class LocalCommandTests
         var display = PlainDisplay();
         var runner = new FakeLocalCommandRunner { Result = new LocalCommandResult.Completed(0) };
 
-        await new LocalCommand(runner, display).RunAsync("true", "/work", TestContext.Current.CancellationToken);
+        await new LocalCommand(runner, display, display.SelectedAgentId).RunAsync("true", "/work", TestContext.Current.CancellationToken);
 
         Assert.DoesNotContain(Lines(display), line => line.StartsWith("↳ exit"));
     }
@@ -46,7 +46,7 @@ public class LocalCommandTests
         var display = PlainDisplay();
         var runner = new FakeLocalCommandRunner { Result = new LocalCommandResult.Completed(7) };
 
-        await new LocalCommand(runner, display).RunAsync("false", "/work", TestContext.Current.CancellationToken);
+        await new LocalCommand(runner, display, display.SelectedAgentId).RunAsync("false", "/work", TestContext.Current.CancellationToken);
 
         var last = display.History.Snapshot()[^1];
         Assert.Equal("↳ exit 7", last.Text);
@@ -59,7 +59,7 @@ public class LocalCommandTests
         var display = PlainDisplay();
         var runner = new FakeLocalCommandRunner { Result = new LocalCommandResult.FailedToStart("spawn failed") };
 
-        await new LocalCommand(runner, display).RunAsync("oops", "/work", TestContext.Current.CancellationToken);
+        await new LocalCommand(runner, display, display.SelectedAgentId).RunAsync("oops", "/work", TestContext.Current.CancellationToken);
 
         Assert.Equal(["!oops", "⚠ Could not start command: spawn failed"], Lines(display));
     }
@@ -73,7 +73,7 @@ public class LocalCommandTests
             Lines = ["\e[31mred\e[0m\tX\r\x01Y\e]0;title\aZ\e7W"],
         };
 
-        await new LocalCommand(runner, display).RunAsync("colors", "/work", TestContext.Current.CancellationToken);
+        await new LocalCommand(runner, display, display.SelectedAgentId).RunAsync("colors", "/work", TestContext.Current.CancellationToken);
 
         Assert.Equal(["!colors", "red    XYZW"], Lines(display));
         Assert.DoesNotContain(Lines(display), line => line.Contains('\e'));
@@ -88,7 +88,7 @@ public class LocalCommandTests
             Lines = Enumerable.Range(0, LocalCommand.MaxLines + 1).Select(index => $"line{index}").ToArray(),
         };
 
-        await new LocalCommand(runner, display).RunAsync("many", "/work", TestContext.Current.CancellationToken);
+        await new LocalCommand(runner, display, display.SelectedAgentId).RunAsync("many", "/work", TestContext.Current.CancellationToken);
 
         var lines = Lines(display);
         Assert.Contains("line499", lines);
@@ -105,7 +105,7 @@ public class LocalCommandTests
             Lines = [new string('a', LocalCommand.MaxBytes + 1)],
         };
 
-        await new LocalCommand(runner, display).RunAsync("huge", "/work", TestContext.Current.CancellationToken);
+        await new LocalCommand(runner, display, display.SelectedAgentId).RunAsync("huge", "/work", TestContext.Current.CancellationToken);
 
         Assert.Equal(["!huge", "↳ output truncated"], Lines(display));
     }
@@ -118,7 +118,7 @@ public class LocalCommandTests
         var line = new string('a', LocalCommand.MaxBytes);
         var runner = new FakeLocalCommandRunner { Lines = [line] };
 
-        await new LocalCommand(runner, display).RunAsync("exact", "/work", TestContext.Current.CancellationToken);
+        await new LocalCommand(runner, display, display.SelectedAgentId).RunAsync("exact", "/work", TestContext.Current.CancellationToken);
 
         var lines = Lines(display);
         Assert.Equal(["!exact", line], lines);
@@ -132,7 +132,7 @@ public class LocalCommandTests
         using var cts = new CancellationTokenSource();
         var runner = new BlockingLocalCommandRunner();
 
-        var run = new LocalCommand(runner, display).RunAsync("sleep", "/work", cts.Token);
+        var run = new LocalCommand(runner, display, display.SelectedAgentId).RunAsync("sleep", "/work", cts.Token);
         await runner.Started.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         cts.Cancel();
         await run;

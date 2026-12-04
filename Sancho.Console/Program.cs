@@ -309,7 +309,13 @@ async Task<int> Run()
         builder.AddSerilog(ConsoleLogging.CreateLogger(), dispose: true);
     });
     services.AddSingleton(stored);
-    services.AddSingleton<Display>();
+
+    // One implicit agent until a roster exists. The display name is the
+    // directory leaf; P0 renders no roster row, so it does not change the frame.
+    var displayName = Path.GetFileName(targetDir);
+    if (string.IsNullOrEmpty(displayName))
+        displayName = targetDir;
+    services.AddSingleton(_ => new Display([new AgentDescriptor(targetDir, 1, displayName)]));
     services.AddSingleton<AudioLevelMonitor>();
     services.AddSingleton<AudioSourceFactory>();
     services.AddSingleton<ILocalCommandRunner, ShellCommandRunner>();
@@ -336,7 +342,8 @@ async Task<int> Run()
             sp.GetRequiredService<Display>(),
             sp.GetRequiredService<AudioLevelMonitor>(),
             sp.GetRequiredService<ILocalCommandRunner>(),
-            sp.GetRequiredService<ILogger<Orchestrator>>()));
+            sp.GetRequiredService<ILogger<Orchestrator>>(),
+            sp.GetRequiredService<ILoggerFactory>()));
     }
     else
     {

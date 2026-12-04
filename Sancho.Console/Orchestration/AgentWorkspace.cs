@@ -22,7 +22,7 @@ internal sealed class AgentWorkspace : IDisposable
     private readonly CliArgs _cliArgs;
     private readonly Display _display;
     private readonly AudioLevelMonitor _micMonitor;
-    private readonly ILogger _logger;
+    private readonly ILogger<AgentWorkspace> _logger;
 
     private string? _currentDelta;
     private string _statusBase = "";
@@ -38,7 +38,8 @@ internal sealed class AgentWorkspace : IDisposable
         Display display,
         AudioLevelMonitor micMonitor,
         ILocalCommandRunner commandRunner,
-        ILogger logger)
+        ILogger<AgentWorkspace> logger,
+        ILogger<LocalLane> laneLogger)
     {
         Id = id;
         Agent = agent;
@@ -46,7 +47,8 @@ internal sealed class AgentWorkspace : IDisposable
         _display = display;
         _micMonitor = micMonitor;
         _logger = logger;
-        LocalLane = new LocalLane(commandRunner, display, id, cliArgs.ResolveWorkingDirectory, logger);
+        LocalLane = new LocalLane(
+            commandRunner, display, id, cliArgs.ResolveWorkingDirectory, laneLogger);
     }
 
     internal string Id { get; }
@@ -83,9 +85,10 @@ internal sealed class AgentWorkspace : IDisposable
 
     internal void SetHint(string? text, Display.HistoryColor color)
     {
+        // The pane's hint is written by UpdateTranscript's single SetTranscript
+        // push, so hint and queue/delta change atomically under the render lock.
         _hintText = text;
         _hintColor = color;
-        _display.SetHint(Id, text, color);
     }
 
     // ── Startup ───────────────────────────────────────────────────
@@ -545,6 +548,13 @@ internal sealed class AgentWorkspace : IDisposable
                         Display.HistoryColor.Dim);
                     captureCts.Cancel();
                     break;
+
+                default:
+                    // A new TranscriptionEvent case must be handled here; the
+                    // closed-union pin test fails first, and this arm fails
+                    // loudly instead of dropping the event silently.
+                    throw new UnreachableException(
+                        $"Unhandled transcription event: {evt.GetType().Name}");
             }
         }
     }

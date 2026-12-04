@@ -1,4 +1,3 @@
-using System.Reflection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Sancho.Console;
@@ -26,8 +25,11 @@ internal static class OrchestratorTestSeams
         Display display,
         AudioLevelMonitor micMonitor,
         ILocalCommandRunner? commandRunner = null,
-        ILogger<Orchestrator>? logger = null)
-        => new(
+        ILogger<Orchestrator>? logger = null,
+        ILoggerFactory? loggerFactory = null)
+    {
+        var resolvedLogger = logger ?? NullLogger<Orchestrator>.Instance;
+        return new(
             audioSourceFactory,
             transcriptionService,
             cliArgs,
@@ -35,12 +37,23 @@ internal static class OrchestratorTestSeams
             display,
             micMonitor,
             commandRunner ?? NoLocalCommands.Instance,
-            logger ?? NullLogger<Orchestrator>.Instance);
+            resolvedLogger,
+            loggerFactory ?? new DelegatingLoggerFactory(resolvedLogger));
+    }
 
     internal static void SetNotes(Orchestrator orchestrator, StreamWriter writer)
-        => typeof(NotesFile)
-            .GetField("_writer", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(orchestrator.Workspace.Notes, writer);
+        => orchestrator.Workspace.Notes.Attach(writer);
+}
+
+/// <summary>
+/// Routes every category to the one captured logger, so the workspace and lane
+/// logs land in the same list a test already asserts against.
+/// </summary>
+internal sealed class DelegatingLoggerFactory(ILogger logger) : ILoggerFactory
+{
+    public ILogger CreateLogger(string categoryName) => logger;
+    public void AddProvider(ILoggerProvider provider) { }
+    public void Dispose() { }
 }
 
 /// <summary>The default local runner for tests that never execute a command.</summary>

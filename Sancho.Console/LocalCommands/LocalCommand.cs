@@ -25,12 +25,6 @@ internal sealed class LocalCommand
         _agentId = agentId;
     }
 
-    /// <summary>Targets the selected pane; the one-implicit-pane compatibility seam.</summary>
-    internal LocalCommand(ILocalCommandRunner runner, Display display)
-        : this(runner, display, display.SelectedAgentId)
-    {
-    }
-
     internal async Task RunAsync(string command, string workingDirectory, CancellationToken ct)
     {
         // The command is the trimmed '!' payload; the binding prefix is added here.

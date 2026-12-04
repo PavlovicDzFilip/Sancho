@@ -23,7 +23,8 @@ public sealed class Orchestrator(
     Display display,
     AudioLevelMonitor micMonitor,
     ILocalCommandRunner commandRunner,
-    ILogger<Orchestrator> logger)
+    ILogger<Orchestrator> logger,
+    ILoggerFactory loggerFactory)
 {
     // Most recent ~30 s of audio is kept in the channel: a disconnect outage
     // buffers recent speech for replay without growing memory forever.
@@ -37,7 +38,8 @@ public sealed class Orchestrator(
         display,
         micMonitor,
         commandRunner,
-        logger);
+        loggerFactory.CreateLogger<AgentWorkspace>(),
+        loggerFactory.CreateLogger<LocalLane>());
 
     // Owns the interactive key loop and the raw-mode setting it changes.
     private readonly KeyboardInput _keyboard = new();

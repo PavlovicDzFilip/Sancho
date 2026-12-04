@@ -34,6 +34,12 @@ public class CandidateDroppedDisplayTests
     }
 
     [Fact]
+    public void TranscriptionEventCasesAreExactlyTheHandledSet()
+        => ClosedUnionAssertions.AssertCases<TranscriptionEvent>(
+            "CandidateDropped", "Completed", "Connected", "Decoding",
+            "Delta", "Failed", "Reconnecting", "SpeechDetected");
+
+    [Fact]
     public async Task NotesMode_DroppedCandidate_WritesNoNotesLine()
     {
         var path = Path.Combine(Path.GetTempPath(), "sancho-notes-" + Guid.NewGuid() + ".md");

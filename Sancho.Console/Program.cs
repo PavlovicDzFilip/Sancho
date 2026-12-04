@@ -342,7 +342,8 @@ async Task<int> Run()
             sp.GetRequiredService<Display>(),
             sp.GetRequiredService<AudioLevelMonitor>(),
             sp.GetRequiredService<ILocalCommandRunner>(),
-            sp.GetRequiredService<ILogger<Orchestrator>>()));
+            sp.GetRequiredService<ILogger<Orchestrator>>(),
+            sp.GetRequiredService<ILoggerFactory>()));
     }
     else
     {

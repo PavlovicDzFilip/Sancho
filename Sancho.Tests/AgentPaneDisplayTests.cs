@@ -40,7 +40,6 @@ public class AgentPaneDisplayTests
         pane.SetTranscript(
             "agent", [new Display.TranscriptLine("queued")], "live", "hint", Display.HistoryColor.Dim);
         pane.SetStatus("agent", "status", "status", Display.HistoryColor.Ok);
-        pane.SetHint("agent", "hint", Display.HistoryColor.Dim);
         pane.InputRow.Append('h');
 
         Assert.Equal(legacy.LastFrame.ToArray(), pane.LastFrame.ToArray());

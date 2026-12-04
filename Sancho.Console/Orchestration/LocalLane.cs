@@ -16,7 +16,7 @@ internal sealed class LocalLane : IDisposable
         new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
     private readonly LocalCommand _localCommand;
     private readonly Func<string> _resolveDirectory;
-    private readonly ILogger _logger;
+    private readonly ILogger<LocalLane> _logger;
 
     // True once the lane is closed to new commands: shutdown has begun, or the
     // consumer gave up. A commit in the handoff window is refused so the draft
@@ -28,7 +28,7 @@ internal sealed class LocalLane : IDisposable
         Display display,
         string agentId,
         Func<string> resolveDirectory,
-        ILogger logger)
+        ILogger<LocalLane> logger)
     {
         _localCommand = new LocalCommand(runner, display, agentId);
         _resolveDirectory = resolveDirectory;

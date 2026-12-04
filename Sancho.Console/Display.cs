@@ -157,8 +157,19 @@ public sealed class Display : IDisposable
     /// <summary>The ordered pane ids (test seam and future roster surface).</summary>
     internal IReadOnlyList<string> AgentIds => _panes.Select(pane => pane.Id).ToArray();
 
-    /// <summary>The one selected pane's id; the orchestrator targets this agent.</summary>
-    internal string SelectedAgentId => _selectedPane.Id;
+    /// <summary>
+    /// The one selected pane's id; the orchestrator targets this agent. Takes
+    /// the render lock so P1's quit-arm path can read it without inverting the
+    /// documented lock order.
+    /// </summary>
+    internal string SelectedAgentId
+    {
+        get
+        {
+            lock (_renderLock)
+                return _selectedPane.Id;
+        }
+    }
 
     /// <summary>The focus ring's current panel; selection is separate (P3 renders it).</summary>
     internal FocusPanel Focus { get; set; } = FocusPanel.Normal;
@@ -187,20 +198,6 @@ public sealed class Display : IDisposable
 
     internal void SetStatus(string agentId, string text, string plainText, HistoryColor color)
         => PaneFor(agentId).Transcript.SetStatus(text, plainText, color);
-
-    /// <summary>
-    /// Stores the next idle/activity cue on the pane. The transcript push that
-    /// follows performs the repaint, so this call alone writes no bytes.
-    /// </summary>
-    internal void SetHint(string agentId, string? text, HistoryColor color)
-    {
-        var pane = PaneFor(agentId);
-        lock (_renderLock)
-        {
-            pane.HintText = text;
-            pane.HintColor = color;
-        }
-    }
 
     internal void SetInputAvailable(string agentId, bool available)
         => PaneFor(agentId).InputRow.SetAvailable(available);

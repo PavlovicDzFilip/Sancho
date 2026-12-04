@@ -43,6 +43,13 @@ public static class KeyBindings
         if ((key.Modifiers & (ConsoleModifiers.Control | ConsoleModifiers.Alt)) != 0)
             return new InputCommand.Ignore();
 
+        // Tab moves focus between the workspace panels; the input row never
+        // consumes it. Shift+Tab walks the ring backwards.
+        if (key.Key == ConsoleKey.Tab)
+            return (key.Modifiers & ConsoleModifiers.Shift) != 0
+                ? new InputCommand.FocusPrevious()
+                : new InputCommand.FocusNext();
+
         // Enter, Escape and Backspace are identified by identity (with character
         // fallbacks for terminals that report only the char). Printable typing
         // uses KeyChar, never ConsoleKey, before the printable test.

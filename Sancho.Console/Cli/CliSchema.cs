@@ -12,10 +12,6 @@ internal static class CliSchema
         root.SetAction(_ => 0);
         root.Options.Single(option => option.Name == "--version").Aliases.Add("-v");
         root.Options.Single(option => option.Name == "--version").Recursive = true;
-        root.Options.Add(new Option<bool>("--continue", "-c")
-        {
-            Description = "Pick a previous agent session to resume.", Recursive = true
-        });
         root.Options.Add(new Option<string?>("--agent")
         {
             Description = "Agent: claude, cursor, hermes, codex or dummy (auto-detected when unset).",

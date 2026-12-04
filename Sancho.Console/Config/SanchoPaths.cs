@@ -17,6 +17,9 @@ public static class SanchoPaths
     /// <summary>Path to <c>config.json</c>.</summary>
     public static string ConfigFile => Path.Combine(ConfigDir, "config.json");
 
+    /// <summary>Path to the optional multi-agent roster, <c>agents.json</c>.</summary>
+    public static string AgentsFile => Path.Combine(ConfigDir, "agents.json");
+
     /// <summary>Directory where local speech-to-text models are downloaded.</summary>
     public static string ModelsDir => Path.Combine(ConfigDir, "models");
 }

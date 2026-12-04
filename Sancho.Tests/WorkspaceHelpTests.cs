@@ -119,7 +119,7 @@ public class WorkspaceHelpTests
     public void HelpListsFlagsInEffect()
     {
         var args = new CliArgs(
-            Continue: true, Agent: "claude", Model: "small", Command: null, CommandArgs: [],
+            Agent: "claude", Model: "small", Command: null, CommandArgs: [],
             ShowHelp: false, ShowVersion: false, Notes: true, Meeting: true)
         {
             DirectoryPath = "./project",
@@ -130,7 +130,7 @@ public class WorkspaceHelpTests
 
         Assert.Contains("--notes", text);
         Assert.Contains("--meeting", text);
-        Assert.Contains("--continue", text);
+        Assert.DoesNotContain("--continue", text);
         Assert.Contains("--agent claude", text);
         Assert.Contains("--model small", text);
         Assert.Contains("--dir ./project", text);

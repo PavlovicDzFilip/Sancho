@@ -27,7 +27,9 @@ internal sealed record WorkspaceState(
     ChatFoldCache? ChatFold = null,
     QueueFoldCache? QueueFold = null,
     string Draft = "",
-    bool InputAvailable = true);
+    bool InputAvailable = true,
+    IReadOnlyList<StyledLine>? Roster = null,
+    FocusPanel Focus = FocusPanel.Normal);
 
 /// <summary>
 /// Composes the Spectre layout (help sidebar, chat, pinned status, queue),
@@ -93,9 +95,33 @@ internal static class WorkspaceView
         var rightWidth = width - sidebarWidth;
         var contentWidth = Math.Max(0, rightWidth - 2);
 
-        var helpRows = TextFold.FoldLines(state.Help, Math.Max(0, sidebarWidth - 2));
-        if (helpRows.Count + 2 > height)
-            return TooSmallNotice(width, height);
+        var sidebarInterior = Math.Max(0, sidebarWidth - 2);
+        var roster = state.Roster ?? [];
+        var rosterOnly = roster.Count > 0 && state.Focus == FocusPanel.Agents;
+        var helpRows = rosterOnly ? [] : TextFold.FoldLines(state.Help, sidebarInterior);
+        IReadOnlyList<StyledLine> leftRows;
+        if (roster.Count == 0)
+        {
+            // No roster: today's full-height Help, with its fit gate.
+            if (helpRows.Count + 2 > height)
+                return TooSmallNotice(width, height);
+            leftRows = helpRows.Select(line => new StyledLine(line)).ToArray();
+        }
+        else
+        {
+            // P1 roster runs put one line per agent above the Help lines, or
+            // show only the roster while the Agents panel is focused. The P1
+            // panel cannot scroll, so it caps to the available content rows
+            // instead of regressing the minimum-size notice; P3 adds the split
+            // and independent scrolling.
+            var rosterRows = roster
+                .SelectMany(line => TextFold.FoldLine(line, sidebarInterior))
+                .ToList();
+            var combined = state.Focus == FocusPanel.Agents
+                ? rosterRows
+                : rosterRows.Concat(helpRows.Select(line => new StyledLine(line))).ToList();
+            leftRows = CapRows(combined, Math.Max(0, height - 2));
+        }
 
         var queueFold = state.QueueFold is not null
             ? state.QueueFold.Refresh(
@@ -127,7 +153,7 @@ internal static class WorkspaceView
         var chatWindow = state.ChatViewport.Resolve(chatFold.Rows, chatContentRows, () => new StyledLine(""));
         var queueWindow = state.QueueViewport.Resolve(queueFold.Rows, queueContentRows, () => new StyledLine(""));
 
-        var sidebar = PanelFor(helpRows.Select(line => new StyledLine(line)));
+        var sidebar = PanelFor(leftRows);
         var chat = PanelFor(chatWindow);
         var status = StatusRowFor(state, rightWidth);
         var queue = PanelFor(queueWindow);
@@ -168,6 +194,22 @@ internal static class WorkspaceView
     /// <summary>Folds plain text to `width` cells, preferring spaces but never losing content.</summary>
     internal static IReadOnlyList<string> FoldLines(IEnumerable<string> lines, int width)
         => TextFold.FoldLines(lines, width);
+
+    /// <summary>
+    /// Keeps the left panel to its content height. P1 has no panel viewport, so
+    /// overflow ends in one dim ellipsis row rather than the too-small notice.
+    /// </summary>
+    private static IReadOnlyList<StyledLine> CapRows(IReadOnlyList<StyledLine> rows, int capacity)
+    {
+        if (capacity <= 0)
+            return [];
+        if (rows.Count <= capacity)
+            return rows;
+
+        var kept = rows.Take(Math.Max(0, capacity - 1)).ToList();
+        kept.Add(new StyledLine("…", DimAnsi));
+        return kept;
+    }
 
     private static Panel PanelFor(IEnumerable<StyledLine> rows)
         => new(ParagraphFor(rows))

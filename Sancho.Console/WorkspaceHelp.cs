@@ -44,8 +44,6 @@ internal static class WorkspaceHelp
             flags.Add("--notes");
         if (args.Meeting)
             flags.Add("--meeting");
-        if (args.Continue)
-            flags.Add("--continue");
         if (args.Agent is not null)
             flags.Add($"--agent {args.Agent}");
         if (args.Model is not null)

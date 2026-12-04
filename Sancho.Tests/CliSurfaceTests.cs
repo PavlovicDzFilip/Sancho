@@ -70,8 +70,73 @@ public class CliSurfaceTests
         var names = root.Options.Select(option => option.Name).OrderBy(name => name, StringComparer.Ordinal).ToArray();
 
         Assert.Equal(
-            ["--agent", "--continue", "--dir", "--help", "--meeting", "--model", "--notes", "--version"],
+            ["--agent", "--dir", "--help", "--meeting", "--model", "--notes", "--version"],
             names);
+    }
+
+    [Fact]
+    public async Task ContinueExitsTwoWithRemovalMessage()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "sancho-cli-continue-" + Guid.NewGuid());
+        try
+        {
+            var result = await Run(directory, "--continue");
+            Assert.Equal(2, result.ExitCode);
+            Assert.Contains("--continue was removed", result.Output);
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public async Task RosterConflictsExitTwo()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "sancho-cli-roster-" + Guid.NewGuid());
+        var project = Path.Combine(directory, "project");
+        try
+        {
+            Directory.CreateDirectory(directory);
+            Directory.CreateDirectory(project);
+            await File.WriteAllTextAsync(Path.Combine(directory, "agents.json"),
+                System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    agents = new[] { new { name = "api", directory = project, backend = "dummy" } }
+                }),
+                TestContext.Current.CancellationToken);
+
+            var result = await Run(directory, "--dir", project);
+            Assert.Equal(2, result.ExitCode);
+            Assert.Contains("roster", result.Output, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public async Task MalformedRosterDoesNotBreakHelpOrConfig()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "sancho-cli-bad-roster-" + Guid.NewGuid());
+        try
+        {
+            Directory.CreateDirectory(directory);
+            await File.WriteAllTextAsync(Path.Combine(directory, "agents.json"), "{ not json",
+                TestContext.Current.CancellationToken);
+
+            var help = await Run(directory, "--help");
+            Assert.Equal(0, help.ExitCode);
+            Assert.Contains("--agent", help.Output);
+
+            var config = await Run(directory, "config", "get");
+            Assert.Equal(0, config.ExitCode);
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        }
     }
 
     [Fact]

@@ -155,7 +155,7 @@ public class KeyboardInputTests
     }
 
     [Fact]
-    public async Task IgnoredKeysAreNotDispatched()
+    public async Task TabIsDispatchedAndOtherUnboundKeysAreNot()
     {
         var script = new Script(
             keys:
@@ -171,7 +171,7 @@ public class KeyboardInputTests
         await cts.CancelAsync();
         await run;
 
-        Assert.Empty(script.Dispatched);
+        Assert.Collection(script.Dispatched, command => Assert.IsType<InputCommand.FocusNext>(command));
     }
 
     [Fact]

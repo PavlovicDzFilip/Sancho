@@ -5,25 +5,19 @@ namespace Sancho.Console.Orchestration;
 /// suppression signal the press sets before <see cref="Agents.AgentService.Interrupt"/>.
 /// The press only flips suppression; the agent-event consumer reads it and
 /// clears it on a turn boundary, so the tool run is never touched off-thread.
+/// The key loop and the SIGINT handler can press concurrently, so the flag is
+/// interlocked rather than volatile.
 /// </summary>
 internal sealed class TurnState
 {
-    private volatile bool _suppressOutput;
-    private long _escalationAt = -1; // -1 = unarmed
+    private int _suppressOutput;
 
     internal ToolCallRun ToolRun { get; } = new();
 
     /// <summary>True while output produced for the abandoned turn must stay hidden.</summary>
-    internal bool IsSuppressed => _suppressOutput;
+    internal bool IsSuppressed => Volatile.Read(ref _suppressOutput) != 0;
 
-    internal void Suppress() => _suppressOutput = true;
+    internal void Suppress() => Interlocked.Exchange(ref _suppressOutput, 1);
 
-    internal void ClearSuppression() => _suppressOutput = false;
-
-    /// <summary>The pending quit arm, or -1; read and written atomically.</summary>
-    internal long EscalationAt => Interlocked.Read(ref _escalationAt);
-
-    internal void ArmQuit(long now) => Interlocked.Exchange(ref _escalationAt, now);
-
-    internal void ClearEscalation() => Interlocked.Exchange(ref _escalationAt, -1);
+    internal void ClearSuppression() => Interlocked.Exchange(ref _suppressOutput, 0);
 }

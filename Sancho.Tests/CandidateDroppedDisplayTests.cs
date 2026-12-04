@@ -44,7 +44,7 @@ public class CandidateDroppedDisplayTests
     {
         var path = Path.Combine(Path.GetTempPath(), "sancho-notes-" + Guid.NewGuid() + ".md");
         var display = new Display();
-        var orchestrator = CreateOrchestrator(display, agentService: null);
+        var orchestrator = CreateOrchestrator(display, agentService: null, notes: true);
         var writer = new StreamWriter(path, append: false) { AutoFlush = true };
         try
         {
@@ -70,10 +70,11 @@ public class CandidateDroppedDisplayTests
         }
     }
 
-    private static Orchestrator CreateOrchestrator(Display display, AgentService? agentService) => OrchestratorTestSeams.Create(
+    private static Orchestrator CreateOrchestrator(
+        Display display, AgentService? agentService, bool notes = false) => OrchestratorTestSeams.Create(
         audioSourceFactory: null!,
         transcriptionService: null!,
-        cliArgs: CliArgs.Parse([]),
+        cliArgs: CliArgs.Parse(notes ? ["--notes"] : []),
         agentService: agentService,
         display: display,
         micMonitor: new AudioLevelMonitor(),

@@ -36,6 +36,7 @@ public sealed class Display : IDisposable
     private readonly PlainOutput _plain;
     private readonly List<AgentPane> _panes = [];
     private readonly Dictionary<string, AgentPane> _panesById = new(StringComparer.Ordinal);
+    private readonly bool _showRoster;
 
     private OutputMode _mode;
     private IReadOnlyList<string> _help = [];
@@ -88,12 +89,16 @@ public sealed class Display : IDisposable
     {
     }
 
-    /// <summary>The descriptor overload used by Program to build a roster of panes.</summary>
-    internal Display(IReadOnlyList<AgentDescriptor> agents) : this(
+    /// <summary>
+    /// The descriptor overload used by Program to build the panes.
+    /// <paramref name="showRoster"/> renders their rows in the left panel.
+    /// </summary>
+    internal Display(IReadOnlyList<AgentDescriptor> agents, bool showRoster = false) : this(
         agents,
         new ResolvingTextWriter(() => System.Console.Out),
         ProductionSize,
-        System.Console.IsOutputRedirected ? OutputMode.Plain : OutputMode.Interactive)
+        System.Console.IsOutputRedirected ? OutputMode.Plain : OutputMode.Interactive,
+        showRoster: showRoster)
     {
     }
 
@@ -102,11 +107,13 @@ public sealed class Display : IDisposable
         TextWriter output,
         Func<(int Width, int Height)> size,
         OutputMode mode,
-        Func<bool>? ansiSupported = null)
+        Func<bool>? ansiSupported = null,
+        bool showRoster = false)
     {
         _output = output;
         _size = size;
         _mode = mode;
+        _showRoster = showRoster;
         _ansiSupported = ansiSupported ?? WorkspaceView.IsTerminalAnsiCapable;
         _plain = new PlainOutput(output);
 
@@ -172,7 +179,17 @@ public sealed class Display : IDisposable
     }
 
     /// <summary>The focus ring's current panel; selection is separate (P3 renders it).</summary>
-    internal FocusPanel Focus { get; set; } = FocusPanel.Normal;
+    internal FocusPanel Focus { get; private set; } = FocusPanel.Normal;
+
+    /// <summary>Moves focus and repaints; the panel is modal while focused.</summary>
+    internal void SetFocus(FocusPanel focus)
+    {
+        lock (_renderLock)
+        {
+            Focus = focus;
+            RepaintLocked();
+        }
+    }
 
     internal static string FormatLine(string text, HistoryColor color)
         => $"{color.Ansi}{text}{HistoryColor.Default.Ansi}";
@@ -206,7 +223,13 @@ public sealed class Display : IDisposable
     {
         var pane = PaneFor(agentId);
         lock (_renderLock)
+        {
+            var statusChanged = pane.RowState.Status != state.Status;
             pane.RowState = state;
+            // P1 renders only the status glyph; mute indicators arrive in P3.
+            if (_showRoster && statusChanged)
+                RepaintLocked();
+        }
     }
 
     /// <summary>The one selection mutation; the next frame reads the selected pane.</summary>
@@ -215,6 +238,26 @@ public sealed class Display : IDisposable
         lock (_renderLock)
         {
             _selectedPane = PaneFor(id);
+            RepaintLocked();
+        }
+    }
+
+    /// <summary>Moves the selection one row newer; clamps at the end.</summary>
+    internal void SelectNextAgent() => SelectRelative(1);
+
+    /// <summary>Moves the selection one row older; clamps at the start.</summary>
+    internal void SelectPreviousAgent() => SelectRelative(-1);
+
+    private void SelectRelative(int delta)
+    {
+        lock (_renderLock)
+        {
+            var index = _panes.IndexOf(_selectedPane);
+            var next = Math.Clamp(index + delta, 0, _panes.Count - 1);
+            if (next == index)
+                return;
+
+            _selectedPane = _panes[next];
             RepaintLocked();
         }
     }
@@ -407,7 +450,37 @@ public sealed class Display : IDisposable
             pane.ChatFold,
             pane.QueueFold,
             pane.InputRow.Draft,
-            pane.InputRow.Available);
+            pane.InputRow.Available,
+            Roster: BuildRosterLinesLocked(),
+            Focus: Focus);
+
+    /// <summary>
+    /// One line per agent: selection marker, number, display name and status
+    /// glyph. The view folds it to the panel width; the display owns marker and
+    /// glyph composition from the descriptor and row state.
+    /// </summary>
+    private IReadOnlyList<StyledLine> BuildRosterLinesLocked()
+    {
+        if (!_showRoster)
+            return [];
+
+        return _panes.Select(pane =>
+        {
+            var marker = ReferenceEquals(pane, _selectedPane) ? "▸" : " ";
+            // CS8524 only guards unnamed enum values; every named case stays
+            // exhaustive and a newly added case still fails CS8509.
+#pragma warning disable CS8524
+            var glyph = pane.RowState.Status switch
+            {
+                AgentStatus.Ready => "●",
+                AgentStatus.Working => "…",
+                AgentStatus.Error => "!",
+                AgentStatus.Stopped => "■",
+            };
+#pragma warning restore CS8524
+            return new StyledLine($"{marker}{pane.Number} {pane.DisplayName} {glyph}");
+        }).ToArray();
+    }
 
     private void DegradeBeforeFrames()
     {

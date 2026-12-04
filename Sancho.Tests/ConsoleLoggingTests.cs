@@ -15,6 +15,7 @@ public class ConsoleLoggingTests
             System.Console.SetOut(output);
             using var logger = ConsoleLogging.CreateLogger();
             logger.Information("\e[38;5;214mcoloured\e[0m");
+            logger.Debug("hidden");
         }
         finally
         {
@@ -23,6 +24,6 @@ public class ConsoleLoggingTests
 
         var rendered = output.ToString();
         Assert.Equal("\e[38;5;214mcoloured\e[0m", rendered.TrimEnd('\r', '\n'));
-        Assert.DoesNotContain("Information", rendered);
+        Assert.DoesNotContain("hidden", rendered);
     }
 }

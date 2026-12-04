@@ -7,7 +7,7 @@
   - `Information` — normal output (transcription text, Claude responses, tool status, startup/shutdown)
   - `Warning` — timeouts, unexpected process exits, claude stderr
   - `Error` — connection failures, process crashes
-  - `Debug` — diagnostics hidden at default verbosity
+  - `Debug` — diagnostics filtered out at the Information minimum; there is no verbosity switch
 - The only exceptions to the no-Console rule are `Console.ReadKey` for user input, the interactive microphone selector in `MicrophoneAudioSourceFactory.cs`, and `AnsiConsole` output from the CLI surface (`--help`, `--version`, `config get/set`, usage errors) which runs before the DI container exists.
 
 ## Naming Rules

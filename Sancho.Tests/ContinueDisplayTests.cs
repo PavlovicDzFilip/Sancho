@@ -20,7 +20,7 @@ public class ContinueDisplayTests
     {
         var display = new Display();
         var agent = new ContinuingAgent();
-        var orchestrator = new Orchestrator(
+        var orchestrator = OrchestratorTestSeams.Create(
             audioSourceFactory: null!,
             transcriptionService: null!,
             cliArgs: CliArgs.Parse(["--continue"]),

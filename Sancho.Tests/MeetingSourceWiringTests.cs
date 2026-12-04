@@ -102,7 +102,7 @@ public class MeetingSourceWiringTests
 
     private static Orchestrator Create(
         AudioSourceFactory factory, string[] args, AgentService? agent)
-        => new(
+        => OrchestratorTestSeams.Create(
             audioSourceFactory: factory,
             transcriptionService: null!,
             cliArgs: CliArgs.Parse(args),

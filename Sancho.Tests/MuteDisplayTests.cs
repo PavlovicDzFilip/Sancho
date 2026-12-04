@@ -36,7 +36,7 @@ public class MuteDisplayTests
         AudioLevelMonitor? micMonitor = null)
     {
         var display = new Display();
-        var orchestrator = new Orchestrator(
+        var orchestrator = OrchestratorTestSeams.Create(
             audioSourceFactory: null!,
             transcriptionService: null!,
             cliArgs: CliArgs.Parse(args),

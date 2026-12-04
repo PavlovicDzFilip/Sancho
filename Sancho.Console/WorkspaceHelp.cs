@@ -19,7 +19,9 @@ internal static class WorkspaceHelp
 
         if (keyboardAvailable)
         {
-            lines.Add("Controls");
+            // Keep every line within the 24-row sidebar when all flags are set;
+            // WorkspaceViewTests.HelpFitsTheSidebarAtMinimumSize enforces it, so
+            // the lists render without section headers.
             lines.Add("Ctrl+C: interrupt/quit");
             lines.Add("F2: mute mic");
             if (args.Meeting)
@@ -29,6 +31,8 @@ internal static class WorkspaceHelp
             lines.Add("Type: message");
             lines.Add("Enter: send");
             lines.Add("Esc: clear");
+            lines.Add("!cmd: run locally");
+            lines.Add("/cmd: agent command");
         }
         else
         {
@@ -52,10 +56,7 @@ internal static class WorkspaceHelp
             flags.Add("-- ...");
 
         if (flags.Count > 0)
-        {
-            lines.Add("Flags");
             lines.AddRange(flags);
-        }
 
         return lines;
     }

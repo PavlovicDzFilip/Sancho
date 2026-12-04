@@ -6,6 +6,7 @@ using Sancho.Console.Agents;
 using Sancho.Console.Audio;
 using Sancho.Console.Cli;
 using Sancho.Console.Input;
+using Sancho.Console.LocalCommands;
 using Sancho.Console.Transcription;
 
 namespace Sancho.Console.Orchestration;
@@ -17,6 +18,7 @@ public sealed class Orchestrator(
     AgentService? agentService,
     Display display,
     AudioLevelMonitor micMonitor,
+    ILocalCommandRunner commandRunner,
     ILogger<Orchestrator> logger)
 {
     // Most recent ~30 s of audio is kept in the channel: a disconnect outage
@@ -37,6 +39,20 @@ public sealed class Orchestrator(
     private StreamWriter? _notes;
 
     private readonly AgentInputQueue _inputQueue = new();
+
+    // Typed '!' commands wait here, apart from the agent queue, so a slow
+    // command never delays a turn and a busy turn never delays the command.
+    // One consumer runs them in issue order; the channel is unbounded so the
+    // key loop never waits. It is completed only at shutdown.
+    private readonly Channel<string> _localCommands = Channel.CreateUnbounded<string>(
+        new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
+    private readonly LocalCommand _localCommand = new(commandRunner, display);
+
+    // True once the local lane is closed to new commands: shutdown has begun,
+    // or the consumer gave up and completed the writer. A commit in the handoff
+    // window is refused so the draft is kept instead of being silently dropped.
+    private volatile bool _localLaneStopped;
+
     private readonly AudioLevelMonitor _othersMonitor = new();
     private string? _currentDelta;
 
@@ -263,6 +279,7 @@ public sealed class Orchestrator(
             : RunTranscriptionLoopAsync(
                 channel.Reader.ReadAllAsync(cts.Token), captureCts, cts.Token);
         var micTask = MonitorMicAsync(cts.Token);
+        var localCommandTask = ConsumeLocalCommandsAsync(cts.Token);
 
         void OnCancelKeyPress(object? sender, System.ConsoleCancelEventArgs e)
         {
@@ -289,8 +306,13 @@ public sealed class Orchestrator(
             var cancelTask = Task.Delay(Timeout.Infinite, cts.Token);
             await Task.WhenAny(keyTask, cancelTask);
 
+            // Close the lane to new commits before cancellation is exposed: the
+            // flag removes the window in which a late commit could be accepted
+            // and then dropped. Completing the writer still ends the consumer.
+            _localLaneStopped = true;
             await cts.CancelAsync();
-            var shutdownTasks = new List<Task> { captureTask, transcribeTask, micTask };
+            _localCommands.Writer.TryComplete();
+            var shutdownTasks = new List<Task> { captureTask, transcribeTask, micTask, localCommandTask };
             if (loopbackTask is not null) shutdownTasks.Add(loopbackTask);
             if (agentTask is not null) shutdownTasks.Add(agentTask);
             await Task.WhenAll(shutdownTasks);
@@ -410,11 +432,12 @@ public sealed class Orchestrator(
     }
 
     /// <summary>
-    /// Delivers the input row's trimmed draft through the same funnel as one
-    /// completed spoken utterance, then clears it only when delivery was
-    /// accepted. An unavailable row or a refused send keeps the draft, so a
-    /// stop/commit race cannot silently lose text. A failed delivery is logged,
-    /// keeps the draft and never faults the key loop.
+    /// Classifies the input row's trimmed draft and routes it: ordinary text
+    /// through the utterance funnel, <c>!</c> to the local command lane,
+    /// <c>/</c> to the unbatched agent lane, or a prefix error. The draft is
+    /// cleared only when delivery was accepted. An unavailable row or a refused
+    /// send keeps the draft, so a stop/commit race cannot silently lose text. A
+    /// failed delivery is logged, keeps the draft and never faults the key loop.
     /// </summary>
     internal void CommitTypedDraft()
     {
@@ -431,7 +454,7 @@ public sealed class Orchestrator(
         bool accepted;
         try
         {
-            accepted = SubmitUtterance(pending, fromMic: true);
+            accepted = RouteTypedDraft(TypedCommand.Parse(pending));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -456,11 +479,56 @@ public sealed class Orchestrator(
     }
 
     /// <summary>
-    /// The single delivery funnel shared by a completed spoken utterance and a
-    /// typed commit. It owns meeting labelling, notes writing, queue insertion,
-    /// the plain echo and the flush, and decides acceptance before any output.
-    /// Assumes a non-empty trimmed line. Returns false when delivery was
-    /// refused, so the caller can keep the user's text.
+    /// One switch over the closed <see cref="TypedCommand"/> union. Each case
+    /// owns its delivery; a new case must be handled here and fails loudly
+    /// rather than being dropped.
+    /// </summary>
+    private bool RouteTypedDraft(TypedCommand command) => command switch
+    {
+        TypedCommand.Ordinary ordinary => SubmitUtterance(ordinary.Text, fromMic: true),
+        // TryWrite is O(1): the key loop never waits for a process. A stopped or
+        // completed lane refuses the command so the draft is kept.
+        TypedCommand.LocalExecution local =>
+            !_localLaneStopped && _localCommands.Writer.TryWrite(local.Command),
+        TypedCommand.AgentMessage agent => SubmitAgentCommand(agent.Message),
+        TypedCommand.EmptyLocal => RenderPrefixError("⚠ Nothing to run after !"),
+        TypedCommand.EmptyAgent => RenderPrefixError("⚠ Nothing to send after /"),
+        TypedCommand.InvalidLocal => RenderPrefixError("⚠ Local commands must be one line"),
+        _ => throw new UnreachableException($"Unhandled typed command: {command.GetType().Name}"),
+    };
+
+    /// <summary>
+    /// Delivers one typed <c>/</c> message to the unbatched agent lane. It is
+    /// never labelled, joined with speech or routed through the utterance
+    /// funnel; notes mode has no agent and shows a dim error instead.
+    /// </summary>
+    private bool SubmitAgentCommand(string message)
+    {
+        if (NotesMode)
+        {
+            return RenderPrefixError("⚠ No agent in --notes mode — /commands need an agent");
+        }
+
+        if (!_inputQueue.AddVerbatim(message))
+            return false;
+
+        PresentQueuedLine(message, fromMic: true);
+        return true;
+    }
+
+    /// <summary>Renders one dim prefix error and treats the draft as accepted.</summary>
+    private bool RenderPrefixError(string message)
+    {
+        display.History.AppendLine(message, Display.HistoryColor.Dim);
+        return true;
+    }
+
+    /// <summary>
+    /// The single delivery funnel shared by a completed spoken utterance and an
+    /// ordinary typed commit. It owns meeting labelling, notes writing, queue
+    /// insertion, the plain echo and the flush, and decides acceptance before
+    /// any output. Assumes a non-empty trimmed line. Returns false when delivery
+    /// was refused, so the caller can keep the user's text.
     /// </summary>
     internal bool SubmitUtterance(string text, bool fromMic)
     {
@@ -473,13 +541,21 @@ public sealed class Orchestrator(
         if (!_inputQueue.Add(text, fromMic))
             return false;
 
-        // Plain output prints each utterance once, at capture; TryFlushBuffer
-        // suppresses its batch echo on that path.
+        PresentQueuedLine(text, fromMic);
+        return true;
+    }
+
+    /// <summary>
+    /// The shared presentation tail: plain output prints each line once at
+    /// capture, then the queue flush runs. Ordinary lines and unbatched agent
+    /// messages use the same speaker/plain decision.
+    /// </summary>
+    private void PresentQueuedLine(string text, bool fromMic)
+    {
         if (display.IsPlain)
             display.History.AppendLine($"💬 {text}", SpeakerColor(fromMic, MeetingMode));
 
         TryFlushBuffer();
-        return true;
     }
 
     /// <summary>
@@ -638,6 +714,56 @@ public sealed class Orchestrator(
                 UpdateTranscript();
                 lifetime.Cancel();
             }
+        }
+    }
+
+    // ── Local command consumer ─────────────────────────────────────
+
+    /// <summary>
+    /// Runs queued <c>!</c> commands one at a time in issue order. A failure
+    /// from one command is logged and the loop continues, so one bad command
+    /// cannot kill the lane. Only cancellation or writer completion ends it.
+    /// Internal, like <see cref="ConsumeAgentEventsAsync"/>, so a headless test
+    /// can drive the loop without the audio/transcription stack.
+    /// </summary>
+    internal async Task ConsumeLocalCommandsAsync(CancellationToken ct)
+    {
+        string workingDirectory;
+        try
+        {
+            workingDirectory = cliArgs.ResolveWorkingDirectory();
+        }
+        catch (UsageError ex)
+        {
+            // The lane cannot run anything. Close it so later `!` commits are
+            // refused and keep the user's draft instead of being accepted and
+            // silently dropped.
+            _localLaneStopped = true;
+            _localCommands.Writer.TryComplete();
+            logger.LogError("Cannot run local commands: {Message}", ex.Message);
+            return;
+        }
+
+        try
+        {
+            await foreach (var command in _localCommands.Reader.ReadAllAsync(ct))
+            {
+                try
+                {
+                    await _localCommand.RunAsync(command, workingDirectory, ct);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    logger.LogError(ex, "Local command failed.");
+                }
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
         }
     }
 
@@ -953,8 +1079,8 @@ public sealed class Orchestrator(
         }
         catch (InvalidOperationException ex)
         {
-            logger.LogError(ex, "Assistant rejected buffered speech");
-            display.History.AppendLine($"⚠ Assistant could not accept speech: {ex.Message}", Display.HistoryColor.Error);
+            logger.LogError(ex, "Assistant rejected buffered input");
+            display.History.AppendLine($"⚠ Assistant could not accept input: {ex.Message}", Display.HistoryColor.Error);
             UpdateTranscript();
         }
     }

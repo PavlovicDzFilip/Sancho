@@ -68,7 +68,7 @@ public class CandidateDroppedDisplayTests
         }
     }
 
-    private static Orchestrator CreateOrchestrator(Display display, AgentService? agentService) => new(
+    private static Orchestrator CreateOrchestrator(Display display, AgentService? agentService) => OrchestratorTestSeams.Create(
         audioSourceFactory: null!,
         transcriptionService: null!,
         cliArgs: CliArgs.Parse([]),

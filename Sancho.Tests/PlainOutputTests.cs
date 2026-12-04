@@ -95,7 +95,7 @@ public class PlainOutputTests
         Assert.False(text.Contains('\e'), text);
     }
 
-    private static Orchestrator Create(Display display, string[] args) => new(
+    private static Orchestrator Create(Display display, string[] args) => OrchestratorTestSeams.Create(
         audioSourceFactory: null!,
         transcriptionService: null!,
         cliArgs: CliArgs.Parse(args),
@@ -128,7 +128,7 @@ public class PlainOutputTests
     public void MeterIsNeverEmitted()
     {
         var display = new Display();
-        var orchestrator = new Orchestrator(
+        var orchestrator = OrchestratorTestSeams.Create(
             audioSourceFactory: null!,
             transcriptionService: null!,
             cliArgs: CliArgs.Parse([]),

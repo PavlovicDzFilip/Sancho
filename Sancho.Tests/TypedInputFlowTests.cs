@@ -1,7 +1,6 @@
 ﻿using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Logging;
 using Sancho.Console;
-using Sancho.Console.Agents;
 using Sancho.Console.Audio;
 using Sancho.Console.Cli;
 using Sancho.Console.Input;
@@ -50,11 +49,12 @@ public class TypedInputFlowTests
     }
 
     [Fact]
-    public void PunctuationOnlyCommitIsDelivered()
+    public void PunctuationOnlyCommitRemainsOrdinaryAndIsDelivered()
     {
         var session = new Session();
         session.Orchestrator.InputQueue.MarkReady();
 
+        // A later '!' does not make the line a command: only a leading prefix does.
         session.Type("?!");
         Assert.True(session.Commit());
 
@@ -399,7 +399,7 @@ public class TypedInputFlowTests
                 interactive ? OutputMode.Interactive : OutputMode.Plain,
                 () => true);
             Agent = agent ?? new RecordingAgent();
-            Orchestrator = new Orchestrator(
+            Orchestrator = OrchestratorTestSeams.Create(
                 audioSourceFactory: null!,
                 transcriptionService: null!,
                 cliArgs: cliArgs,
@@ -419,34 +419,6 @@ public class TypedInputFlowTests
         }
 
         public bool Commit() => Orchestrator.HandleCommand(new InputCommand.CommitDraft());
-    }
-
-    private sealed class RecordingAgent : AgentService
-    {
-        public List<string> Sent { get; } = [];
-        public bool ThrowOnSend { get; set; }
-
-        public override bool ContinueSession => false;
-        public override bool Interrupt() => false;
-        public override void VerifyAvailable() { }
-        public override IReadOnlyList<SessionSummary> ListSessions(string targetDirectory) => [];
-        public override IReadOnlyList<(bool IsUser, string Text)> GetSessionMessages() => [];
-
-        public override void Send(string sentence)
-        {
-            if (ThrowOnSend)
-                throw new IOException("send failed");
-            Sent.Add(sentence);
-        }
-
-        public override IAsyncEnumerable<AgentEvent> RunAsync(CancellationToken ct = default)
-            => Empty();
-
-        private static async IAsyncEnumerable<AgentEvent> Empty()
-        {
-            await Task.CompletedTask;
-            yield break;
-        }
     }
 
     private sealed class ThrowingNotesWriter() : StreamWriter(new MemoryStream())

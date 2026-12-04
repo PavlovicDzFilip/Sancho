@@ -1,16 +1,168 @@
 using System.Reflection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Sancho.Console;
+using Sancho.Console.Agents;
+using Sancho.Console.Audio;
+using Sancho.Console.Cli;
+using Sancho.Console.LocalCommands;
 using Sancho.Console.Orchestration;
+using Sancho.Console.Transcription;
 
 namespace Sancho.Tests;
 
 /// <summary>
-/// The one private-field seam the tests share: inject a notes writer where
-/// production opens the daily notes file, so the field name lives in one place.
+/// The construction seam every test shares: the one place the Orchestrator's
+/// collaborators are assembled and its private fields are reached. A new
+/// required collaborator is added here once, not at every call site.
 /// </summary>
 internal static class OrchestratorTestSeams
 {
+    internal static Orchestrator Create(
+        AudioSourceFactory audioSourceFactory,
+        LocalTranscriptionService transcriptionService,
+        CliArgs cliArgs,
+        AgentService? agentService,
+        Display display,
+        AudioLevelMonitor micMonitor,
+        ILocalCommandRunner? commandRunner = null,
+        ILogger<Orchestrator>? logger = null)
+        => new(
+            audioSourceFactory,
+            transcriptionService,
+            cliArgs,
+            agentService,
+            display,
+            micMonitor,
+            commandRunner ?? NoLocalCommands.Instance,
+            logger ?? NullLogger<Orchestrator>.Instance);
+
     internal static void SetNotes(Orchestrator orchestrator, StreamWriter writer)
         => typeof(Orchestrator)
             .GetField("_notes", BindingFlags.Instance | BindingFlags.NonPublic)!
             .SetValue(orchestrator, writer);
+}
+
+/// <summary>The default local runner for tests that never execute a command.</summary>
+internal sealed class NoLocalCommands : ILocalCommandRunner
+{
+    public static readonly NoLocalCommands Instance = new();
+
+    public Task<LocalCommandResult> RunAsync(
+        string command,
+        string workingDirectory,
+        Action<string> onOutputLine,
+        CancellationToken ct)
+        => Task.FromResult<LocalCommandResult>(new LocalCommandResult.Completed(0));
+}
+
+/// <summary>
+/// A configurable local runner: records each command, emits the configured
+/// lines, and returns the configured result. No host shell is started.
+/// </summary>
+internal sealed class FakeLocalCommandRunner : ILocalCommandRunner
+{
+    private readonly List<string> _commands = [];
+
+    public string[] Lines { get; init; } = [];
+    public LocalCommandResult Result { get; init; } = new LocalCommandResult.Completed(0);
+    public string? Command { get; private set; }
+    public string? WorkingDirectory { get; private set; }
+
+    /// <summary>
+    /// Completes when a second command starts. Because the lane runs commands
+    /// serially, this proves the first command's presentation has fully
+    /// returned; a test can enqueue a sentinel instead of polling the chat.
+    /// </summary>
+    public TaskCompletionSource SecondCallStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public IReadOnlyList<string> Commands
+    {
+        get
+        {
+            lock (_commands)
+                return _commands.ToArray();
+        }
+    }
+
+    public Task<LocalCommandResult> RunAsync(
+        string command,
+        string workingDirectory,
+        Action<string> onOutputLine,
+        CancellationToken ct)
+    {
+        Command = command;
+        WorkingDirectory = workingDirectory;
+        lock (_commands)
+        {
+            _commands.Add(command);
+            if (_commands.Count == 2)
+                SecondCallStarted.TrySetResult();
+        }
+
+        foreach (var line in Lines)
+            onOutputLine(line);
+        return Task.FromResult(Result);
+    }
+}
+
+/// <summary>
+/// A runner that emits one line, signals that it started, and blocks until
+/// cancelled, returning <see cref="LocalCommandResult.Cancelled"/>.
+/// </summary>
+internal sealed class BlockingLocalCommandRunner : ILocalCommandRunner
+{
+    public string[] Lines { get; init; } = ["before"];
+    public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public bool ObservedCancellation { get; private set; }
+
+    public async Task<LocalCommandResult> RunAsync(
+        string command,
+        string workingDirectory,
+        Action<string> onOutputLine,
+        CancellationToken ct)
+    {
+        foreach (var line in Lines)
+            onOutputLine(line);
+        Started.TrySetResult();
+        try
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+            return new LocalCommandResult.Completed(0);
+        }
+        catch (OperationCanceledException)
+        {
+            ObservedCancellation = true;
+            return new LocalCommandResult.Cancelled();
+        }
+    }
+}
+
+/// <summary>Records agent deliveries; optionally throws on send or reports an interrupt.</summary>
+internal sealed class RecordingAgent : AgentService
+{
+    public List<string> Sent { get; } = [];
+    public bool ThrowOnSend { get; set; }
+    public bool InterruptResult { get; set; }
+
+    public override bool ContinueSession => false;
+    public override bool Interrupt() => InterruptResult;
+    public override void VerifyAvailable() { }
+    public override IReadOnlyList<SessionSummary> ListSessions(string targetDirectory) => [];
+    public override IReadOnlyList<(bool IsUser, string Text)> GetSessionMessages() => [];
+
+    public override void Send(string sentence)
+    {
+        if (ThrowOnSend)
+            throw new IOException("send failed");
+        Sent.Add(sentence);
+    }
+
+    public override IAsyncEnumerable<AgentEvent> RunAsync(CancellationToken ct = default) => Empty();
+
+    private static async IAsyncEnumerable<AgentEvent> Empty()
+    {
+        await Task.CompletedTask;
+        yield break;
+    }
 }

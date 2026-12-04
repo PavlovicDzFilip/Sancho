@@ -435,7 +435,7 @@ public class InterruptBackendTests
             try
             {
                 using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(25));
-                var orchestrator = new Orchestrator(
+                var orchestrator = OrchestratorTestSeams.Create(
                     audioSourceFactory: null!,
                     transcriptionService: null!,
                     cliArgs: CliArgs.Parse([]),

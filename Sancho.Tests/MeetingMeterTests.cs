@@ -38,7 +38,7 @@ public class MeetingMeterTests
     {
         var display = new Display();
         var mic = new AudioLevelMonitor();
-        var orchestrator = new Orchestrator(
+        var orchestrator = OrchestratorTestSeams.Create(
             audioSourceFactory: null!,
             transcriptionService: null!,
             cliArgs: CliArgs.Parse(args),

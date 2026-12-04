@@ -154,4 +154,82 @@ public class AgentInputQueueTests
         Assert.Null(queue.TrySend(_ => Assert.Fail("stopped backend must not receive input")));
         Assert.Equal(new[] { "pending request" }, queue.Snapshot().Select(line => line.Text));
     }
+
+    [Fact]
+    public void VerbatimItemIsSentAloneAndAheadOfSpeechQueuedEarlier()
+    {
+        var queue = new AgentInputQueue();
+        var sent = new List<string>();
+        queue.Add("spoken first");
+        queue.AddVerbatim("/review");
+        queue.MarkReady();
+
+        Assert.Equal("/review", queue.TrySend(sent.Add)!.Single().Text);
+        Assert.Equal(new[] { "/review" }, sent);
+
+        // The speech is not dropped or merged: it is the next batch.
+        Assert.Null(queue.TrySend(sent.Add));
+        queue.MarkReady();
+        Assert.Equal(
+            new[] { "spoken first" },
+            queue.TrySend(sent.Add)!.Select(line => line.Text));
+        Assert.Equal(new[] { "/review", "spoken first" }, sent);
+    }
+
+    [Fact]
+    public void TwoVerbatimItemsAreTwoSeparateSendsInIssueOrder()
+    {
+        var queue = new AgentInputQueue();
+        var sent = new List<string>();
+        queue.AddVerbatim("/one");
+        queue.AddVerbatim("/two");
+        queue.MarkReady();
+
+        Assert.Equal("/one", queue.TrySend(sent.Add)!.Single().Text);
+        Assert.Null(queue.TrySend(sent.Add));
+        queue.MarkReady();
+        Assert.Equal("/two", queue.TrySend(sent.Add)!.Single().Text);
+
+        Assert.Equal(new[] { "/one", "/two" }, sent);
+        Assert.Empty(queue.Snapshot());
+    }
+
+    [Fact]
+    public void SnapshotListsVerbatimBeforePendingToMatchSendOrder()
+    {
+        var queue = new AgentInputQueue();
+        queue.Add("speech");
+        queue.AddVerbatim("/cmd");
+
+        Assert.Equal(
+            new[] { "/cmd", "speech" },
+            queue.Snapshot().Select(line => line.Text));
+    }
+
+    [Fact]
+    public void AddVerbatimIsRefusedAfterStopAndKeepsTheQueuedItem()
+    {
+        var queue = new AgentInputQueue();
+        queue.AddVerbatim("/queued");
+        queue.Stop();
+
+        Assert.False(queue.AddVerbatim("/refused"));
+        Assert.Equal(new[] { "/queued" }, queue.Snapshot().Select(line => line.Text));
+    }
+
+    [Fact]
+    public void RejectedVerbatimSendRetainsItAndRequiresFreshReady()
+    {
+        var queue = new AgentInputQueue();
+        queue.AddVerbatim("/keep this");
+        queue.MarkReady();
+
+        Assert.Throws<InvalidOperationException>(
+            () => queue.TrySend(_ => throw new InvalidOperationException("closed")));
+        Assert.Equal(new[] { "/keep this" }, queue.Snapshot().Select(line => line.Text));
+        Assert.Null(queue.TrySend(_ => Assert.Fail("must wait for Ready")));
+
+        queue.MarkReady();
+        Assert.Equal("/keep this", queue.TrySend(_ => { })!.Single().Text);
+    }
 }

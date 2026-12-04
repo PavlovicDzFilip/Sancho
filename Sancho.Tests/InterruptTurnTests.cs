@@ -216,7 +216,7 @@ public class InterruptTurnTests
         using var display = new Display(writer, () => (80, 24), OutputMode.Interactive, () => true);
         display.Start(WorkspaceHelp.Compose(CliArgs.Parse([]), keyboardAvailable: true));
         var agent = new ToolRunInterruptAgent();
-        var orchestrator = new Orchestrator(
+        var orchestrator = OrchestratorTestSeams.Create(
             audioSourceFactory: null!,
             transcriptionService: null!,
             cliArgs: CliArgs.Parse([]),
@@ -373,7 +373,7 @@ public class InterruptTurnTests
         using var display = new Display(writer, () => (80, 24), OutputMode.Interactive, () => true);
         display.Start(WorkspaceHelp.Compose(CliArgs.Parse([]), keyboardAvailable: true));
         var logger = new ListLogger<Orchestrator>();
-        var orchestrator = new Orchestrator(
+        var orchestrator = OrchestratorTestSeams.Create(
             audioSourceFactory: null!,
             transcriptionService: null!,
             cliArgs: CliArgs.Parse([]),
@@ -423,7 +423,7 @@ public class InterruptTurnTests
         System.Console.SetOut(new CapturedWriter());
         try
         {
-            var orchestrator = new Orchestrator(
+            var orchestrator = OrchestratorTestSeams.Create(
                 audioSourceFactory: null!,
                 transcriptionService: null!,
                 cliArgs: CliArgs.Parse([]),
@@ -472,7 +472,7 @@ public class InterruptTurnTests
         System.Console.SetOut(new CapturedWriter());
         try
         {
-            var orchestrator = new Orchestrator(
+            var orchestrator = OrchestratorTestSeams.Create(
                 audioSourceFactory: null!,
                 transcriptionService: null!,
                 cliArgs: CliArgs.Parse([]),
@@ -561,7 +561,7 @@ public class InterruptTurnTests
         {
             Agent = withAgent ? new ControllableAgentService { CompleteInterruptInline = completeInterruptInline } : null;
             Display = new Display();
-            Orchestrator = new Orchestrator(
+            Orchestrator = OrchestratorTestSeams.Create(
                 audioSourceFactory: null!,
                 transcriptionService: null!,
                 cliArgs: CliArgs.Parse(args ?? []),

@@ -24,7 +24,7 @@ public class PlainContractTests
     {
         var path = Path.Combine(Path.GetTempPath(), "sancho-notes-" + Guid.NewGuid() + ".md");
         var display = new Display();
-        var orchestrator = new Orchestrator(
+        var orchestrator = OrchestratorTestSeams.Create(
             audioSourceFactory: null!,
             transcriptionService: null!,
             cliArgs: CliArgs.Parse(["--notes"]),
@@ -69,7 +69,7 @@ public class PlainContractTests
     public async Task RedirectedStdinStartsTranscribesAndQuitsWithoutOfferingControls()
     {
         var display = new Display();
-        var orchestrator = new Orchestrator(
+        var orchestrator = OrchestratorTestSeams.Create(
             audioSourceFactory: null!,
             transcriptionService: null!,
             cliArgs: CliArgs.Parse([]),

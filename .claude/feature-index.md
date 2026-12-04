@@ -19,8 +19,9 @@ agent acted on and notes recorded as if spoken.
 **What it does now:** A single-line input row in the workspace; printable characters,
 Backspace, Enter to send and Esc to clear. A commit is handled exactly like one
 completed spoken utterance in every mode (queued and batched in agent modes, `Me:` in
-meetings, a notes-file line, one plain `💬`). A stopped or redirected run keeps the
-draft and sends nothing.
+meetings, a notes-file line, one plain `💬`). A leading `!` runs a local shell command
+and a leading `/` is sent to the agent verbatim (see typed-commands). A stopped or
+redirected run keeps the draft and sends nothing.
 **Why it is there:** Sancho was speech-only, so a user who could not talk — in a
 meeting, a shared room or on a call — had no way to send a message.
 
@@ -41,7 +42,7 @@ the machine.
 ### spectre-workspace — shipped
 **What it does now:** The interactive terminal is a Spectre.Console workspace: a
 full-height left help/controls panel (1/4 width), a scrollable chat history, one pinned
-status row, a queue panel growing to a cap, and a reserved input row at the bottom.
+status row, a queue panel growing to a cap, and a bordered input panel at the bottom.
 Redirected output stays a plain line stream.
 **Why it is there:** The hand-rolled single-column display has no persistent help, no
 separated queue and no way to reread earlier chat once the full screen is taken over; the
@@ -79,6 +80,16 @@ when the run closes. Per-call result lines are gone.
 **Why it is there:** A busy agent flooded the chat with one line per call and result,
 burying the assistant's actual reply.
 
+### typed-commands — shipped
+**What it does now:** In typed input, a trimmed draft beginning with `!` runs the
+remainder in PowerShell (Windows) or `sh -c` (Unix) in the run directory; its sanitised,
+capped output renders in chat only, never sent to the agent or the notes file, with a dim
+exit line on failure. A draft beginning with `/` is forwarded byte-for-byte to the agent
+as its own unbatched message. Prefixes are typed-only, so ASR text can never run a
+command.
+**Why it is there:** Users needed to run a quick local command or invoke an agent
+skill/command without leaving the chat, without speech accidentally executing a shell.
+
 ## Conflicts
 
 Cross-feature conflicts that needed a decision, so the next request does not relitigate
@@ -86,3 +97,6 @@ them:
 
 - **Meeting mute** — C-4's "only the mic is muted; Others keeps transcribing" holds by
   default. F3 may mute Others too; F2 never affects Others. Decided 2026-12-04.
+- **Typed commands** — C-9's typed+spoken detection, queued `!`, and mergeable `/` are
+  superseded: detection is typed-only (ASR consent), `!` runs immediately, and `/` is
+  never joined behind speech. C-8/C-19's verbatim forwarding still holds. Decided 2026-12-04.

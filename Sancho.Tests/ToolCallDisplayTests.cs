@@ -280,7 +280,7 @@ public class ToolCallDisplayTests
 
     // ── Helpers ────────────────────────────────────────────────────
 
-    private static Orchestrator Create(Display display) => new(
+    private static Orchestrator Create(Display display) => OrchestratorTestSeams.Create(
         audioSourceFactory: null!,
         transcriptionService: null!,
         cliArgs: CliArgs.Parse([]),

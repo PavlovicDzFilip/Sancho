@@ -1,6 +1,6 @@
 # ADR-0011: Typed input shares the spoken-utterance delivery funnel
 
-- Status: Proposed
+- Status: Revised in part by ADR-0014 (typed `!` and `/` prefixes bypass the funnel)
 - Date: 2026-12-04
 - Context: the workspace had one live input path (the microphone), and its
   four delivery decisions — meeting labelling, notes writing, assistant queue

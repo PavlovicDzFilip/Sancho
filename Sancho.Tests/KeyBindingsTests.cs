@@ -23,7 +23,7 @@ public class KeyBindingsTests
     }
 
     [Fact]
-    public void F2MapsToToggleMute()
+    public void F2MapsToToggleMicMute()
     {
         foreach (var key in new[]
                  {
@@ -32,7 +32,20 @@ public class KeyBindingsTests
                      Key(ConsoleKey.F2, alt: true),
                      Key(ConsoleKey.F2, control: true),
                  })
-            Assert.IsType<InputCommand.ToggleMute>(KeyBindings.Map(key));
+            Assert.IsType<InputCommand.ToggleMicMute>(KeyBindings.Map(key));
+    }
+
+    [Fact]
+    public void F3MapsToToggleOthersMute()
+    {
+        foreach (var key in new[]
+                 {
+                     Key(ConsoleKey.F3),
+                     Key(ConsoleKey.F3, shift: true),
+                     Key(ConsoleKey.F3, alt: true),
+                     Key(ConsoleKey.F3, control: true),
+                 })
+            Assert.IsType<InputCommand.ToggleOthersMute>(KeyBindings.Map(key));
     }
 
     [Theory]
@@ -109,14 +122,16 @@ public class KeyBindingsTests
     }
 
     [Fact]
-    public void ControlCAndF2AndScrollKeepTheirOwners()
+    public void ControlCAndMuteKeysAndScrollKeepTheirOwners()
     {
         // These keys carry a character too; the owned branches must win before
         // the printable test can steal them.
         Assert.IsType<InputCommand.InterruptOrQuit>(
             KeyBindings.Map(Key(ConsoleKey.C, 'c', control: true)));
-        Assert.IsType<InputCommand.ToggleMute>(
+        Assert.IsType<InputCommand.ToggleMicMute>(
             KeyBindings.Map(Key(ConsoleKey.F2, '\0', shift: true)));
+        Assert.IsType<InputCommand.ToggleOthersMute>(
+            KeyBindings.Map(Key(ConsoleKey.F3, '\0', shift: true)));
         Assert.Equal(
             ScrollTarget.Queue,
             Assert.IsType<InputCommand.Scroll>(

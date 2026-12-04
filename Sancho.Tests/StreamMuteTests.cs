@@ -5,10 +5,11 @@ using Xunit;
 namespace Sancho.Tests;
 
 /// <summary>
-/// The mute gate: state, the byte-measured silence budget, and the fast-unmute
-/// discharge. No model or capture device is involved.
+/// The mute gate for one stream: state, the byte-measured silence budget, the
+/// fast-unmute discharge, and the independence of two gate instances. No model
+/// or capture device is involved.
 /// </summary>
-public class MicrophoneMuteTests
+public class StreamMuteTests
 {
     /// <summary>A near-full-scale PCM16 chunk; used to prove it is not forwarded while muted.</summary>
     private static byte[] Signal(int bytes)
@@ -40,13 +41,13 @@ public class MicrophoneMuteTests
     [Fact]
     public void StartsActive()
     {
-        Assert.False(new MicrophoneMute().IsMuted);
+        Assert.False(new StreamMute().IsMuted);
     }
 
     [Fact]
     public void ToggleFlipsMutedState()
     {
-        var mute = new MicrophoneMute();
+        var mute = new StreamMute();
 
         mute.Toggle();
         Assert.True(mute.IsMuted);
@@ -58,7 +59,7 @@ public class MicrophoneMuteTests
     [Fact]
     public void MutedSpeechNeverMovesTheMeter()
     {
-        var mute = new MicrophoneMute();
+        var mute = new StreamMute();
         mute.Toggle();
         var meter = new AudioLevelMonitor();
         var channel = Channel.CreateUnbounded<byte[]>();
@@ -75,7 +76,7 @@ public class MicrophoneMuteTests
     [Fact]
     public void FlushBudgetSumsExactlyAcrossIrregularChunkSizes()
     {
-        var mute = new MicrophoneMute();
+        var mute = new StreamMute();
         mute.Toggle();
         var channel = Channel.CreateUnbounded<byte[]>();
         // Odd and uneven sizes model Linux/macOS short reads: a chunk count
@@ -84,7 +85,7 @@ public class MicrophoneMuteTests
         var total = 0;
         var index = 0;
 
-        while (total < MicrophoneMute.FlushBytes)
+        while (total < StreamMute.FlushBytes)
         {
             Assert.True(mute.Forward(Signal(sizes[index++ % sizes.Length]), channel.Writer));
             foreach (var chunk in Drain(channel.Reader))
@@ -94,7 +95,7 @@ public class MicrophoneMuteTests
             }
         }
 
-        Assert.Equal(MicrophoneMute.FlushBytes, total);
+        Assert.Equal(StreamMute.FlushBytes, total);
 
         // The next captured chunk arrives after the budget and is discarded.
         Assert.True(mute.Forward(Signal(4800), channel.Writer));
@@ -104,24 +105,24 @@ public class MicrophoneMuteTests
     [Fact]
     public void ShortReadsStillEmitTheFullGap()
     {
-        var mute = new MicrophoneMute();
+        var mute = new StreamMute();
         mute.Toggle();
         var channel = Channel.CreateUnbounded<byte[]>();
 
         // `FlushBytes / 480` reads of 480 bytes sum to exactly the budget.
-        var reads = MicrophoneMute.FlushBytes / 480;
+        var reads = StreamMute.FlushBytes / 480;
         for (var i = 0; i < reads; i++)
             mute.Forward(Signal(480), channel.Writer);
 
         var written = Drain(channel.Reader);
-        Assert.Equal(MicrophoneMute.FlushBytes, written.Sum(c => c.Length));
+        Assert.Equal(StreamMute.FlushBytes, written.Sum(c => c.Length));
         AssertAllZero(written);
     }
 
     [Fact]
     public void SustainedMuteForwardsNothingAfterTheGap()
     {
-        var mute = new MicrophoneMute();
+        var mute = new StreamMute();
         mute.Toggle();
         var channel = Channel.CreateUnbounded<byte[]>();
         var chunk = Signal(4800);
@@ -131,14 +132,14 @@ public class MicrophoneMuteTests
             mute.Forward(chunk, channel.Writer);
 
         var written = Drain(channel.Reader);
-        Assert.Equal(MicrophoneMute.FlushBytes, written.Sum(c => c.Length));
+        Assert.Equal(StreamMute.FlushBytes, written.Sum(c => c.Length));
         AssertAllZero(written);
     }
 
     [Fact]
     public void FastUnmuteDischargesTheGapThenForwardsTheLiveChunk()
     {
-        var mute = new MicrophoneMute();
+        var mute = new StreamMute();
         var meter = new AudioLevelMonitor();
         var channel = Channel.CreateUnbounded<byte[]>();
         var writer = new LevelTrackedWriter(channel.Writer, meter);
@@ -166,9 +167,34 @@ public class MicrophoneMuteTests
 
         var middle = written[1..^1];
         Assert.All(middle, chunk => Assert.All(chunk, b => Assert.Equal(0, b)));
-        Assert.Equal(MicrophoneMute.FlushBytes, middle.Sum(c => c.Length));
+        Assert.Equal(StreamMute.FlushBytes, middle.Sum(c => c.Length));
 
         Assert.Equal(1, written.Count(c => ReferenceEquals(c, postMute)));
         Assert.True(meter.Level > 0.5, "the live post-unmute chunk must move the meter");
+    }
+
+    [Fact]
+    public void TwoInstancesToggleIndependently()
+    {
+        var mic = new StreamMute();
+        var others = new StreamMute();
+        var micChannel = Channel.CreateUnbounded<byte[]>();
+        var othersChannel = Channel.CreateUnbounded<byte[]>();
+
+        mic.Toggle();
+        var liveOthers = Signal(4800);
+        Assert.True(mic.Forward(Signal(4800), micChannel.Writer));
+        Assert.True(others.Forward(liveOthers, othersChannel.Writer));
+
+        // Muting the mic leaves the Others gate live and its silence budget untouched.
+        Assert.True(mic.IsMuted);
+        Assert.False(others.IsMuted);
+        Assert.True(othersChannel.Reader.TryRead(out var received));
+        Assert.Same(liveOthers, received);
+        Assert.All(Drain(micChannel.Reader), chunk => Assert.All(chunk, b => Assert.Equal(0, b)));
+
+        others.Toggle();
+        Assert.True(others.IsMuted);
+        Assert.True(mic.IsMuted);
     }
 }

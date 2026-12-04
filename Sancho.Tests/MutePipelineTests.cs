@@ -9,7 +9,7 @@ namespace Sancho.Tests;
 
 /// <summary>
 /// Model-backed mute tests: real silero VAD + whisper, with the capture feed
-/// driven through <see cref="MicrophoneMute"/> so the gate — not a stub — is
+/// driven through <see cref="StreamMute"/> so the gate — not a stub — is
 /// what decides which audio reaches the decoder. Skipped when the fixture or
 /// the small.en model is absent.
 /// </summary>
@@ -148,14 +148,76 @@ public class MutePipelineTests
 
         // The mic is muted; the same speech on the system-audio stream must
         // still be transcribed and tagged as Others.
-        var events = await RunMeetingGatedAsync(fixture, fixture,
+        var completed = await RunMeetingGatedAsync(fixture, fixture,
             TestContext.Current.CancellationToken);
 
-        var completed = events.OfType<TranscriptionEvent.Completed>().ToList();
         Assert.NotEmpty(completed);
         Assert.All(completed, c => Assert.False(c.FromMic));
         Assert.All(completed, c =>
             Assert.Contains(ExpectedPhrase, c.Transcript, StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task MeetingOthersMuteDropsOthersWhileTheMicTranscribes()
+    {
+        var fixture = await LoadFixtureOrSkipAsync();
+        var ct = TestContext.Current.CancellationToken;
+
+        var mic = Channel.CreateUnbounded<byte[]>();
+        await foreach (var chunk in AudioFixture.Chunked(fixture, ChunkSamples: 2400))
+            mic.Writer.TryWrite(chunk);
+        mic.Writer.TryComplete();
+
+        // The Others gate is muted from the press: it emits only the closing
+        // silence, so no Others speech reaches the shared recognizer.
+        var othersMute = new StreamMute();
+        othersMute.Toggle();
+        var others = Channel.CreateUnbounded<byte[]>();
+        await foreach (var chunk in AudioFixture.Chunked(fixture, ChunkSamples: 2400))
+            othersMute.Forward(chunk, others.Writer);
+        others.Writer.TryComplete();
+
+        var completed = await TranscribeMeetingAsync(mic.Reader, others.Reader, ct);
+
+        Assert.NotEmpty(completed);
+        Assert.All(completed, c => Assert.True(c.FromMic));
+        Assert.Contains(TrimmedPhraseFragment,
+            string.Join(" ", completed.Select(c => c.Transcript)),
+            StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task InProgressOthersUtteranceFinalisesOnMute()
+    {
+        var speech = TrimSilence(await LoadFixtureOrSkipAsync());
+        Assert.NotEmpty(speech);
+        var ct = TestContext.Current.CancellationToken;
+
+        var othersMute = new StreamMute();
+        var others = Channel.CreateUnbounded<byte[]>();
+
+        // Speech starts before the press...
+        await foreach (var chunk in AudioFixture.Chunked(speech, ChunkSamples: 2400))
+            othersMute.Forward(chunk, others.Writer);
+
+        // ...the press injects the closing silence, and every post-press chunk
+        // is discarded. Extra zeros guarantee the full budget is spent even if
+        // the fixture's trimmed speech is shorter than the gap.
+        othersMute.Toggle();
+        await foreach (var chunk in AudioFixture.Chunked(speech, ChunkSamples: 2400))
+            othersMute.Forward(chunk, others.Writer);
+        othersMute.Forward(SyntheticAudio.Zeros(24000, 3), others.Writer);
+        others.Writer.TryComplete();
+
+        // The mic stream is empty, so only Others can produce a line.
+        var mic = Channel.CreateUnbounded<byte[]>();
+        mic.Writer.TryComplete();
+
+        var completed = await TranscribeMeetingAsync(mic.Reader, others.Reader, ct);
+
+        var line = Assert.Single(completed);
+        Assert.False(line.FromMic);
+        Assert.Contains(TrimmedPhraseFragment, line.Transcript, StringComparison.OrdinalIgnoreCase);
     }
 
     // ── Helpers ────────────────────────────────────────────────────
@@ -218,7 +280,7 @@ public class MutePipelineTests
     private static async Task<List<TranscriptionEvent>> RunGatedAsync(
         IReadOnlyList<GateStep> steps, CancellationToken ct)
     {
-        var mute = new MicrophoneMute();
+        var mute = new StreamMute();
         var channel = Channel.CreateUnbounded<byte[]>();
         var muted = false;
         foreach (var step in steps)
@@ -255,10 +317,10 @@ public class MutePipelineTests
         return await TranscribeAsync(channel.Reader, ct);
     }
 
-    private static async Task<List<TranscriptionEvent>> RunMeetingGatedAsync(
+    private static async Task<List<TranscriptionEvent.Completed>> RunMeetingGatedAsync(
         byte[] micAudio, byte[] loopbackAudio, CancellationToken ct)
     {
-        var mute = new MicrophoneMute();
+        var mute = new StreamMute();
         mute.Toggle(); // muted from the press
 
         var mic = Channel.CreateUnbounded<byte[]>();
@@ -271,11 +333,21 @@ public class MutePipelineTests
             others.Writer.TryWrite(chunk);
         others.Writer.TryComplete();
 
-        var events = new List<TranscriptionEvent>();
+        return await TranscribeMeetingAsync(mic.Reader, others.Reader, ct);
+    }
+
+    private static async Task<List<TranscriptionEvent.Completed>> TranscribeMeetingAsync(
+        ChannelReader<byte[]> mic, ChannelReader<byte[]> others, CancellationToken ct)
+    {
+        var completed = new List<TranscriptionEvent.Completed>();
         await foreach (var evt in CreateService().TranscribeMeetingAsync(
-                           mic.Reader.ReadAllAsync(ct), others.Reader.ReadAllAsync(ct), ct))
-            events.Add(evt);
-        return events;
+                           mic.ReadAllAsync(ct), others.ReadAllAsync(ct), ct))
+        {
+            if (evt is TranscriptionEvent.Completed line)
+                completed.Add(line);
+        }
+
+        return completed;
     }
 
     private static async Task<List<TranscriptionEvent>> TranscribeAsync(

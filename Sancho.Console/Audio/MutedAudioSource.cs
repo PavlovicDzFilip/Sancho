@@ -3,12 +3,12 @@ using System.Threading.Channels;
 namespace Sancho.Console.Audio;
 
 /// <summary>
-/// Microphone capture decorator that passes every captured chunk through the
-/// process-wide mute gate before it reaches the publish boundary. Capture
-/// itself never stops. The wrapped source's lifetime belongs to the composition
-/// root: this decorator proxies <see cref="Dispose"/> to it but does not own it.
+/// Capture decorator for one stream that passes every chunk through that
+/// stream's mute gate before it reaches the publish boundary. Capture itself
+/// never stops. The wrapped source's lifetime belongs to the composition root:
+/// this decorator proxies <see cref="Dispose"/> to it but does not own it.
 /// </summary>
-public sealed class MutedAudioSource(IAudioSource inner, MicrophoneMute mute)
+public sealed class MutedAudioSource(IAudioSource inner, StreamMute mute)
     : IAudioSource, IDisposable
 {
     public Task CaptureAsync(ChannelWriter<byte[]> writer, CancellationToken cancellationToken = default)
@@ -21,7 +21,7 @@ public sealed class MutedAudioSource(IAudioSource inner, MicrophoneMute mute)
     public void Dispose() => (inner as IDisposable)?.Dispose();
 
     /// <summary>Applies the mute gate to each chunk before it reaches the capture channel.</summary>
-    private sealed class GatingWriter(ChannelWriter<byte[]> innerWriter, MicrophoneMute mute)
+    private sealed class GatingWriter(ChannelWriter<byte[]> innerWriter, StreamMute mute)
         : ChannelWriter<byte[]>
     {
         public override bool TryWrite(byte[] item) => mute.Forward(item, innerWriter);

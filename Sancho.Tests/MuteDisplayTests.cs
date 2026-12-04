@@ -11,9 +11,10 @@ using Xunit;
 namespace Sancho.Tests;
 
 /// <summary>
-/// Mute as the user sees it: one history line per press, the persistent muted
-/// indicator in place of the live meter, and the mic-only hint gating. The
-/// held-key repeat window lives in <see cref="KeyboardInputTests"/>.
+/// Mute as the user sees it: one history line per press, each stream's
+/// persistent muted indicator in place of its live meter, the four-state
+/// meeting hint, and no effect outside meeting mode. The held-key repeat
+/// window lives in <see cref="KeyboardInputTests"/>.
 /// </summary>
 [Collection("Console capture")]
 public class MuteDisplayTests
@@ -87,8 +88,8 @@ public class MuteDisplayTests
         try
         {
             System.Console.SetOut(output);
-            orchestrator.HandleCommand(new InputCommand.ToggleMute());
-            orchestrator.HandleCommand(new InputCommand.ToggleMute());
+            orchestrator.HandleCommand(new InputCommand.ToggleMicMute());
+            orchestrator.HandleCommand(new InputCommand.ToggleMicMute());
         }
         finally
         {
@@ -101,11 +102,11 @@ public class MuteDisplayTests
     }
 
     [Fact]
-    public void ToggleMuteTogglesMute()
+    public void MicMuteTogglesMicMute()
     {
         var (orchestrator, display) = Create([]);
 
-        orchestrator.HandleCommand(new InputCommand.ToggleMute());
+        orchestrator.HandleCommand(new InputCommand.ToggleMicMute());
         Assert.Contains("🔇 muted", display.Transcript.LastStatus);
     }
 
@@ -131,7 +132,7 @@ public class MuteDisplayTests
     {
         var (orchestrator, display) = Create([]);
 
-        orchestrator.HandleCommand(new InputCommand.ToggleMute());
+        orchestrator.HandleCommand(new InputCommand.ToggleMicMute());
 
         var status = display.Transcript.LastStatus!;
         Assert.Contains("🔇 muted", status);
@@ -143,7 +144,7 @@ public class MuteDisplayTests
     {
         var (orchestrator, display) = Create(["--meeting"]);
 
-        orchestrator.HandleCommand(new InputCommand.ToggleMute());
+        orchestrator.HandleCommand(new InputCommand.ToggleMicMute());
 
         var status = display.Transcript.LastStatus!;
         Assert.Contains("me: 🔇 muted", status);
@@ -151,11 +152,129 @@ public class MuteDisplayTests
     }
 
     [Fact]
+    public void ToggleOthersWritesExactlyOneHistoryLinePerPress()
+    {
+        var (orchestrator, _) = Create(["--meeting"]);
+
+        var original = System.Console.Out;
+        using var output = new StringWriter();
+        try
+        {
+            System.Console.SetOut(output);
+            orchestrator.HandleCommand(new InputCommand.ToggleOthersMute());
+            orchestrator.HandleCommand(new InputCommand.ToggleOthersMute());
+        }
+        finally
+        {
+            System.Console.SetOut(original);
+        }
+
+        var text = output.ToString();
+        Assert.Equal(1, Count(text, "🔇 Others muted"));
+        Assert.Equal(1, Count(text, "🔊 Others active"));
+    }
+
+    [Theory]
+    [InlineData(false, false, "🎤 Me · 🔊 Others — listening…")]
+    [InlineData(true, false, "🔇 Me muted — 🔊 Others still listening (F2 to unmute)")]
+    [InlineData(false, true, "🔊 Others muted — 🎤 Me still listening (F3 to unmute)")]
+    [InlineData(true, true, "🔇 Me and 🔊 Others muted (F2/F3 to unmute)")]
+    public async Task MeetingMuteStatesComposeStatusAndHint(
+        bool micMuted, bool othersMuted, string expectedHint)
+    {
+        var (orchestrator, display) = Create(["--meeting"]);
+
+        // Render the live idle state first so the neither-muted row has a
+        // status and hint to assert against.
+        await Drive(orchestrator, new TranscriptionEvent.Connected());
+
+        if (micMuted)
+            orchestrator.HandleCommand(new InputCommand.ToggleMicMute());
+        if (othersMuted)
+            orchestrator.HandleCommand(new InputCommand.ToggleOthersMute());
+
+        var status = display.Transcript.LastStatus!;
+        Assert.Equal(micMuted, status.Contains("me: 🔇 muted"));
+        Assert.Equal(othersMuted, status.Contains("others: 🔇 muted"));
+        Assert.Equal(!micMuted, status.Contains("me: ["));
+        Assert.Equal(!othersMuted, status.Contains("others: ["));
+        Assert.Equal(expectedHint, display.Transcript.LastHint);
+    }
+
+    [Fact]
+    public void MicMuteDoesNotChangeTheOthersStateAndViceVersa()
+    {
+        var (orchestrator, display) = Create(["--meeting"]);
+
+        orchestrator.HandleCommand(new InputCommand.ToggleMicMute());
+        Assert.Contains("others: [", display.Transcript.LastStatus!);
+        Assert.DoesNotContain("others: 🔇 muted", display.Transcript.LastStatus!);
+        Assert.Contains("🔊 Others still listening", display.Transcript.LastHint!);
+
+        orchestrator.HandleCommand(new InputCommand.ToggleMicMute()); // restore the mic
+        orchestrator.HandleCommand(new InputCommand.ToggleOthersMute());
+        Assert.Contains("me: [", display.Transcript.LastStatus!);
+        Assert.DoesNotContain("me: 🔇 muted", display.Transcript.LastStatus!);
+        Assert.Contains("🎤 Me still listening", display.Transcript.LastHint!);
+    }
+
+    [Fact]
+    public void F3IsANoOpOutsideMeetingMode()
+    {
+        foreach (var args in new[] { Array.Empty<string>(), new[] { "--notes" } })
+        {
+            var (orchestrator, display) = Create(args);
+            var statusBefore = display.Transcript.LastStatus;
+            var hintBefore = display.Transcript.LastHint;
+
+            var original = System.Console.Out;
+            using var output = new StringWriter();
+            try
+            {
+                System.Console.SetOut(output);
+                Assert.True(orchestrator.HandleCommand(new InputCommand.ToggleOthersMute()));
+            }
+            finally
+            {
+                System.Console.SetOut(original);
+            }
+
+            Assert.Equal("", output.ToString());
+            Assert.Equal(statusBefore, display.Transcript.LastStatus);
+            Assert.Equal(hintBefore, display.Transcript.LastHint);
+        }
+    }
+
+    [Fact]
+    public void MeetingNotesModeHonoursF3()
+    {
+        var (orchestrator, display) = Create(["--meeting", "--notes"]);
+
+        Assert.True(orchestrator.HandleCommand(new InputCommand.ToggleOthersMute()));
+
+        Assert.Contains(display.History.Snapshot(), line => line.Text == "🔇 Others muted");
+        Assert.Contains("others: 🔇 muted", display.Transcript.LastStatus!);
+    }
+
+    [Fact]
+    public void SingleStreamStatusAndHintWordingIsByteIdentical()
+    {
+        var (orchestrator, display) = Create([]);
+
+        orchestrator.HandleCommand(new InputCommand.ToggleMicMute());
+
+        Assert.Equal("🔇 Microphone muted — press F2 to unmute", display.Transcript.LastHint);
+        Assert.Equal(
+            $"{Display.HistoryColor.Default.Ansi}   mic: 🔇 muted",
+            display.Transcript.LastStatus);
+    }
+
+    [Fact]
     public void MutedHintNeverInvitesSpeech()
     {
         var (orchestrator, display) = Create([]);
 
-        orchestrator.HandleCommand(new InputCommand.ToggleMute());
+        orchestrator.HandleCommand(new InputCommand.ToggleMicMute());
 
         Assert.Contains("muted", display.Transcript.LastHint);
         Assert.DoesNotContain("Start talking", display.Transcript.LastHint);
@@ -165,7 +284,7 @@ public class MuteDisplayTests
     public async Task LateMicActivityKeepsTheMutedHint()
     {
         var (orchestrator, display) = Create([]);
-        orchestrator.HandleCommand(new InputCommand.ToggleMute());
+        orchestrator.HandleCommand(new InputCommand.ToggleMicMute());
 
         await Drive(orchestrator, new TranscriptionEvent.SpeechDetected(true));
         Assert.Contains("muted", display.Transcript.LastHint);
@@ -178,7 +297,7 @@ public class MuteDisplayTests
     public async Task LateOthersActivityStillNamesOthersWhileMuted()
     {
         var (orchestrator, display) = Create(["--meeting"]);
-        orchestrator.HandleCommand(new InputCommand.ToggleMute());
+        orchestrator.HandleCommand(new InputCommand.ToggleMicMute());
 
         await Drive(orchestrator, new TranscriptionEvent.SpeechDetected(false));
         Assert.Equal("🔊 Others — listening; I'll transcribe when they pause",
@@ -207,12 +326,12 @@ public class MuteDisplayTests
         {
             System.Console.SetOut(output);
 
-            orchestrator.HandleCommand(new InputCommand.ToggleMute());
+            orchestrator.HandleCommand(new InputCommand.ToggleMicMute());
             Assert.DoesNotContain("full scale", output.ToString());
             Assert.Contains("🔇 muted", display.Transcript.LastStatus);
             Assert.DoesNotContain("mic: [", display.Transcript.LastStatus);
 
-            orchestrator.HandleCommand(new InputCommand.ToggleMute());
+            orchestrator.HandleCommand(new InputCommand.ToggleMicMute());
         }
         finally
         {

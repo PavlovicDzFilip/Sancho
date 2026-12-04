@@ -5,22 +5,25 @@ namespace Sancho.Tests;
 
 /// <summary>
 /// The key loop's read cadence as the user feels it: a held mute key toggles
-/// once, a deliberate second press after the window toggles again, and
-/// interrupt presses are never repeat-filtered.
+/// once, a deliberate second press after the window toggles again, each toggle
+/// key keeps its own window, and interrupt presses are never repeat-filtered.
 /// </summary>
 public class KeyboardInputTests
 {
-    private static readonly ConsoleKeyInfo MuteKey =
+    private static readonly ConsoleKeyInfo MicMuteKey =
         new('\0', ConsoleKey.F2, shift: false, alt: false, control: false);
+
+    private static readonly ConsoleKeyInfo OthersMuteKey =
+        new('\0', ConsoleKey.F3, shift: false, alt: false, control: false);
 
     private static readonly ConsoleKeyInfo CtrlC =
         new('\u0003', ConsoleKey.C, shift: false, alt: false, control: true);
 
     [Fact]
-    public async Task HeldMuteKeyDispatchesOneToggle()
+    public async Task HeldMicMuteKeyDispatchesOneToggle()
     {
         var script = new Script(
-            keys: [MuteKey, MuteKey, MuteKey, MuteKey, MuteKey],
+            keys: [MicMuteKey, MicMuteKey, MicMuteKey, MicMuteKey, MicMuteKey],
             ticks: [0, 500, 1_000, 1_500, 2_000]);
         using var cts = new CancellationTokenSource();
 
@@ -30,13 +33,30 @@ public class KeyboardInputTests
         await run;
 
         var command = Assert.Single(script.Dispatched);
-        Assert.IsType<InputCommand.ToggleMute>(command);
+        Assert.IsType<InputCommand.ToggleMicMute>(command);
     }
 
     [Fact]
-    public async Task DeliberateSecondMutePressAfterTheWindowDispatches()
+    public async Task HeldOthersMuteKeyDispatchesOneToggle()
     {
-        var script = new Script(keys: [MuteKey, MuteKey], ticks: [0, 700]);
+        var script = new Script(
+            keys: [OthersMuteKey, OthersMuteKey, OthersMuteKey],
+            ticks: [0, 500, 1_000]);
+        using var cts = new CancellationTokenSource();
+
+        var run = script.Keyboard.RunAsync(script.Record, cts.Token);
+        await script.Exhausted;
+        await cts.CancelAsync();
+        await run;
+
+        var command = Assert.Single(script.Dispatched);
+        Assert.IsType<InputCommand.ToggleOthersMute>(command);
+    }
+
+    [Fact]
+    public async Task DeliberateSecondMicMutePressAfterTheWindowDispatches()
+    {
+        var script = new Script(keys: [MicMuteKey, MicMuteKey], ticks: [0, 700]);
         using var cts = new CancellationTokenSource();
 
         var run = script.Keyboard.RunAsync(script.Record, cts.Token);
@@ -45,7 +65,46 @@ public class KeyboardInputTests
         await run;
 
         Assert.Equal(2, script.Dispatched.Count);
-        Assert.All(script.Dispatched, c => Assert.IsType<InputCommand.ToggleMute>(c));
+        Assert.All(script.Dispatched, c => Assert.IsType<InputCommand.ToggleMicMute>(c));
+    }
+
+    [Fact]
+    public async Task DeliberateSecondOthersPressAfterTheWindowDispatches()
+    {
+        var script = new Script(keys: [OthersMuteKey, OthersMuteKey], ticks: [0, 700]);
+        using var cts = new CancellationTokenSource();
+
+        var run = script.Keyboard.RunAsync(script.Record, cts.Token);
+        await script.Exhausted;
+        await cts.CancelAsync();
+        await run;
+
+        Assert.Equal(2, script.Dispatched.Count);
+        Assert.All(script.Dispatched, c => Assert.IsType<InputCommand.ToggleOthersMute>(c));
+    }
+
+    [Fact]
+    public async Task MuteRepeatWindowsAreIndependentPerKey()
+    {
+        // F2@0 dispatches; F3@100 dispatches on its own clock. F2@200 and
+        // F3@300 are held-key repeats of their own key. F2@1000 and F3@1100
+        // are exactly 700 ms after their own key's last event, so both dispatch.
+        var script = new Script(
+            keys: [MicMuteKey, OthersMuteKey, MicMuteKey, OthersMuteKey, MicMuteKey, OthersMuteKey],
+            ticks: [0, 100, 200, 300, 1_000, 1_100]);
+        using var cts = new CancellationTokenSource();
+
+        var run = script.Keyboard.RunAsync(script.Record, cts.Token);
+        await script.Exhausted;
+        await cts.CancelAsync();
+        await run;
+
+        Assert.Collection(
+            script.Dispatched,
+            c => Assert.IsType<InputCommand.ToggleMicMute>(c),
+            c => Assert.IsType<InputCommand.ToggleOthersMute>(c),
+            c => Assert.IsType<InputCommand.ToggleMicMute>(c),
+            c => Assert.IsType<InputCommand.ToggleOthersMute>(c));
     }
 
     [Fact]
@@ -64,14 +123,20 @@ public class KeyboardInputTests
     }
 
     [Fact]
-    public async Task InterruptPressDoesNotResetTheMuteRepeatWindow()
+    public async Task InterruptAndScrollDoNotResetEitherMuteWindow()
     {
-        // F2@0 dispatch, F2@500 suppressed but slides to 500, Ctrl+C@600 does
-        // not touch the mute clock, F2@1200 is exactly 700 ms after the last
-        // F2 event so it dispatches.
+        // F2@0 dispatch, F2@500 suppressed but slides the mic clock to 500;
+        // F3@600 dispatches on its own clock. The Ctrl+C and the scroll never
+        // touch either clock, so F2@1200 and F3@1300 are exactly 700 ms after
+        // their own last event and dispatch.
         var script = new Script(
-            keys: [MuteKey, MuteKey, CtrlC, MuteKey],
-            ticks: [0, 500, 1_200]);
+            keys:
+            [
+                MicMuteKey, MicMuteKey, OthersMuteKey, CtrlC,
+                new ConsoleKeyInfo('\0', ConsoleKey.DownArrow, false, false, false),
+                MicMuteKey, OthersMuteKey,
+            ],
+            ticks: [0, 500, 600, 1_200, 1_300]);
         using var cts = new CancellationTokenSource();
 
         var run = script.Keyboard.RunAsync(script.Record, cts.Token);
@@ -81,9 +146,12 @@ public class KeyboardInputTests
 
         Assert.Collection(
             script.Dispatched,
-            c => Assert.IsType<InputCommand.ToggleMute>(c),
+            c => Assert.IsType<InputCommand.ToggleMicMute>(c),
+            c => Assert.IsType<InputCommand.ToggleOthersMute>(c),
             c => Assert.IsType<InputCommand.InterruptOrQuit>(c),
-            c => Assert.IsType<InputCommand.ToggleMute>(c));
+            c => Assert.IsType<InputCommand.Scroll>(c),
+            c => Assert.IsType<InputCommand.ToggleMicMute>(c),
+            c => Assert.IsType<InputCommand.ToggleOthersMute>(c));
     }
 
     [Fact]
@@ -109,7 +177,7 @@ public class KeyboardInputTests
     [Fact]
     public async Task HandlerFalseStopsTheLoop()
     {
-        var script = new Script(keys: [MuteKey, MuteKey], ticks: [0, 100]);
+        var script = new Script(keys: [MicMuteKey, MicMuteKey], ticks: [0, 100]);
 
         var run = script.Keyboard.RunAsync(_ => false, CancellationToken.None);
         await run.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);

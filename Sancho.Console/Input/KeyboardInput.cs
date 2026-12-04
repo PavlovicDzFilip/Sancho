@@ -8,12 +8,15 @@ namespace Sancho.Console.Input;
 /// </summary>
 public sealed class KeyboardInput
 {
-    // F2 is the mute toggle. Auto-repeat from a held key arrives faster than a
-    // deliberate second press, so repeats inside this window are ignored. The
-    // window sits above the usual OS repeat delay (~500 ms).
+    // F2 and F3 are the stream mute toggles. Auto-repeat from a held key
+    // arrives faster than a deliberate second press, so repeats inside this
+    // window are ignored. The window sits above the usual OS repeat delay
+    // (~500 ms). Each toggle key keeps its own clock, so a held key never
+    // suppresses a deliberate press of the other.
     internal const long MuteRepeatWindowMilliseconds = 700;
 
-    private long? _lastMuteEventTicks;
+    private long? _lastMicMuteEventTicks;
+    private long? _lastOthersMuteEventTicks;
 
     /// <summary>True when there is a console to read keys from (stdin is not redirected).</summary>
     public bool IsAvailable { get; }
@@ -75,8 +78,12 @@ public sealed class KeyboardInput
                     {
                         case InputCommand.Ignore:
                             continue;
-                        case InputCommand.ToggleMute:
-                            if (IsMuteRepeat())
+                        case InputCommand.ToggleMicMute:
+                            if (IsMuteRepeat(ref _lastMicMuteEventTicks))
+                                continue;
+                            break;
+                        case InputCommand.ToggleOthersMute:
+                            if (IsMuteRepeat(ref _lastOthersMuteEventTicks))
                                 continue;
                             break;
                     }
@@ -94,16 +101,16 @@ public sealed class KeyboardInput
     }
 
     /// <summary>
-    /// True when this mute event is a held-key repeat. The window slides on
-    /// every event, ignored or not, so a held key toggles exactly once instead
-    /// of again every window-length.
+    /// True when this toggle event, on the given key's clock, is a held-key
+    /// repeat. The window slides on every event of that key, ignored or not, so
+    /// a held key toggles exactly once instead of again every window-length.
     /// </summary>
-    private bool IsMuteRepeat()
+    private bool IsMuteRepeat(ref long? lastEventTicks)
     {
         var now = Clock();
-        var repeating = _lastMuteEventTicks is { } last
+        var repeating = lastEventTicks is { } last
                         && now - last < MuteRepeatWindowMilliseconds;
-        _lastMuteEventTicks = now;
+        lastEventTicks = now;
         return repeating;
     }
 

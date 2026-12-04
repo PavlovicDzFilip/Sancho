@@ -5,9 +5,9 @@ using Xunit;
 namespace Sancho.Tests;
 
 /// <summary>
-/// Mute is an audio-source decorator: it gates the microphone stream before it
-/// reaches the publish boundary, while metering stays at the writer. The
-/// decorator proxies disposal, and an unwrapped loopback source stays live.
+/// Mute is an audio-source decorator: it gates one stream before it reaches the
+/// publish boundary, while metering stays at the writer. Each stream is gated
+/// only by its own mute instance; the decorator proxies disposal.
 /// </summary>
 public class MutedAudioSourceTests
 {
@@ -36,7 +36,7 @@ public class MutedAudioSourceTests
     [Fact]
     public async Task MutedChunkDoesNotMoveMeterOrForwardSignal()
     {
-        var mute = new MicrophoneMute();
+        var mute = new StreamMute();
         mute.Toggle();
         var monitor = new AudioLevelMonitor();
         var channel = Channel.CreateUnbounded<byte[]>();
@@ -59,7 +59,7 @@ public class MutedAudioSourceTests
         var channel = Channel.CreateUnbounded<byte[]>();
         var buffer = Signal(ChunkBytes);
         var source = new MutedAudioSource(
-            new ScriptedSource(w => w.TryWrite(buffer)), new MicrophoneMute());
+            new ScriptedSource(w => w.TryWrite(buffer)), new StreamMute());
 
         await source.CaptureAsync(
             new LevelTrackedWriter(channel.Writer, monitor), TestContext.Current.CancellationToken);
@@ -72,14 +72,14 @@ public class MutedAudioSourceTests
     [Fact]
     public async Task MuteFlushSumsExactlyAcrossIrregularChunks()
     {
-        var mute = new MicrophoneMute();
+        var mute = new StreamMute();
         mute.Toggle();
         var channel = Channel.CreateUnbounded<byte[]>();
         var sizes = new[] { 137, 4096, 4800, 999, 6000, 2400, 1 };
         var chunks = new List<byte[]>();
         var capturedBytes = 0;
         var index = 0;
-        while (capturedBytes <= MicrophoneMute.FlushBytes)
+        while (capturedBytes <= StreamMute.FlushBytes)
         {
             var size = sizes[index++ % sizes.Length];
             chunks.Add(Signal(size));
@@ -97,14 +97,14 @@ public class MutedAudioSourceTests
         await source.CaptureAsync(channel.Writer, TestContext.Current.CancellationToken);
 
         var written = Drain(channel.Reader);
-        Assert.Equal(MicrophoneMute.FlushBytes, written.Sum(c => c.Length));
+        Assert.Equal(StreamMute.FlushBytes, written.Sum(c => c.Length));
         Assert.All(written, chunk => Assert.All(chunk, b => Assert.Equal(0, b)));
     }
 
     [Fact]
     public async Task FastUnmuteDischargesTheGapThenForwardsTheLiveChunk()
     {
-        var mute = new MicrophoneMute();
+        var mute = new StreamMute();
         var monitor = new AudioLevelMonitor();
         var channel = Channel.CreateUnbounded<byte[]>();
         var pre = Signal(ChunkBytes);
@@ -129,27 +129,49 @@ public class MutedAudioSourceTests
 
         var middle = written[1..^1];
         Assert.All(middle, chunk => Assert.All(chunk, b => Assert.Equal(0, b)));
-        Assert.Equal(MicrophoneMute.FlushBytes, middle.Sum(c => c.Length));
+        Assert.Equal(StreamMute.FlushBytes, middle.Sum(c => c.Length));
         Assert.Equal(1, written.Count(c => ReferenceEquals(c, post)));
         Assert.True(monitor.Level > 0.5, "the live post-unmute chunk must move the meter");
     }
 
     [Fact]
-    public async Task LoopbackStaysLiveWhileTheMicIsMuted()
+    public async Task OthersStreamIsGatedOnlyByItsOwnMute()
     {
-        var mute = new MicrophoneMute();
-        mute.Toggle();
-        var monitor = new AudioLevelMonitor();
-        var channel = Channel.CreateUnbounded<byte[]>();
         var buffer = Signal(ChunkBytes);
-        // The loopback path is the raw source, never wrapped in MutedAudioSource.
-        var loopback = new ScriptedSource(w => w.TryWrite(buffer));
 
-        await loopback.CaptureAsync(
-            new LevelTrackedWriter(channel.Writer, monitor), TestContext.Current.CancellationToken);
+        // A muted Others gate emits only silence and does not move its monitor.
+        var mutedOthers = new StreamMute();
+        mutedOthers.Toggle();
+        var mutedMonitor = new AudioLevelMonitor();
+        var mutedChannel = Channel.CreateUnbounded<byte[]>();
+        var mutedSource = new MutedAudioSource(
+            new ScriptedSource(w => w.TryWrite(buffer)), mutedOthers);
 
-        Assert.True(monitor.Level > 0.5);
-        Assert.True(channel.Reader.TryRead(out var received));
+        await mutedSource.CaptureAsync(
+            new LevelTrackedWriter(mutedChannel.Writer, mutedMonitor),
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(0, mutedMonitor.Level);
+        var mutedWritten = Drain(mutedChannel.Reader);
+        Assert.NotEmpty(mutedWritten);
+        Assert.All(mutedWritten, chunk => Assert.All(chunk, b => Assert.Equal(0, b)));
+        Assert.DoesNotContain(mutedWritten, chunk => chunk.SequenceEqual(buffer));
+
+        // A live Others gate is independent of a muted mic gate.
+        var micMute = new StreamMute();
+        micMute.Toggle();
+        var othersMute = new StreamMute();
+        var liveMonitor = new AudioLevelMonitor();
+        var liveChannel = Channel.CreateUnbounded<byte[]>();
+        var liveSource = new MutedAudioSource(
+            new ScriptedSource(w => w.TryWrite(buffer)), othersMute);
+
+        await liveSource.CaptureAsync(
+            new LevelTrackedWriter(liveChannel.Writer, liveMonitor),
+            TestContext.Current.CancellationToken);
+
+        Assert.True(liveMonitor.Level > 0.5);
+        Assert.True(liveChannel.Reader.TryRead(out var received));
         Assert.Equal(buffer, received);
     }
 
@@ -158,7 +180,7 @@ public class MutedAudioSourceTests
     {
         var inner = new ScriptedSource(_ => { });
 
-        new MutedAudioSource(inner, new MicrophoneMute()).Dispose();
+        new MutedAudioSource(inner, new StreamMute()).Dispose();
 
         Assert.True(inner.Disposed);
     }

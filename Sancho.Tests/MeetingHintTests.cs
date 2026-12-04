@@ -4,6 +4,7 @@ using Sancho.Console;
 using Sancho.Console.Agents;
 using Sancho.Console.Audio;
 using Sancho.Console.Cli;
+using Sancho.Console.Input;
 using Sancho.Console.Orchestration;
 using Sancho.Console.Transcription;
 using Xunit;
@@ -82,9 +83,39 @@ public class MeetingHintTests
         Assert.Equal("🎤 Start talking…", display.Transcript.LastHint);
     }
 
+    [Fact]
+    public async Task AMutedStreamIsNeverDescribedAsListening()
+    {
+        var (orchestrator, display) = Create(["--meeting"]);
+
+        // The mic is muted, so mic activity must show the composed idle cue —
+        // never the live "Me — listening" or "Transcribing Me…" wording.
+        orchestrator.HandleCommand(new InputCommand.ToggleMicMute());
+        await Drive(orchestrator, new TranscriptionEvent.SpeechDetected(true));
+        Assert.Equal("🔇 Me muted — 🔊 Others still listening (F2 to unmute)",
+            display.Transcript.LastHint);
+
+        await Drive(orchestrator, new TranscriptionEvent.Decoding(true));
+        Assert.Equal("🔇 Me muted — 🔊 Others still listening (F2 to unmute)",
+            display.Transcript.LastHint);
+
+        // The mirror case: Others muted, Others activity shows the composed cue.
+        orchestrator.HandleCommand(new InputCommand.ToggleMicMute()); // unmute the mic
+        orchestrator.HandleCommand(new InputCommand.ToggleOthersMute());
+        await Drive(orchestrator, new TranscriptionEvent.SpeechDetected(false));
+        Assert.Equal("🔊 Others muted — 🎤 Me still listening (F3 to unmute)",
+            display.Transcript.LastHint);
+
+        await Drive(orchestrator, new TranscriptionEvent.Decoding(false));
+        Assert.Equal("🔊 Others muted — 🎤 Me still listening (F3 to unmute)",
+            display.Transcript.LastHint);
+    }
+
     private static (Orchestrator Orchestrator, Display Display) Create(string[] args)
     {
-        var display = new Display();
+        // A dedicated plain display keeps cue assertions off the shared console.
+        var display = new Display(
+            new StringWriter(), () => (80, 24), OutputMode.Plain, () => false);
         var orchestrator = new Orchestrator(
             audioSourceFactory: null!,
             transcriptionService: null!,

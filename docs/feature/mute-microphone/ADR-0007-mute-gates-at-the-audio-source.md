@@ -1,6 +1,8 @@
 # ADR-0007: Mute is enforced at the microphone audio-source boundary
 
-- Status: Accepted
+- Status: Accepted; superseded in part by
+  [ADR-0012](../meeting-others-mute/ADR-0012-gate-others-at-the-capture-boundary.md)
+  for the meeting-mode Others stream
 - Date: 2026-11-28
 - Context: F4 mute-microphone — the user can switch the microphone off and back
   on with one key while Sancho keeps running
@@ -16,7 +18,7 @@ itself never stops and `--meeting` keeps transcribing the system output.
 
 ## Decision
 
-`MicrophoneMute` sits in the Audio layer and gates every captured chunk before
+`StreamMute` sits in the Audio layer and gates every captured chunk before
 it reaches the transcription channel:
 
 - **Live** (unmuted, budget spent): forward the chunk through the level tracker
@@ -39,9 +41,11 @@ microphone source the factory builds. It applies the gate to every captured
 chunk before the chunk reaches the publish-boundary writer, so muted and
 injected-silence audio is what the meter sees. Metering itself stays at the
 publish boundary in `LevelTrackedWriter`, and the capture adapters stay plain.
-`CreateLoopback` returns an unwrapped source, so `Others:` remains ungated. One
-`MicrophoneMute` is owned by the orchestrator and passed to the factory, so
-`--notes` and the default run use the same instance.
+In meeting mode `CreateLoopback` wraps the system-output source in the same
+decorator with its own `StreamMute` instance, so `Others:` is gated
+independently; see ADR-0012. One `StreamMute` per stream is owned by the
+orchestrator and passed to the factory, so `--notes` and the default run use
+the same microphone instance.
 
 Transcription stays mute-unaware: `LocalTranscriptionService` is unchanged, and
 mute acts before audio enters its input. No post-decode text filtering is used.

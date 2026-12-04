@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Sancho.Console;
 using Sancho.Console.Audio;
 using Sancho.Console.Cli;
+using Sancho.Console.Input;
 using Sancho.Console.Orchestration;
 using Xunit;
 
@@ -63,6 +64,45 @@ public class PlainOutputTests
         Assert.Equal(2, Count(text, "transcription: connected"));
         Assert.Equal(1, Count(text, "transcription: connected   mic: 🔇 muted"));
     }
+
+    [Fact]
+    public void MicrophoneMutedPlainStatusIsUnchanged()
+    {
+        using var writer = new StringWriter();
+        var display = new Display(writer, () => (80, 24), OutputMode.Plain, () => false);
+        var orchestrator = Create(display, []);
+
+        orchestrator.HandleCommand(new InputCommand.ToggleMicMute());
+
+        var text = writer.ToString();
+        Assert.Contains("   mic: 🔇 muted", text);
+        Assert.DoesNotContain("others:", text);
+        Assert.False(text.Contains('\e'), text);
+    }
+
+    [Fact]
+    public void MeetingOthersMutedPlainStatusNamesOthers()
+    {
+        using var writer = new StringWriter();
+        var display = new Display(writer, () => (80, 24), OutputMode.Plain, () => false);
+        var orchestrator = Create(display, ["--meeting"]);
+
+        orchestrator.HandleCommand(new InputCommand.ToggleOthersMute());
+
+        var text = writer.ToString();
+        Assert.Contains("   others: 🔇 muted", text);
+        Assert.DoesNotContain("others: [", text);
+        Assert.False(text.Contains('\e'), text);
+    }
+
+    private static Orchestrator Create(Display display, string[] args) => new(
+        audioSourceFactory: null!,
+        transcriptionService: null!,
+        cliArgs: CliArgs.Parse(args),
+        agentService: null,
+        display: display,
+        micMonitor: new AudioLevelMonitor(),
+        logger: NullLogger<Orchestrator>.Instance);
 
     [Fact]
     public void PendingAndLiveTextAreNeverPrinted()

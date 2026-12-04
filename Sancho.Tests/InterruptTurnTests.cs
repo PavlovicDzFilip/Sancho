@@ -289,13 +289,13 @@ public class InterruptTurnTests
         await using var session = new Session(() => clock);
         await session.WaitForInitialReady();
 
-        Assert.True(session.Orchestrator.HandleCommand(new InputCommand.ToggleMute())); // mute at 0
+        Assert.True(session.Orchestrator.HandleCommand(new InputCommand.ToggleMicMute())); // mute at 0
         clock = 300;
         Assert.True(session.Orchestrator.HandleCommand(new InputCommand.InterruptOrQuit())); // idle press arms the quit
         Assert.Contains(IdleLine, session.Text);
 
         clock = 800;
-        Assert.True(session.Orchestrator.HandleCommand(new InputCommand.ToggleMute())); // unmute
+        Assert.True(session.Orchestrator.HandleCommand(new InputCommand.ToggleMicMute())); // unmute
         Assert.Contains("🎤 Microphone active", session.Text);
 
         // The mute press did not clear or consume the interrupt window: this
@@ -413,7 +413,8 @@ public class InterruptTurnTests
         // then fails with UnreachableException when a sample has no arm.
         var samples = new Dictionary<Type, InputCommand>
         {
-            [typeof(InputCommand.ToggleMute)] = new InputCommand.ToggleMute(),
+            [typeof(InputCommand.ToggleMicMute)] = new InputCommand.ToggleMicMute(),
+            [typeof(InputCommand.ToggleOthersMute)] = new InputCommand.ToggleOthersMute(),
             [typeof(InputCommand.InterruptOrQuit)] = new InputCommand.InterruptOrQuit(),
             [typeof(InputCommand.Scroll)] = new InputCommand.Scroll(
                 ScrollTarget.Chat, ScrollUnit.Line, ScrollDirection.Older),

@@ -40,6 +40,7 @@ public class CliSurfaceTests
     [InlineData(0, "0.1.0", "-v")]
     [InlineData(2, "Required argument missing", "--agent")]
     [InlineData(2, "Unrecognized", "--unknown")]
+    [InlineData(2, "Unrecognized", "--log")]
     [InlineData(2, "Unknown command", "[suggest]")]
     [InlineData(2, "Required argument missing", "config", "set", "agent")]
     [InlineData(2, "Agent arguments require", "--notes", "--", "--help")]
@@ -69,7 +70,7 @@ public class CliSurfaceTests
         var names = root.Options.Select(option => option.Name).OrderBy(name => name, StringComparer.Ordinal).ToArray();
 
         Assert.Equal(
-            ["--agent", "--continue", "--dir", "--help", "--log", "--meeting", "--model", "--notes", "--version"],
+            ["--agent", "--continue", "--dir", "--help", "--meeting", "--model", "--notes", "--version"],
             names);
     }
 

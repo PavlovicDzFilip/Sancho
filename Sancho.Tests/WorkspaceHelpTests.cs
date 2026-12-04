@@ -120,7 +120,7 @@ public class WorkspaceHelpTests
     {
         var args = new CliArgs(
             Continue: true, Agent: "claude", Model: "small", Command: null, CommandArgs: [],
-            ShowHelp: false, ShowVersion: false, Log: false, Notes: true, Meeting: true)
+            ShowHelp: false, ShowVersion: false, Notes: true, Meeting: true)
         {
             DirectoryPath = "./project",
             AgentArguments = ["--dangerously-skip-permissions"],

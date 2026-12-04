@@ -14,7 +14,6 @@ public sealed record CliArgs(
     string[] CommandArgs,
     bool ShowHelp,
     bool ShowVersion,
-    bool Log,
     bool Notes,
     bool Meeting)
 {
@@ -64,7 +63,7 @@ public sealed record CliArgs(
             : command.Name == "config" ? ["config"] : new[] { "config", command.Name };
 
         if (help || version)
-            return new CliArgs(false, null, null, null, [], help, version, false, false, false)
+            return new CliArgs(false, null, null, null, [], help, version, false, false)
             {
                 HelpCommandPath = commandPath
             };
@@ -87,7 +86,7 @@ public sealed record CliArgs(
 
         return new CliArgs(parsed.GetValue<bool>("--continue"), agent,
             parsed.GetValue<string?>("--model"), command == root ? null : "config", commandArgs,
-            help, version, parsed.GetValue<bool>("--log"), notes, parsed.GetValue<bool>("--meeting"))
+            help, version, notes, parsed.GetValue<bool>("--meeting"))
         {
             DirectoryPath = parsed.GetValue<string?>("--dir"),
             AgentArguments = agentArguments,

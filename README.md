@@ -104,7 +104,7 @@ Agents: `claude`, `cursor`, `hermes`, `codex` — on a fresh install Sancho auto
 Test the real microphone and local speech recognition without installing an AI CLI:
 
 ```bash
-dotnet run --project Sancho.Console -- --agent dummy --model tiny --log
+dotnet run --project Sancho.Console -- --agent dummy --model tiny
 ```
 
 The dummy assistant repeats the recognized text through the normal display. It needs no login or API key and does not execute commands. Use an interactive desktop terminal and select your microphone in the startup picker. Setup, expected results, and troubleshooting are in [the Ubuntu test guide](docs/ubuntu-transcription-test.md).

@@ -35,7 +35,9 @@ public class WorkspaceViewTests
         int queueAppended = 0,
         int queueTrimmed = 0,
         string draft = "",
-        bool inputAvailable = true)
+        bool inputAvailable = true,
+        IReadOnlyList<StyledLine>? roster = null,
+        FocusPanel focus = FocusPanel.Normal)
         => new(
             chat ?? [],
             queue ?? [],
@@ -52,7 +54,9 @@ public class WorkspaceViewTests
             queueAppended,
             queueTrimmed,
             Draft: draft,
-            InputAvailable: inputAvailable);
+            InputAvailable: inputAvailable,
+            Roster: roster,
+            Focus: focus);
 
     private static Style Style(string sgr)
         => StyledText.Parse($"\e[{sgr}mX")[0].Style;
@@ -196,7 +200,7 @@ public class WorkspaceViewTests
     public void HelpFitsTheSidebarAtMinimumSize()
     {
         var args = new CliArgs(
-            Continue: true, Agent: "claude", Model: "small", Command: null, CommandArgs: [],
+            Agent: "claude", Model: "small", Command: null, CommandArgs: [],
             ShowHelp: false, ShowVersion: false, Notes: true, Meeting: true)
         {
             DirectoryPath = "./project",
@@ -211,6 +215,63 @@ public class WorkspaceViewTests
         Assert.Contains(rows, row => row.Contains("Sancho"));
         Assert.Contains(rows, row => row.Contains("--meeting"));
         Assert.True(WorkspaceView.FoldLines(help, Width / 4 - 2).Count + 2 <= Height);
+    }
+
+    [Fact]
+    public void RosterRendersOneLinePerAgentAboveHelpAt80x24()
+    {
+        var rows = Render(State(
+            help: ["Sancho", "Ctrl+C: interrupt/quit"],
+            roster:
+            [
+                new StyledLine("▸1 api ●"),
+                new StyledLine(" 2 web …"),
+            ]));
+
+        Assert.Equal(Height, rows.Count);
+        Assert.DoesNotContain(rows, row => row.Contains("Terminal too small"));
+        Assert.Contains(rows, row => row.Contains("▸1 api ●"));
+        Assert.Contains(rows, row => row.Contains(" 2 web …"));
+        Assert.Contains(rows, row => row.Contains("Ctrl+C"));
+    }
+
+    [Fact]
+    public void RosterOverflowAt80x24CapsInsteadOfShowingTooSmall()
+    {
+        var roster = Enumerable.Range(1, 40)
+            .Select(index => new StyledLine($"{index} agent-{index} ●"))
+            .ToArray();
+
+        var rows = Render(State(roster: roster));
+
+        Assert.Equal(Height, rows.Count);
+        Assert.DoesNotContain(rows, row => row.Contains("Terminal too small"));
+        Assert.Contains(rows, row => row.Contains("agent-1"));
+        Assert.Contains(rows, row => row.Contains("…"));
+    }
+
+    [Fact]
+    public void FocusedAgentsPanelShowsTheRosterInPlaceOfHelp()
+    {
+        var rows = Render(State(
+            help: ["Sancho", "Ctrl+C: interrupt/quit"],
+            roster: [new StyledLine("▸1 api ●"), new StyledLine(" 2 web …")],
+            focus: FocusPanel.Agents));
+
+        Assert.Contains(rows, row => row.Contains("▸1 api ●"));
+        Assert.Contains(rows, row => row.Contains(" 2 web …"));
+        Assert.DoesNotContain(rows, row => row.Contains("Ctrl+C"));
+    }
+
+    [Fact]
+    public void NoRosterKeepsTheFullHeightHelpWithNoRosterLines()
+    {
+        var rows = Render(State(
+            help: ["Sancho", "Ctrl+C: interrupt/quit"]));
+
+        Assert.DoesNotContain(rows, row => row.Contains("▸"));
+        Assert.Contains(rows, row => row.Contains("Ctrl+C"));
+        Assert.True(IsBottomLeft(rows[^1][0]));
     }
 
     [Fact]

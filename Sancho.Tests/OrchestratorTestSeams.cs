@@ -29,20 +29,72 @@ internal static class OrchestratorTestSeams
         ILoggerFactory? loggerFactory = null)
     {
         var resolvedLogger = logger ?? NullLogger<Orchestrator>.Instance;
-        return new(
+        var factory = loggerFactory ?? new DelegatingLoggerFactory(resolvedLogger);
+        return CreateWithWorkspaces(
             audioSourceFactory,
             transcriptionService,
             cliArgs,
+            [CreateWorkspace(cliArgs, agentService, display, micMonitor, commandRunner, factory)],
+            display,
+            micMonitor,
+            resolvedLogger);
+    }
+
+    /// <summary>
+    /// Builds one workspace for the seam. The CLI's --notes flag, not a null
+    /// backend, decides notes mode: several display tests use a null agent to
+    /// avoid a backend while still writing transcription output.
+    /// </summary>
+    internal static AgentWorkspace CreateWorkspace(
+        CliArgs cliArgs,
+        AgentService? agentService,
+        Display display,
+        AudioLevelMonitor micMonitor,
+        ILocalCommandRunner? commandRunner,
+        ILoggerFactory factory,
+        string? directory = null,
+        string? id = null,
+        int number = 1,
+        string? displayName = null)
+    {
+        return new AgentWorkspace(
+            new AgentDescriptor(id ?? display.SelectedAgentId, number, displayName ?? id ?? display.SelectedAgentId),
             agentService,
+            directory ?? ResolveDirectory(cliArgs),
+            notesMode: cliArgs.Notes,
+            subscribesToOthers: cliArgs.Meeting,
+            new StreamMute(),
+            new StreamMute(),
             display,
             micMonitor,
             commandRunner ?? NoLocalCommands.Instance,
-            resolvedLogger,
-            loggerFactory ?? new DelegatingLoggerFactory(resolvedLogger));
+            factory.CreateLogger<AgentWorkspace>(),
+            factory.CreateLogger<LocalLane>());
     }
+
+    internal static Orchestrator CreateWithWorkspaces(
+        AudioSourceFactory audioSourceFactory,
+        LocalTranscriptionService transcriptionService,
+        CliArgs cliArgs,
+        IReadOnlyList<AgentWorkspace> workspaces,
+        Display display,
+        AudioLevelMonitor micMonitor,
+        ILogger<Orchestrator>? logger = null)
+        => new(audioSourceFactory, transcriptionService, cliArgs, workspaces, display, micMonitor,
+            logger ?? NullLogger<Orchestrator>.Instance);
+
+    private static string ResolveDirectory(CliArgs cliArgs)
+        // Keep a missing --dir as missing: the local lane must give up, exactly
+        // as the old ResolveWorkingDirectory-based lane did.
+        => Path.TrimEndingDirectorySeparator(
+            Path.GetFullPath(cliArgs.DirectoryPath ?? Directory.GetCurrentDirectory()));
 
     internal static void SetNotes(Orchestrator orchestrator, StreamWriter writer)
         => orchestrator.Workspace.Notes.Attach(writer);
+
+    /// <summary>The selected pane's history as one string, for assertions.</summary>
+    internal static string History(Display display)
+        => string.Join('\n', display.History.Snapshot().Select(line => line.Text));
 }
 
 /// <summary>
@@ -157,9 +209,16 @@ internal sealed class RecordingAgent : AgentService
     public List<string> Sent { get; } = [];
     public bool ThrowOnSend { get; set; }
     public bool InterruptResult { get; set; }
+    public int InterruptCount { get; private set; }
+    public Action? OnInterrupt { get; set; }
 
     public override bool ContinueSession => false;
-    public override bool Interrupt() => InterruptResult;
+    public override bool Interrupt()
+    {
+        InterruptCount++;
+        OnInterrupt?.Invoke();
+        return InterruptResult;
+    }
     public override void VerifyAvailable() { }
     public override IReadOnlyList<SessionSummary> ListSessions(string targetDirectory) => [];
     public override IReadOnlyList<(bool IsUser, string Text)> GetSessionMessages() => [];

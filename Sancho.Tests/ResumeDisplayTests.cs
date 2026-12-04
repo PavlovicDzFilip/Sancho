@@ -9,21 +9,21 @@ using Xunit;
 namespace Sancho.Tests;
 
 /// <summary>
-/// A continued session is picked before the workspace and its prior messages
-/// appear in the chat in order before any live content.
+/// Every agent auto-resumes its directory's latest session; the prior messages
+/// appear in that agent's chat in order before any live content.
 /// </summary>
 [Collection("Console capture")]
-public class ContinueDisplayTests
+public class ResumeDisplayTests
 {
     [Fact]
-    public void Continue_PrintsPriorSessionMessagesInOrderBeforeLive()
+    public void Resume_PrintsPriorSessionMessagesInOrderBeforeLive()
     {
         var display = new Display();
-        var agent = new ContinuingAgent();
+        var agent = new ResumingAgent();
         var orchestrator = OrchestratorTestSeams.Create(
             audioSourceFactory: null!,
             transcriptionService: null!,
-            cliArgs: CliArgs.Parse(["--continue"]),
+            cliArgs: CliArgs.Parse([]),
             agentService: agent,
             display: display,
             micMonitor: new AudioLevelMonitor(),
@@ -51,7 +51,7 @@ public class ContinueDisplayTests
             $"expected user < assistant < live, got {user}, {assistant}, {live}: {text}");
     }
 
-    private sealed class ContinuingAgent : AgentService
+    private sealed class ResumingAgent : AgentService
     {
         public override bool ContinueSession => true;
         public override bool Interrupt() => false;

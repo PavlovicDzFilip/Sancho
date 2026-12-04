@@ -48,6 +48,13 @@ public class KeyBindingsTests
             Assert.IsType<InputCommand.ToggleOthersMute>(KeyBindings.Map(key));
     }
 
+    [Fact]
+    public void TabMovesFocusForwardAndShiftTabBackward()
+    {
+        Assert.IsType<InputCommand.FocusNext>(KeyBindings.Map(Key(ConsoleKey.Tab)));
+        Assert.IsType<InputCommand.FocusPrevious>(KeyBindings.Map(Key(ConsoleKey.Tab, shift: true)));
+    }
+
     [Theory]
     [InlineData(ConsoleKey.UpArrow, false, ScrollTarget.Chat, ScrollUnit.Line, ScrollDirection.Older)]
     [InlineData(ConsoleKey.DownArrow, false, ScrollTarget.Chat, ScrollUnit.Line, ScrollDirection.Newer)]
@@ -145,7 +152,8 @@ public class KeyBindingsTests
                  {
                      Key(ConsoleKey.A, 'a', control: true),
                      Key(ConsoleKey.A, 'a', alt: true),
-                     Key(ConsoleKey.Tab, '\t'),
+                     Key(ConsoleKey.Tab, '\t', control: true),
+                     Key(ConsoleKey.Tab, '\t', alt: true),
                      Key(ConsoleKey.LeftArrow),
                      Key(ConsoleKey.RightArrow),
                      Key(ConsoleKey.Home),

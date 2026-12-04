@@ -54,6 +54,12 @@ public abstract record InputCommand
     /// <summary>Discard a non-empty input draft without delivering it.</summary>
     public sealed record ClearDraft : InputCommand;
 
+    /// <summary>Move focus forward through the panels (Tab).</summary>
+    public sealed record FocusNext : InputCommand;
+
+    /// <summary>Move focus backward through the panels (Shift+Tab).</summary>
+    public sealed record FocusPrevious : InputCommand;
+
     /// <summary>
     /// No intent: an unbound key maps here so <see cref="KeyBindings"/> is
     /// total. The key reader skips it and never dispatches it.

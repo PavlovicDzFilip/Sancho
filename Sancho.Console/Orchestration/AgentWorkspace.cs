@@ -2,7 +2,6 @@ using System.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Sancho.Console.Agents;
 using Sancho.Console.Audio;
-using Sancho.Console.Cli;
 using Sancho.Console.Input;
 using Sancho.Console.LocalCommands;
 using Sancho.Console.Transcription;
@@ -19,7 +18,6 @@ internal sealed class AgentWorkspace : IDisposable
 {
     private const string MutedIndicator = "🔇 muted";
 
-    private readonly CliArgs _cliArgs;
     private readonly Display _display;
     private readonly AudioLevelMonitor _micMonitor;
     private readonly ILogger<AgentWorkspace> _logger;
@@ -30,42 +28,65 @@ internal sealed class AgentWorkspace : IDisposable
     private bool _clipWarned;
     private string? _hintText;
     private Display.HistoryColor _hintColor = Display.HistoryColor.Dim;
+    private AgentStatus _rowStatus = AgentStatus.Ready;
 
     internal AgentWorkspace(
-        string id,
+        AgentDescriptor descriptor,
         AgentService? agent,
-        CliArgs cliArgs,
+        string directory,
+        bool notesMode,
+        bool subscribesToOthers,
+        StreamMute micMute,
+        StreamMute othersMute,
         Display display,
         AudioLevelMonitor micMonitor,
         ILocalCommandRunner commandRunner,
         ILogger<AgentWorkspace> logger,
         ILogger<LocalLane> laneLogger)
     {
-        Id = id;
+        Id = descriptor.Id;
         Agent = agent;
-        _cliArgs = cliArgs;
+        Directory = directory;
+        NotesMode = notesMode;
+        SubscribesToOthers = subscribesToOthers;
         _display = display;
         _micMonitor = micMonitor;
         _logger = logger;
+        MicMute = micMute;
+        OthersMute = othersMute;
         LocalLane = new LocalLane(
-            commandRunner, display, id, cliArgs.ResolveWorkingDirectory, laneLogger);
+            commandRunner, display, Id, ResolveDirectory, laneLogger);
+        UpdateRow(AgentStatus.Ready);
     }
 
     internal string Id { get; }
+
+    /// <summary>This agent's working directory (session store key and command lane root).</summary>
+    internal string Directory { get; }
+
+    /// <summary>P1 carries one stream per agent; P2 adds the per-stream ids here.</summary>
+    internal string StreamId => Id;
+
     internal AgentService? Agent { get; }
     internal AgentInputQueue InputQueue { get; } = new();
     internal AudioLevelMonitor OthersMonitor { get; } = new();
-    internal StreamMute MicMute { get; } = new();
-    internal StreamMute OthersMute { get; } = new();
+    internal StreamMute MicMute { get; }
+    internal StreamMute OthersMute { get; }
     internal TurnState TurnState { get; } = new();
     internal NotesFile Notes { get; } = new();
     internal LocalLane LocalLane { get; }
 
-    /// <summary>True for <c>--notes</c>: no backend, notes file instead of chat.</summary>
-    internal bool NotesMode => Agent is null;
+    /// <summary>True once the backend failed or was unavailable at startup.</summary>
+    internal bool IsFailed { get; private set; }
 
-    /// <summary>True for <c>--meeting</c>: mic + system output.</summary>
-    internal bool MeetingMode => _cliArgs.Meeting;
+    /// <summary>True for a roster notes entry: no backend, notes file instead of chat.</summary>
+    internal bool NotesMode { get; }
+
+    /// <summary>True when this agent has an Others stream (meeting mode until P2 subscriptions).</summary>
+    internal bool SubscribesToOthers { get; }
+
+    /// <summary>Raised on the consumer thread when a turn reaches its terminal event or Ready.</summary>
+    internal event Action? TurnEnded;
 
     // ── Presentation push ─────────────────────────────────────────
 
@@ -93,11 +114,22 @@ internal sealed class AgentWorkspace : IDisposable
 
     // ── Startup ───────────────────────────────────────────────────
 
+    /// <summary>
+    /// The lane's command root. A directory that vanished since startup makes
+    /// the lane give up (and refuse later <c>!</c> commits) instead of silently
+    /// running in the wrong place.
+    /// </summary>
+    private string ResolveDirectory()
+    {
+        if (!System.IO.Directory.Exists(Directory))
+            throw new Cli.UsageError($"Directory '{Directory}' does not exist.");
+        return Directory;
+    }
+
     /// <summary>Opens the dated notes file and announces it in chat.</summary>
     internal void OpenNotes()
     {
-        var notesPath = Path.Combine(_cliArgs.ResolveWorkingDirectory(),
-            $"sancho-notes-{DateTime.Now:yyyy-MM-dd}.md");
+        var notesPath = Path.Combine(Directory, $"sancho-notes-{DateTime.Now:yyyy-MM-dd}.md");
         Notes.Open(notesPath);
         AppendLine($"📝 Transcribing to {Path.GetFileName(notesPath)} — the assistant is not involved.");
     }
@@ -126,6 +158,25 @@ internal sealed class AgentWorkspace : IDisposable
         }
     }
 
+    /// <summary>
+    /// Marks this agent unavailable: stop its queue and lane, close its notes
+    /// writer, refuse input and show an error row. Other agents keep running;
+    /// the process does not restart it.
+    /// </summary>
+    internal void Fail(string message)
+    {
+        if (IsFailed)
+            return;
+        IsFailed = true;
+        LocalLane.Dispose();
+        Notes.Dispose();
+        StopInput(AgentStatus.Error);
+        SetStatus("assistant: stopped", Display.HistoryColor.Error);
+        AppendLine($"🛑 {message}", Display.HistoryColor.Error);
+        UpdateTranscript();
+        TurnEnded?.Invoke();
+    }
+
     // ── Mutes ─────────────────────────────────────────────────────
 
     internal void ToggleMicMute()
@@ -136,9 +187,9 @@ internal sealed class AgentWorkspace : IDisposable
 
     internal void ToggleOthersMute()
     {
-        // F3 is bound mode-blind; outside meeting mode there is no Others
-        // stream, so the intent has no effect at all.
-        if (!MeetingMode)
+        // F3 is bound mode-blind; without an Others stream the intent has no
+        // effect at all.
+        if (!SubscribesToOthers)
             return;
 
         OthersMute.Toggle();
@@ -152,6 +203,7 @@ internal sealed class AgentWorkspace : IDisposable
     private void RenderMuteChange(StreamMute mute, string mutedLine, string activeLine)
     {
         AppendLine(mute.IsMuted ? mutedLine : activeLine, Display.HistoryColor.Dim);
+        UpdateRow(_rowStatus);
         SetHint(IdleHint, Display.HistoryColor.Dim);
         UpdateTranscript();
         RenderStatus();
@@ -232,7 +284,7 @@ internal sealed class AgentWorkspace : IDisposable
     private bool SubmitAgentCommand(string message)
     {
         if (NotesMode)
-            return RenderPrefixError("⚠ No agent in --notes mode — /commands need an agent");
+            return RenderPrefixError("⚠ No agent — this agent is in notes mode");
 
         if (!InputQueue.AddVerbatim(message))
             return false;
@@ -259,7 +311,7 @@ internal sealed class AgentWorkspace : IDisposable
     /// </summary>
     internal bool SubmitUtterance(string text, bool fromMic)
     {
-        if (MeetingMode)
+        if (SubscribesToOthers)
             text = (fromMic ? "Me: " : "Others: ") + text;
 
         if (NotesMode)
@@ -280,7 +332,7 @@ internal sealed class AgentWorkspace : IDisposable
     private void PresentQueuedLine(string text, bool fromMic)
     {
         if (_display.IsPlain)
-            AppendLine($"💬 {text}", Orchestrator.SpeakerColor(fromMic, MeetingMode));
+            AppendLine($"💬 {text}", Orchestrator.SpeakerColor(fromMic, SubscribesToOthers));
 
         TryFlushBuffer();
     }
@@ -294,7 +346,7 @@ internal sealed class AgentWorkspace : IDisposable
             // Colourise the whole batch only when meeting mode is on and the
             // output is a real console; the plain path already printed each
             // utterance at capture, so it must not echo the batch again.
-            var colorize = MeetingMode && !_display.IsPlain;
+            var colorize = SubscribesToOthers && !_display.IsPlain;
             if (!_display.IsPlain)
             {
                 foreach (var line in batch)
@@ -343,12 +395,13 @@ internal sealed class AgentWorkspace : IDisposable
                 {
                     case AgentEvent.Ready:
                         EndTurnLifecycle();
+                        UpdateRow(AgentStatus.Ready);
                         InputQueue.MarkReady();
                         TryFlushBuffer();
                         break;
 
                     case AgentEvent.TurnStart:
-                        TurnState.ClearEscalation();
+                        UpdateRow(AgentStatus.Working);
                         if (!TurnState.IsSuppressed)
                             AppendLine("🤖", Display.HistoryColor.Claude);
                         break;
@@ -395,6 +448,7 @@ internal sealed class AgentWorkspace : IDisposable
                         // interrupt. It does not clear suppression, so late output
                         // from the abandoned turn stays hidden.
                         _logger.LogError("Agent error: {Msg}", msg);
+                        UpdateRow(AgentStatus.Error);
                         AppendLine($"⚠ {msg}");
                         break;
 
@@ -415,15 +469,26 @@ internal sealed class AgentWorkspace : IDisposable
             // clears, so a boundary flush and the end flush cannot double-emit.
             CloseToolRun();
             TurnState.ClearSuppression();
-            InputQueue.Stop();
-            SetInputAvailable(false);
             if (!ct.IsCancellationRequested)
             {
-                AppendLine("🛑 Assistant stopped — restart Sancho to resume.", Display.HistoryColor.Error);
-                UpdateTranscript();
+                // This agent failed; the process and every other agent keep
+                // running. The workspace is not restarted.
+                Fail("Assistant stopped — restart Sancho to resume.");
                 lifetime.Cancel();
             }
+            else
+            {
+                StopInput(AgentStatus.Stopped);
+            }
         }
+    }
+
+    /// <summary>Stops accepting input and records the row's terminal status.</summary>
+    private void StopInput(AgentStatus status)
+    {
+        InputQueue.Stop();
+        SetInputAvailable(false);
+        UpdateRow(status);
     }
 
     /// <summary>
@@ -458,104 +523,101 @@ internal sealed class AgentWorkspace : IDisposable
     }
 
     /// <summary>
-    /// Resets the per-turn key state: a turn ending clears the quit arm and stops
-    /// hiding the abandoned turn's output. Every terminal/ready event uses this so
-    /// neither half can be forgotten.
+    /// Resets the per-turn key state: a turn ending stops hiding the abandoned
+    /// turn's output and lets the run owner clear the quit arm only when this
+    /// was its target. Every terminal/ready event uses this so neither half can
+    /// be forgotten.
     /// </summary>
     private void EndTurnLifecycle()
     {
-        TurnState.ClearEscalation();
         TurnState.ClearSuppression();
+        TurnEnded?.Invoke();
     }
 
     // ── Transcription consumer ────────────────────────────────────
 
-    internal async Task ConsumeTranscriptionEvents(
-        IAsyncEnumerable<TranscriptionEvent> events,
-        CancellationTokenSource captureCts,
-        CancellationToken ct)
+    /// <summary>
+    /// Applies one transcription event to this agent's pane. The orchestrator
+    /// owns the single stream and routes every event to the selected workspace
+    /// until P2 fans capture out per agent.
+    /// </summary>
+    internal void ApplyTranscriptionEvent(
+        TranscriptionEvent evt, CancellationTokenSource captureCts)
     {
-        // WithCancellation is required: the transcription service is an async
-        // iterator with [EnumeratorCancellation], so its ct comes from here,
-        // not from the TranscribeAsync argument. Without it, a stalled receive
-        // can never be interrupted and Ctrl+C hangs in Task.WhenAll.
-        await foreach (var evt in events.WithCancellation(ct))
+        switch (evt)
         {
-            switch (evt)
-            {
-                case TranscriptionEvent.Delta delta:
-                    _currentDelta = (_currentDelta ?? "") + delta.Text;
-                    UpdateTranscript();
-                    break;
+            case TranscriptionEvent.Delta delta:
+                _currentDelta = (_currentDelta ?? "") + delta.Text;
+                UpdateTranscript();
+                break;
 
-                case TranscriptionEvent.Completed completed:
-                    _currentDelta = null;
-                    SetHint(IdleHint, Display.HistoryColor.Dim);
-                    var sentence = completed.Transcript.Trim();
-                    if (!string.IsNullOrWhiteSpace(sentence))
-                        SubmitUtterance(sentence, completed.FromMic);
+            case TranscriptionEvent.Completed completed:
+                _currentDelta = null;
+                SetHint(IdleHint, Display.HistoryColor.Dim);
+                var sentence = completed.Transcript.Trim();
+                if (!string.IsNullOrWhiteSpace(sentence))
+                    SubmitUtterance(sentence, completed.FromMic);
 
-                    // Kept here because this refresh also covers an empty or
-                    // hint-only completion, which the funnel never sees.
-                    UpdateTranscript();
-                    SetStatus("transcription: connected", Display.HistoryColor.Ok);
-                    break;
+                // Kept here because this refresh also covers an empty or
+                // hint-only completion, which the funnel never sees.
+                UpdateTranscript();
+                SetStatus("transcription: connected", Display.HistoryColor.Ok);
+                break;
 
-                case TranscriptionEvent.SpeechDetected speech:
-                    // Activity lives in the hint line — the status label only
-                    // ever shows the connection state (connected/reconnecting/
-                    // failed), so it stays untouched here.
-                    SetHint(ListeningHint(speech.FromMic), Display.HistoryColor.Ok);
-                    UpdateTranscript();
-                    break;
+            case TranscriptionEvent.SpeechDetected speech:
+                // Activity lives in the hint line — the status label only
+                // ever shows the connection state (connected/reconnecting/
+                // failed), so it stays untouched here.
+                SetHint(ListeningHint(speech.FromMic), Display.HistoryColor.Ok);
+                UpdateTranscript();
+                break;
 
-                case TranscriptionEvent.Decoding decoding:
-                    SetHint(TranscribingHint(decoding.FromMic), Display.HistoryColor.Ok);
-                    UpdateTranscript();
-                    break;
+            case TranscriptionEvent.Decoding decoding:
+                SetHint(TranscribingHint(decoding.FromMic), Display.HistoryColor.Ok);
+                UpdateTranscript();
+                break;
 
-                case TranscriptionEvent.CandidateDropped:
-                    // The decode finished but the audio was judged non-speech:
-                    // nothing is shown, sent or appended, and the hint returns
-                    // to the idle prompt instead of staying on "Transcribing…".
-                    _currentDelta = null;
-                    SetHint(IdleHint, Display.HistoryColor.Dim);
-                    UpdateTranscript();
-                    break;
+            case TranscriptionEvent.CandidateDropped:
+                // The decode finished but the audio was judged non-speech:
+                // nothing is shown, sent or appended, and the hint returns
+                // to the idle prompt instead of staying on "Transcribing…".
+                _currentDelta = null;
+                SetHint(IdleHint, Display.HistoryColor.Dim);
+                UpdateTranscript();
+                break;
 
-                case TranscriptionEvent.Connected:
-                    SetStatus("transcription: connected", Display.HistoryColor.Ok);
-                    SetHint(IdleHint, Display.HistoryColor.Dim);
-                    UpdateTranscript();
-                    break;
+            case TranscriptionEvent.Connected:
+                SetStatus("transcription: connected", Display.HistoryColor.Ok);
+                SetHint(IdleHint, Display.HistoryColor.Dim);
+                UpdateTranscript();
+                break;
 
-                case TranscriptionEvent.Reconnecting(var msg):
-                    _logger.LogWarning("Transcription reconnect: {Message}", msg);
-                    SetStatus("transcription: reconnecting", Display.HistoryColor.Warn);
-                    _currentDelta = null; // the server lost its partial transcript too
-                    SetHint(null, Display.HistoryColor.Dim);
-                    UpdateTranscript();
-                    AppendLine($"⚠ {msg}");
-                    break;
+            case TranscriptionEvent.Reconnecting(var msg):
+                _logger.LogWarning("Transcription reconnect: {Message}", msg);
+                SetStatus("transcription: reconnecting", Display.HistoryColor.Warn);
+                _currentDelta = null; // the server lost its partial transcript too
+                SetHint(null, Display.HistoryColor.Dim);
+                UpdateTranscript();
+                AppendLine($"⚠ {msg}");
+                break;
 
-                case TranscriptionEvent.Failed(var msg):
-                    _logger.LogError("Transcription failed: {Message}", msg);
-                    SetStatus("transcription: failed", Display.HistoryColor.Error);
-                    SetHint(null, Display.HistoryColor.Dim);
-                    UpdateTranscript();
-                    AppendLine($"🛑 {msg}", Display.HistoryColor.Error);
-                    AppendLine("   Transcription stopped — restart Sancho to resume.",
-                        Display.HistoryColor.Dim);
-                    captureCts.Cancel();
-                    break;
+            case TranscriptionEvent.Failed(var msg):
+                _logger.LogError("Transcription failed: {Message}", msg);
+                SetStatus("transcription: failed", Display.HistoryColor.Error);
+                SetHint(null, Display.HistoryColor.Dim);
+                UpdateTranscript();
+                AppendLine($"🛑 {msg}", Display.HistoryColor.Error);
+                AppendLine("   Transcription stopped — restart Sancho to resume.",
+                    Display.HistoryColor.Dim);
+                captureCts.Cancel();
+                break;
 
-                default:
-                    // A new TranscriptionEvent case must be handled here; the
-                    // closed-union pin test fails first, and this arm fails
-                    // loudly instead of dropping the event silently.
-                    throw new UnreachableException(
-                        $"Unhandled transcription event: {evt.GetType().Name}");
-            }
+            default:
+                // A new TranscriptionEvent case must be handled here; the
+                // closed-union pin test fails first, and this arm fails
+                // loudly instead of dropping the event silently.
+                throw new UnreachableException(
+                    $"Unhandled transcription event: {evt.GetType().Name}");
         }
     }
 
@@ -565,7 +627,7 @@ internal sealed class AgentWorkspace : IDisposable
     internal void RenderStatus()
     {
         var micMuted = MicMute.IsMuted;
-        var othersMuted = MeetingMode && OthersMute.IsMuted;
+        var othersMuted = SubscribesToOthers && OthersMute.IsMuted;
 
         // No "no signal" text: silence shows as a flat meter; clipping
         // warns once in the history above. While muted the monitor sees no
@@ -595,7 +657,7 @@ internal sealed class AgentWorkspace : IDisposable
         // (default/white); the outer color applies to the connection label
         // only, so it never changes with signal state.
         var suffix = StreamStatusSuffix(fromMic: true, micMuted);
-        if (MeetingMode)
+        if (SubscribesToOthers)
             suffix += StreamStatusSuffix(fromMic: false, othersMuted);
 
         // The redirected stream never emits the live meter; only the muted
@@ -609,7 +671,7 @@ internal sealed class AgentWorkspace : IDisposable
         _display.SetStatus(Id, _statusBase + suffix, plain, _statusColor);
     }
 
-    private string MicLabel => MeetingMode ? "me" : "mic";
+    private string MicLabel => SubscribesToOthers ? "me" : "mic";
 
     /// <summary>The bare muted text for one stream; the caller adds colour on the interactive path only.</summary>
     private static string MutedStatus(string label) => $"{label}: {MutedIndicator}";
@@ -633,7 +695,7 @@ internal sealed class AgentWorkspace : IDisposable
     // strings the UI has always shown; in meeting mode they name the stream
     // that is still active and never tell the user to talk for a muted stream.
     // The four mic/Others combinations are composed in one table.
-    internal string IdleHint => MeetingMode
+    internal string IdleHint => SubscribesToOthers
         ? MeetingIdleHint(MicMute.IsMuted, OthersMute.IsMuted)
         : SingleStreamIdleHint(MicMute.IsMuted);
 
@@ -658,7 +720,7 @@ internal sealed class AgentWorkspace : IDisposable
         // cue names the state of both streams instead.
         if (IsStreamMuted(fromMic))
             return IdleHint;
-        return !MeetingMode
+        return !SubscribesToOthers
             ? "🎤 Listening — I'll transcribe when you pause"
             : fromMic
                 ? "🎤 Me — listening; I'll transcribe when you pause"
@@ -669,11 +731,22 @@ internal sealed class AgentWorkspace : IDisposable
     {
         if (IsStreamMuted(fromMic))
             return IdleHint;
-        return !MeetingMode
+        return !SubscribesToOthers
             ? "⏳ Transcribing…"
             : fromMic
                 ? "⏳ Transcribing Me…"
                 : "⏳ Transcribing Others…";
+    }
+
+    // ── Roster row ────────────────────────────────────────────────
+
+    private void UpdateRow(AgentStatus status)
+    {
+        _rowStatus = status;
+        var others = SubscribesToOthers
+            ? (OthersMute.IsMuted ? OthersSubscription.Muted : OthersSubscription.Live)
+            : OthersSubscription.NotSubscribed;
+        _display.SetAgentRow(Id, new AgentRowState(status, MicMute.IsMuted, others));
     }
 
     // ── Transcript panel ──────────────────────────────────────────
@@ -682,7 +755,7 @@ internal sealed class AgentWorkspace : IDisposable
     {
         var lines = InputQueue.Snapshot()
             .Select(line => new Display.TranscriptLine(
-                line.Text, Orchestrator.SpeakerColor(line.FromMic, MeetingMode)))
+                line.Text, Orchestrator.SpeakerColor(line.FromMic, SubscribesToOthers)))
             .ToArray();
         _display.SetTranscript(Id, lines, _currentDelta, _hintText, _hintColor);
     }

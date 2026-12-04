@@ -15,9 +15,12 @@ transcript line, agent turn or notes entry in any mode; real speech still passes
 **Why it is there:** Quiet-idle audio was emitting plausible phantom lines, which the
 agent acted on and notes recorded as if spoken.
 
-### typed-input — unknown
-**What it does now:** Intended: type a single-line message and press Enter, and it is
-handled exactly like one spoken utterance in every mode. Not confirmed in the product.
+### typed-input — shipped
+**What it does now:** A single-line input row in the workspace; printable characters,
+Backspace, Enter to send and Esc to clear. A commit is handled exactly like one
+completed spoken utterance in every mode (queued and batched in agent modes, `Me:` in
+meetings, a notes-file line, one plain `💬`). A stopped or redirected run keeps the
+draft and sends nothing.
 **Why it is there:** Sancho was speech-only, so a user who could not talk — in a
 meeting, a shared room or on a call — had no way to send a message.
 
@@ -35,13 +38,11 @@ with silero VAD; no network and no OpenAI backend. Model size is selectable
 **Why it is there:** Sancho is meant to be fully offline — audio and text never leave
 the machine.
 
-### spectre-workspace — active
-**What it does now:** Intended: the interactive terminal is a Spectre.Console workspace
-with a full-height left help/controls panel (about 1/4 width, showing the flags and
-working keys), a scrollable chat history taking most of the remaining width, and the
-queued-message panel beneath it (about 3 lines, growing as messages queue; or a fixed
-~5-line scrollable fallback). Meters/status and an optional reserved input row are still
-open. Redirected output stays a plain line stream.
+### spectre-workspace — shipped
+**What it does now:** The interactive terminal is a Spectre.Console workspace: a
+full-height left help/controls panel (1/4 width), a scrollable chat history, one pinned
+status row, a queue panel growing to a cap, and a reserved input row at the bottom.
+Redirected output stays a plain line stream.
 **Why it is there:** The hand-rolled single-column display has no persistent help, no
 separated queue and no way to reread earlier chat once the full screen is taken over; the
 user chose Spectre Panels and discarded the earlier two-pane implementation.
@@ -55,18 +56,33 @@ Absent when the chat is empty or fits. Updates on every scroll and repaint.
 above or how to return to the newest after scrolling up. Extends spectre-workspace;
 implemented in `ScrollViewport` (hidden-row facts) and `WorkspaceView` (one-row cue).
 
-### scroll-render-cache — active
-**What it does now:** Intended: the workspace keeps chat and queue rows pre-folded to
-the pane width; scrolling, mute and status-only repaints only window over them. Folding
-recomputes on a width change and incrementally for appended lines, keeping today's
-output. Scroll cost is independent of chat history length.
+### scroll-render-cache — shipped
+**What it does now:** The workspace keeps chat and queue rows pre-folded to the pane
+width; scrolling, mute and status-only repaints only window over them. Folding
+recomputes on a width change and incrementally for appended lines. Scroll cost is
+independent of chat history length (~4–5 ms flat from 100 to 2000 lines).
 **Why it is there:** Every scroll repaint re-folded the whole 2000-line chat on the
 keyboard thread (~548 ms at capacity), so scrolling stalled and worsened with session
 length. Extends spectre-workspace; must preserve chat-scroll-indicator's row totals.
+
+### meeting-others-mute — shipped
+**What it does now:** In `--meeting`, F3 mutes the Others/system-output stream at the
+capture boundary, independent of F2 on the microphone. Either or both streams can be
+muted; status and hints show all four states; outside meeting mode F3 is a no-op.
+**Why it is there:** The far side of a meeting could not be silenced without stopping
+Sancho, so their audio stayed in the transcript and queue.
+
+### tool-call-collapse — shipped
+**What it does now:** A run of successive tool calls renders as one dim line —
+`🔧 Tool Call <details>` with ` (+N)` for extra calls and ` ✗` if any failed — emitted
+when the run closes. Per-call result lines are gone.
+**Why it is there:** A busy agent flooded the chat with one line per call and result,
+burying the assistant's actual reply.
 
 ## Conflicts
 
 Cross-feature conflicts that needed a decision, so the next request does not relitigate
 them:
 
-_(none yet)_
+- **Meeting mute** — C-4's "only the mic is muted; Others keeps transcribing" holds by
+  default. F3 may mute Others too; F2 never affects Others. Decided 2026-12-04.

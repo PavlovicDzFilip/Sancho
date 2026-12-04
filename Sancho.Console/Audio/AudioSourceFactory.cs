@@ -5,12 +5,12 @@ using Spectre.Console;
 namespace Sancho.Console.Audio;
 
 /// <summary>
-/// Creates the capture source for the current platform: NAudio on Windows
+/// Creates the capture sources for the current platform: NAudio on Windows
 /// (no external dependencies), ffmpeg with the avfoundation backend on macOS
 /// (with an interactive device picker), or the default pulse/ALSA device on
-/// Linux.
+/// Linux. Each source is decorated with the mute owned by its stream.
 /// </summary>
-public sealed class AudioSourceFactory(
+public class AudioSourceFactory(
     ILoggerFactory loggerFactory,
     Display display)
 {
@@ -18,7 +18,7 @@ public sealed class AudioSourceFactory(
     /// Creates the microphone source for this platform, wrapped in the mute
     /// decorator so every captured chunk is gated before it is published.
     /// </summary>
-    public IAudioSource Create(MicrophoneMute mute)
+    public virtual IAudioSource Create(StreamMute mute)
         => new MutedAudioSource(CreatePlatformSource(), mute);
 
     private IAudioSource CreatePlatformSource()
@@ -36,9 +36,12 @@ public sealed class AudioSourceFactory(
     /// <summary>
     /// Creates the loopback source capturing the system audio output (other
     /// meeting participants), using WASAPI on Windows or the default output's
-    /// PulseAudio/PipeWire monitor on Linux.
+    /// PulseAudio/PipeWire monitor on Linux, wrapped in that stream's mute.
     /// </summary>
-    public IAudioSource CreateLoopback()
+    public virtual IAudioSource CreateLoopback(StreamMute mute)
+        => new MutedAudioSource(CreatePlatformLoopback(), mute);
+
+    private IAudioSource CreatePlatformLoopback()
     {
         if (OperatingSystem.IsWindows())
             return new LoopbackAudioSource(

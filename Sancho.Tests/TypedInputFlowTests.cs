@@ -248,7 +248,7 @@ public class TypedInputFlowTests
     public void TypedInputWorksWhileMuted()
     {
         var session = new Session();
-        Assert.True(session.Orchestrator.HandleCommand(new InputCommand.ToggleMute()));
+        Assert.True(session.Orchestrator.HandleCommand(new InputCommand.ToggleMicMute()));
         session.Orchestrator.InputQueue.MarkReady();
 
         session.Type("hello");

@@ -22,6 +22,8 @@ internal static class WorkspaceHelp
             lines.Add("Controls");
             lines.Add("Ctrl+C: interrupt/quit");
             lines.Add("F2: mute mic");
+            if (args.Meeting)
+                lines.Add("F3: mute Others");
             lines.Add("Arrows, PgUp/PgDn: chat");
             lines.Add("Shift+Arrows/PgUp/PgDn: queue");
             lines.Add("Type: message");

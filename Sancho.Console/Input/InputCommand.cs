@@ -31,7 +31,10 @@ public abstract record InputCommand
     public sealed record Scroll(ScrollTarget Target, ScrollUnit Unit, ScrollDirection Direction) : InputCommand;
 
     /// <summary>Toggle microphone mute.</summary>
-    public sealed record ToggleMute : InputCommand;
+    public sealed record ToggleMicMute : InputCommand;
+
+    /// <summary>Toggle the Others/system-output stream mute.</summary>
+    public sealed record ToggleOthersMute : InputCommand;
 
     /// <summary>
     /// Stop the in-flight assistant turn, or quit when pressed again inside the

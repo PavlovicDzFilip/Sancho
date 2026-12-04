@@ -3,15 +3,16 @@ using System.Threading.Channels;
 namespace Sancho.Console.Audio;
 
 /// <summary>
-/// Owns the process-wide microphone mute state and gates every captured
-/// microphone chunk. While muted the first few seconds are replaced with
-/// digital silence — enough to close the silero VAD's in-progress utterance —
-/// and everything after that is discarded, so nothing captured after the press
-/// is transcribed. Capture keeps running; the system-audio stream is never
-/// gated. Thread-safe: capture threads call <see cref="Forward"/> and the key
-/// reader calls <see cref="Toggle"/>.
+/// Owns the mute state and gates every captured chunk for one stream. One
+/// instance belongs to each captured stream: the microphone and, in meeting
+/// mode, the system output. While muted the first few seconds are replaced
+/// with digital silence — enough to close the silero VAD's in-progress
+/// utterance — and everything after that is discarded, so nothing captured
+/// after the press is transcribed. Capture keeps running. Thread-safe: capture
+/// threads call <see cref="Forward"/> and the key reader calls
+/// <see cref="Toggle"/>.
 /// </summary>
-public sealed class MicrophoneMute
+public sealed class StreamMute
 {
     /// <summary>
     /// Three seconds of PCM16 mono at 24 kHz (24,000 samples/s × 2 bytes × 3 s),
@@ -26,7 +27,7 @@ public sealed class MicrophoneMute
     private int _flushRemainingBytes;
     private bool _muted;
 
-    /// <summary>True while captured microphone audio is being suppressed.</summary>
+    /// <summary>True while this stream's captured audio is being suppressed.</summary>
     public bool IsMuted
     {
         get

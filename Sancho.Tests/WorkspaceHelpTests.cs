@@ -27,6 +27,36 @@ public class WorkspaceHelpTests
     }
 
     [Fact]
+    public void MeetingHelpListsF3()
+    {
+        var text = string.Join('\n', WorkspaceHelp.Compose(
+            CliArgs.Parse(["--meeting"]), keyboardAvailable: true));
+
+        Assert.Contains("F2: mute mic", text);
+        Assert.Contains("F3: mute Others", text);
+    }
+
+    [Fact]
+    public void NonMeetingHelpOmitsF3()
+    {
+        var text = string.Join('\n', WorkspaceHelp.Compose(
+            CliArgs.Parse([]), keyboardAvailable: true));
+
+        Assert.DoesNotContain("F3", text);
+        Assert.DoesNotContain("Others", text);
+    }
+
+    [Fact]
+    public void RedirectedMeetingHelpOmitsF3()
+    {
+        // A redirected run lists no controls at all, so it lists no F3 line.
+        var text = string.Join('\n', WorkspaceHelp.Compose(
+            CliArgs.Parse(["--meeting"]), keyboardAvailable: false));
+
+        Assert.DoesNotContain("F3", text);
+    }
+
+    [Fact]
     public void HelpListsTypedControlsWhenKeysAreAvailable()
     {
         var text = string.Join('\n', WorkspaceHelp.Compose(CliArgs.Parse([]), keyboardAvailable: true));

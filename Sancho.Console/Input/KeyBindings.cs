@@ -16,9 +16,12 @@ public static class KeyBindings
         if (key.Key == ConsoleKey.C && (key.Modifiers & ConsoleModifiers.Control) != 0)
             return new InputCommand.InterruptOrQuit();
 
-        // F2 toggles mute regardless of modifiers.
+        // F2 toggles the microphone mute and F3 the Others stream, regardless
+        // of modifiers.
         if (key.Key == ConsoleKey.F2)
-            return new InputCommand.ToggleMute();
+            return new InputCommand.ToggleMicMute();
+        if (key.Key == ConsoleKey.F3)
+            return new InputCommand.ToggleOthersMute();
 
         // Chat scrolls on the plain arrows; Shift moves the same keys to the
         // queue. Terminals commonly translate the wheel to Up/Down while the

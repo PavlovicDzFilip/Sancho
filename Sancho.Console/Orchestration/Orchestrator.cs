@@ -40,9 +40,11 @@ public sealed class Orchestrator(
     private readonly AudioLevelMonitor _othersMonitor = new();
     private string? _currentDelta;
 
-    // One process-wide mute owned by this run. It gates microphone audio at the
-    // capture call site and drives the key toggle and status rendering.
-    private readonly MicrophoneMute _mute = new();
+    // One mute per captured stream, owned by this run. Each gates its own
+    // stream at the capture call site and drives the key toggle and status
+    // rendering. The Others mute is only ever applied in meeting mode.
+    private readonly StreamMute _micMute = new();
+    private readonly StreamMute _othersMute = new();
 
     // Owns the interactive key loop and the raw-mode setting it changes.
     private readonly KeyboardInput _keyboard = new();
@@ -74,23 +76,33 @@ public sealed class Orchestrator(
 
     // Stream-aware cue wording. In single-stream modes these are exactly the
     // strings the UI has always shown; in meeting mode they name the stream
-    // that is active and never tell the user to talk for the system output.
-    // While the mic is muted only mic-originated cues are replaced, so the
-    // Others stream still names itself.
-    private string IdleHint => _mute.IsMuted
-        ? MutedHint
-        : MeetingMode
-            ? "🎤 Me · 🔊 Others — listening…"
-            : "🎤 Start talking…";
+    // that is still active and never tell the user to talk for a muted stream.
+    // The four mic/Others combinations are composed in one table.
+    private string IdleHint => MeetingMode
+        ? MeetingIdleHint(_micMute.IsMuted, _othersMute.IsMuted)
+        : SingleStreamIdleHint(_micMute.IsMuted);
 
-    private string MutedHint => MeetingMode
-        ? "🔇 Me muted — 🔊 Others still listening (F2 to unmute)"
-        : "🔇 Microphone muted — press F2 to unmute";
+    private static string MeetingIdleHint(bool micMuted, bool othersMuted) => (micMuted, othersMuted) switch
+    {
+        (false, false) => "🎤 Me · 🔊 Others — listening…",
+        (true, false) => "🔇 Me muted — 🔊 Others still listening (F2 to unmute)",
+        (false, true) => "🔊 Others muted — 🎤 Me still listening (F3 to unmute)",
+        (true, true) => "🔇 Me and 🔊 Others muted (F2/F3 to unmute)",
+    };
+
+    private static string SingleStreamIdleHint(bool micMuted) => micMuted
+        ? "🔇 Microphone muted — press F2 to unmute"
+        : "🎤 Start talking…";
+
+    /// <summary>True when the event's own stream is currently muted.</summary>
+    private bool IsStreamMuted(bool fromMic) => fromMic ? _micMute.IsMuted : _othersMute.IsMuted;
 
     private string ListeningHint(bool fromMic)
     {
-        if (fromMic && _mute.IsMuted)
-            return MutedHint;
+        // A muted stream is never described as listening; the composed idle
+        // cue names the state of both streams instead.
+        if (IsStreamMuted(fromMic))
+            return IdleHint;
         return !MeetingMode
             ? "🎤 Listening — I'll transcribe when you pause"
             : fromMic
@@ -100,8 +112,8 @@ public sealed class Orchestrator(
 
     private string TranscribingHint(bool fromMic)
     {
-        if (fromMic && _mute.IsMuted)
-            return MutedHint;
+        if (IsStreamMuted(fromMic))
+            return IdleHint;
         return !MeetingMode
             ? "⏳ Transcribing…"
             : fromMic
@@ -112,13 +124,46 @@ public sealed class Orchestrator(
     /// <summary>The system-output stream's level tracker (test seam; no rendering side effects).</summary>
     internal AudioLevelMonitor OthersMonitor => _othersMonitor;
 
+    /// <summary>The microphone mute for this run (test seam; no rendering side effects).</summary>
+    internal StreamMute MicMute => _micMute;
+
+    /// <summary>The Others-stream mute for this run (test seam; no rendering side effects).</summary>
+    internal StreamMute OthersMute => _othersMute;
+
     /// <summary>The pending-speech queue (test seam; not production API).</summary>
     internal AgentInputQueue InputQueue => _inputQueue;
 
+    /// <summary>
+    /// Creates this run's capture sources: always the microphone, plus the
+    /// system-output loopback with its own mute in meeting mode. A loopback
+    /// creation failure disposes the already-built mic so a missing loopback
+    /// never leaves a running microphone behind. The platform builders stay
+    /// private; this is the seam a device-free test drives.
+    /// </summary>
+    internal (IAudioSource Mic, IAudioSource? Others) CreateAudioSources()
+    {
+        var mic = audioSourceFactory.Create(_micMute);
+        if (!MeetingMode)
+            return (mic, null);
+
+        try
+        {
+            return (mic, audioSourceFactory.CreateLoopback(_othersMute));
+        }
+        catch
+        {
+            (mic as IDisposable)?.Dispose();
+            throw;
+        }
+    }
+
     public async Task RunAsync(CancellationToken ct)
     {
-        var audioSource = audioSourceFactory.Create(_mute);
+        var (audioSource, loopback) = CreateAudioSources();
+        // Both sources are owned here, immediately after creation, so an
+        // exception during the remaining setup still releases both.
         using var audioSourceOwnership = audioSource as IDisposable;
+        using var loopbackOwnership = loopback as IDisposable;
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var channel = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(
@@ -133,11 +178,9 @@ public sealed class Orchestrator(
         // independently, but linked to it so shutdown cancels capture too.
         using var captureCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
 
-        IAudioSource? loopback = null;
         Channel<byte[]>? loopbackChannel = null;
-        if (MeetingMode)
+        if (loopback is not null)
         {
-            loopback = audioSourceFactory.CreateLoopback();
             loopbackChannel = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(
                 BufferedAudioSeconds * 1000 / AudioChunkMilliseconds)
             {
@@ -146,7 +189,6 @@ public sealed class Orchestrator(
                 SingleReader = true,
             });
         }
-        using var loopbackOwnership = loopback as IDisposable;
 
         // The workspace starts after source creation so the interactive
         // microphone picker paints in the normal terminal, never inside the
@@ -196,11 +238,10 @@ public sealed class Orchestrator(
                 Display.HistoryColor.Warn);
         }
 
-        // Resolve both sources and finish setup before starting either capture.
-        // Missing loopback support must not leave an already-running microphone.
-        // The factory wraps the mic source in the mute decorator; metering stays
-        // at the publish boundary, so the meter sees the gated stream. The
-        // loopback source is not wrapped and only meters.
+        // Finish setup before starting either capture. Missing loopback support
+        // must not leave an already-running microphone. The factory wraps each
+        // source in its stream's mute decorator; metering stays at the publish
+        // boundary, so each meter sees its gated stream.
         var captureTask = audioSource.CaptureAsync(
             new LevelTrackedWriter(channel.Writer, micMonitor), captureCts.Token);
         var loopbackTask = loopback is null
@@ -291,7 +332,9 @@ public sealed class Orchestrator(
     /// Handles one semantic input command. A single <see cref="InputCommand.InterruptOrQuit"/>
     /// interrupts the in-flight turn; a second one inside the quit window while
     /// that same turn is unresolved (or while an idle quit is armed) stops the
-    /// run and returns false. <see cref="InputCommand.ToggleMute"/> toggles mute.
+    /// run and returns false. <see cref="InputCommand.ToggleMicMute"/> toggles
+    /// the mic mute; <see cref="InputCommand.ToggleOthersMute"/> toggles the
+    /// Others stream in meeting mode and is a no-op elsewhere.
     /// <see cref="InputCommand.Ignore"/> is effect-free so it never becomes a
     /// home for behaviour with no producer.
     /// </summary>
@@ -299,9 +342,18 @@ public sealed class Orchestrator(
     {
         switch (command)
         {
-            case InputCommand.ToggleMute:
-                _mute.Toggle();
-                RenderMuteChange();
+            case InputCommand.ToggleMicMute:
+                _micMute.Toggle();
+                RenderMuteChange(_micMute, "🔇 Microphone muted", "🎤 Microphone active");
+                return true;
+
+            case InputCommand.ToggleOthersMute:
+                // F3 is bound mode-blind; outside meeting mode there is no
+                // Others stream, so the intent has no effect at all.
+                if (!MeetingMode)
+                    return true;
+                _othersMute.Toggle();
+                RenderMuteChange(_othersMute, "🔇 Others muted", "🔊 Others active");
                 return true;
 
             case InputCommand.InterruptOrQuit:
@@ -468,11 +520,14 @@ public sealed class Orchestrator(
         UpdateTranscript();
     }
 
-    /// <summary>Reports the mute change and repaints the hint and status.</summary>
-    private void RenderMuteChange()
+    /// <summary>
+    /// Reports one stream's mute change with a single dim line and repaints the
+    /// hint and status from the composed state.
+    /// </summary>
+    private void RenderMuteChange(StreamMute mute, string mutedLine, string activeLine)
     {
         display.History.AppendLine(
-            _mute.IsMuted ? "🔇 Microphone muted" : "🎤 Microphone active",
+            mute.IsMuted ? mutedLine : activeLine,
             Display.HistoryColor.Dim);
         SetHint(IdleHint, Display.HistoryColor.Dim);
         UpdateTranscript();
@@ -727,13 +782,14 @@ public sealed class Orchestrator(
     /// <summary>Redraws the status bar: transcription state + live stream levels.</summary>
     internal void RenderStatus()
     {
-        var muted = _mute.IsMuted;
+        var micMuted = _micMute.IsMuted;
+        var othersMuted = MeetingMode && _othersMute.IsMuted;
 
         // No "no signal" text: silence shows as a flat meter; clipping
         // warns once in the history above. While muted the monitor sees no
         // audio, so its stale state is ignored and the live suffix is
         // replaced by a persistent muted indicator.
-        if (!muted)
+        if (!micMuted)
         {
             var clipped = micMonitor.IsClipped;
             if (clipped && !_clipWarned)
@@ -752,31 +808,43 @@ public sealed class Orchestrator(
         }
 
         // "me:" in meeting mode matches the hint vocabulary; single-stream
-        // mode keeps the long-standing "mic:" label. The meters color
-        // themselves (default/white); the outer color applies to the
-        // connection label only, so it never changes with signal state.
-        var suffix = MicStatusSuffix(muted);
+        // mode keeps the long-standing "mic:" label. Each stream renders its
+        // own live meter or its muted indicator. The meters color themselves
+        // (default/white); the outer color applies to the connection label
+        // only, so it never changes with signal state.
+        var suffix = StreamStatusSuffix(fromMic: true, micMuted);
         if (MeetingMode)
-            suffix += $"   others: {LevelMeter(_othersMonitor.Level)}";
+            suffix += StreamStatusSuffix(fromMic: false, othersMuted);
 
         // The redirected stream never emits the live meter; only the muted
-        // indicator is part of its status text, and it prints when it changes.
-        var plain = _statusBase + (muted
-            ? MeetingMode ? "   me: 🔇 muted" : "   mic: 🔇 muted"
-            : "");
+        // indicators are part of its status text, and each prints when it
+        // changes. The helper is bare so no ANSI leaks onto the plain path.
+        var plain = _statusBase;
+        if (micMuted)
+            plain += "   " + MutedStatus(MicLabel);
+        if (othersMuted)
+            plain += "   " + MutedStatus("others");
         display.Transcript.SetStatus(_statusBase + suffix, plain, _statusColor);
     }
 
+    private string MicLabel => MeetingMode ? "me" : "mic";
+
+    private const string MutedIndicator = "🔇 muted";
+
+    /// <summary>The bare muted text for one stream; the caller adds colour on the interactive path only.</summary>
+    private static string MutedStatus(string label) => $"{label}: {MutedIndicator}";
+
     /// <summary>
-    /// The mic part of the status bar: the live meter, or a persistent muted
+    /// One stream's status suffix: its live meter, or a persistent muted
     /// indicator in its place. The default-colour prefix keeps the label from
     /// inheriting the connection-state colour in both branches.
     /// </summary>
-    private string MicStatusSuffix(bool muted)
+    private string StreamStatusSuffix(bool fromMic, bool muted)
     {
-        var meterLabel = MeetingMode ? "me:" : "mic:";
-        var meter = muted ? "🔇 muted" : LevelMeter(micMonitor.Level);
-        return $"{Display.HistoryColor.Default.Ansi}   {meterLabel} {meter}";
+        var label = fromMic ? MicLabel : "others";
+        var monitor = fromMic ? micMonitor : _othersMonitor;
+        var body = muted ? MutedStatus(label) : $"{label}: {LevelMeter(monitor.Level)}";
+        return $"{Display.HistoryColor.Default.Ansi}   {body}";
     }
 
     /// <summary>Re-renders the status bar at 10 Hz so the mic meter feels live and signal loss appears without any event.</summary>

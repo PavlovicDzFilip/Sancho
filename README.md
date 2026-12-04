@@ -87,7 +87,7 @@ sancho --agent claude --dir ./project -- --dangerously-skip-permissions
 sancho --help
 ```
 
-While Sancho is listening, press **F2** to mute the microphone and again to unmute. In `--meeting` only your microphone is muted; other participants keep being transcribed.
+While Sancho is listening, press **F2** to mute the microphone and again to unmute. In `--meeting` mode, press **F3** to mute the other participants' system audio the same way; the two mutes are independent and never affect each other.
 
 The interactive terminal is a workspace: a help/controls panel on the left lists the working keys and the flags in effect, a scrollable chat occupies most of the right side with the newest content at the bottom, and a queue panel beneath it shows pending `⏳` lines and the live `▶` partial. Scroll chat with the arrows or PgUp/PgDn; when queued lines outgrow the panel, scroll them with Shift+arrows or Shift+PgUp/PgDn. A pinned status line above the queue keeps the transcription state and live mic meter visible while you read back. A reserved input row at the bottom of the right column lets you type a message and press Enter to send it through the same path as a spoken utterance; Esc clears a draft, and a redirected-stdin run shows the row as unavailable. Redirected output is a plain one-line-per-event stream with no panes, cursor addressing or meter.
 

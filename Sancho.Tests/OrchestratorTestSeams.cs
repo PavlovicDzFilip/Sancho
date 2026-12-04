@@ -69,6 +69,13 @@ internal sealed class FakeLocalCommandRunner : ILocalCommandRunner
     public string? Command { get; private set; }
     public string? WorkingDirectory { get; private set; }
 
+    /// <summary>
+    /// Completes when a second command starts. Because the lane runs commands
+    /// serially, this proves the first command's presentation has fully
+    /// returned; a test can enqueue a sentinel instead of polling the chat.
+    /// </summary>
+    public TaskCompletionSource SecondCallStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
     public IReadOnlyList<string> Commands
     {
         get
@@ -87,7 +94,12 @@ internal sealed class FakeLocalCommandRunner : ILocalCommandRunner
         Command = command;
         WorkingDirectory = workingDirectory;
         lock (_commands)
+        {
             _commands.Add(command);
+            if (_commands.Count == 2)
+                SecondCallStarted.TrySetResult();
+        }
+
         foreach (var line in Lines)
             onOutputLine(line);
         return Task.FromResult(Result);

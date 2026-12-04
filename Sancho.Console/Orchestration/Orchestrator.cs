@@ -48,6 +48,11 @@ public sealed class Orchestrator(
         new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
     private readonly LocalCommand _localCommand = new(commandRunner, display);
 
+    // True once the local lane is closed to new commands: shutdown has begun,
+    // or the consumer gave up and completed the writer. A commit in the handoff
+    // window is refused so the draft is kept instead of being silently dropped.
+    private volatile bool _localLaneStopped;
+
     private readonly AudioLevelMonitor _othersMonitor = new();
     private string? _currentDelta;
 
@@ -301,9 +306,11 @@ public sealed class Orchestrator(
             var cancelTask = Task.Delay(Timeout.Infinite, cts.Token);
             await Task.WhenAny(keyTask, cancelTask);
 
+            // Close the lane to new commits before cancellation is exposed: the
+            // flag removes the window in which a late commit could be accepted
+            // and then dropped. Completing the writer still ends the consumer.
+            _localLaneStopped = true;
             await cts.CancelAsync();
-            // Completing the writer makes the TryWrite refusal branch real for a
-            // late commit, and lets the consumer end if the token is not observed.
             _localCommands.Writer.TryComplete();
             var shutdownTasks = new List<Task> { captureTask, transcribeTask, micTask, localCommandTask };
             if (loopbackTask is not null) shutdownTasks.Add(loopbackTask);
@@ -479,9 +486,10 @@ public sealed class Orchestrator(
     private bool RouteTypedDraft(TypedCommand command) => command switch
     {
         TypedCommand.Ordinary ordinary => SubmitUtterance(ordinary.Text, fromMic: true),
-        // TryWrite is O(1): the key loop never waits for a process. A completed
-        // writer (shutdown) refuses the command and keeps the draft.
-        TypedCommand.LocalExecution local => _localCommands.Writer.TryWrite(local.Command),
+        // TryWrite is O(1): the key loop never waits for a process. A stopped or
+        // completed lane refuses the command so the draft is kept.
+        TypedCommand.LocalExecution local =>
+            !_localLaneStopped && _localCommands.Writer.TryWrite(local.Command),
         TypedCommand.AgentMessage agent => SubmitAgentCommand(agent.Message),
         TypedCommand.EmptyLocal => RenderPrefixError("⚠ Nothing to run after !"),
         TypedCommand.EmptyAgent => RenderPrefixError("⚠ Nothing to send after /"),
@@ -727,6 +735,11 @@ public sealed class Orchestrator(
         }
         catch (UsageError ex)
         {
+            // The lane cannot run anything. Close it so later `!` commits are
+            // refused and keep the user's draft instead of being accepted and
+            // silently dropped.
+            _localLaneStopped = true;
+            _localCommands.Writer.TryComplete();
             logger.LogError("Cannot run local commands: {Message}", ex.Message);
             return;
         }

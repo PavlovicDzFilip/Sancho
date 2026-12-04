@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using Microsoft.Extensions.Logging;
 using Sancho.Console;
 using Sancho.Console.Audio;
 using Sancho.Console.Cli;
@@ -25,12 +26,11 @@ public class TypedCommandRoutingTests
         await using var session = new Session(runner: runner);
         session.StartConsumer();
 
-        session.Type("!echo hi");
-        Assert.True(session.Commit());
+        await CommitBangAndAwaitPresentation(session, runner, "!echo hi");
 
-        await WaitForChat(session, line => line == "hi");
-        Assert.Equal(["echo hi"], runner.Commands);
+        Assert.Equal(["echo hi", "__sentinel__"], runner.Commands);
         Assert.Contains("!echo hi", session.ChatText);
+        Assert.Contains("hi", session.ChatText);
         Assert.Empty(session.Agent.Sent);
     }
 
@@ -116,10 +116,7 @@ public class TypedCommandRoutingTests
 
         string NotesText() => new System.Text.UTF8Encoding(false).GetString(notesBuffer.ToArray());
 
-        session.Type("!echo hi");
-        Assert.True(session.Commit());
-
-        await WaitForChat(session, line => line == "hi");
+        await CommitBangAndAwaitPresentation(session, runner, "!echo hi");
         Assert.Equal("", NotesText());
 
         session.Type("/review");
@@ -186,11 +183,10 @@ public class TypedCommandRoutingTests
         // The interrupt sets the suppression flag that hides the abandoned turn.
         Assert.True(session.Orchestrator.HandleCommand(new InputCommand.InterruptOrQuit()));
 
-        session.Type("!echo visible");
-        Assert.True(session.Commit());
+        await CommitBangAndAwaitPresentation(session, runner, "!echo visible");
 
-        await WaitForChat(session, line => line == "visible");
         Assert.Contains("!echo visible", session.ChatText);
+        Assert.Contains("visible", session.ChatText);
         Assert.Empty(agent.Sent);
     }
 
@@ -206,10 +202,8 @@ public class TypedCommandRoutingTests
         await using var session = new Session(runner: runner, output: writer);
         session.StartConsumer();
 
-        session.Type("!fail");
-        Assert.True(session.Commit());
+        await CommitBangAndAwaitPresentation(session, runner, "!fail");
 
-        await WaitForChat(session, line => line == "↳ exit 3");
         var text = writer.ToString();
         Assert.DoesNotContain('\e', text);
         Assert.Contains("!fail", text);
@@ -254,7 +248,7 @@ public class TypedCommandRoutingTests
         await runner.SecondStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
         Assert.Equal(["one", "two"], runner.Commands);
-        await WaitForChat(session, line => line == "second");
+        Assert.Contains("second", session.ChatText);
     }
 
     [Fact]
@@ -275,6 +269,27 @@ public class TypedCommandRoutingTests
         Assert.DoesNotContain(session.ChatText, line => line.StartsWith("↳ exit", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task ABangCommitAfterTheLaneGivesUpKeepsTheDraft()
+    {
+        var missing = Path.Combine(Path.GetTempPath(), "sancho-missing-" + Guid.NewGuid());
+        var runner = new FakeLocalCommandRunner();
+        await using var session = new Session(runner: runner, directoryPath: missing);
+        session.StartConsumer();
+
+        // An unresolvable run directory closes the lane; it must not stay open
+        // and silently accept commands it can never run.
+        await session.Consumer;
+
+        session.Type("!echo hi");
+        Assert.True(session.Commit());
+
+        Assert.Equal("!echo hi", session.Display.InputRow.Draft);
+        Assert.False(session.Display.InputRow.Available);
+        Assert.Empty(runner.Commands);
+        Assert.Contains(session.Logger.Entries, entry => entry.Level == LogLevel.Error);
+    }
+
     // ── Helpers ────────────────────────────────────────────────────
 
     private static void AssertPrefixError(Session session, string expected)
@@ -284,16 +299,20 @@ public class TypedCommandRoutingTests
         Assert.Equal(Display.HistoryColor.Dim.Ansi, line.Ansi);
     }
 
-    private static async Task WaitForChat(Session session, Func<string, bool> predicate)
+    /// <summary>
+    /// Commits one <c>!</c> command, then a sentinel. The serial lane starts the
+    /// sentinel only after the first command's presentation has fully returned,
+    /// so awaiting the sentinel is a deterministic handshake with no polling.
+    /// </summary>
+    private static async Task CommitBangAndAwaitPresentation(
+        Session session, FakeLocalCommandRunner runner, string command)
     {
-        for (var attempt = 0; attempt < 500; attempt++)
-        {
-            if (session.ChatText.Any(predicate))
-                return;
-            await Task.Delay(10, TestContext.Current.CancellationToken);
-        }
-
-        Assert.Fail($"Timed out waiting for chat. Seen: {string.Join(" | ", session.ChatText)}");
+        session.Type(command);
+        Assert.True(session.Commit());
+        session.Type("!__sentinel__");
+        Assert.True(session.Commit());
+        await runner.SecondCallStarted.Task.WaitAsync(
+            TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
     }
 
     private static async IAsyncEnumerable<TranscriptionEvent> Scripted(
@@ -323,9 +342,12 @@ public class TypedCommandRoutingTests
             ILocalCommandRunner? runner = null,
             bool withAgent = true,
             RecordingAgent? agent = null,
-            TextWriter? output = null)
+            TextWriter? output = null,
+            string? directoryPath = null)
         {
             var cliArgs = CliArgs.Parse(args ?? []);
+            if (directoryPath is not null)
+                cliArgs = cliArgs with { DirectoryPath = directoryPath };
             Display = new Display(
                 output ?? new StringWriter(),
                 () => (80, 24),

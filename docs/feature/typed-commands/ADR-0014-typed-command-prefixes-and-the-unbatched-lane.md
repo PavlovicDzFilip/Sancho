@@ -77,8 +77,8 @@ internal and unit-tested without starting a host shell.
   single-list send.
 - Local output is capped and off the key loop; a hung command holds the lane
   until shutdown, with no timeout in v1 (recorded risk).
-- The new collaborator touched the 21 existing `Orchestrator` construction
-  sites across 14 test files plus `Program.cs`; every test construction now
+- Every test construction of `Orchestrator` (22 sites across 15 test files)
   goes through `OrchestratorTestSeams.Create`, which supplies a no-op runner
-  for tests that do not care.
+  for tests that do not care; `Program.cs` is the only production construction
+  site.
 - No CLI option, config key or exit code changes.

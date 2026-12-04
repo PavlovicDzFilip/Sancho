@@ -29,8 +29,10 @@ internal sealed class LocalCommand(ILocalCommandRunner runner, Display display)
                 return;
 
             var line = Sanitize(raw);
-            // Count the '\n' that will separate this chat line from the next.
-            var lineBytes = Encoding.UTF8.GetByteCount(line) + 1;
+            // Count the '\n' that separates this line from the previous one; the
+            // first line has no leading separator, so content of exactly
+            // MaxBytes still renders.
+            var lineBytes = Encoding.UTF8.GetByteCount(line) + (lines > 0 ? 1 : 0);
             if (lines >= MaxLines || bytes + lineBytes > MaxBytes)
             {
                 display.History.AppendLine("↳ output truncated", Display.HistoryColor.Dim);

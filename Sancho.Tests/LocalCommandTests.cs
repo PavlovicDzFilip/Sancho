@@ -111,6 +111,21 @@ public class LocalCommandTests
     }
 
     [Fact]
+    public async Task SingleLineOfExactlyTheByteCapStillRenders()
+    {
+        var display = PlainDisplay();
+        // ASCII content: one UTF-8 byte per character.
+        var line = new string('a', LocalCommand.MaxBytes);
+        var runner = new FakeLocalCommandRunner { Lines = [line] };
+
+        await new LocalCommand(runner, display).RunAsync("exact", "/work", TestContext.Current.CancellationToken);
+
+        var lines = Lines(display);
+        Assert.Equal(["!exact", line], lines);
+        Assert.DoesNotContain("↳ output truncated", lines);
+    }
+
+    [Fact]
     public async Task CancellationRendersNothingAfterTheCancelAndNoExitLine()
     {
         var display = PlainDisplay();

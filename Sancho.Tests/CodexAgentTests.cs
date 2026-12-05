@@ -190,6 +190,35 @@ public class CodexAgentTests
         }
         finally { Directory.Delete(root, true); }
     }
+
+    [Fact]
+    public void SessionPreviewIoFailureDoesNotAbortListing()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "sancho-codex-sessions-" + Guid.NewGuid());
+        var sessions = Path.Combine(root, "sessions");
+        Directory.CreateDirectory(sessions);
+        try
+        {
+            var locked = Path.Combine(sessions, "rollout-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.jsonl");
+            var readable = Path.Combine(sessions, "rollout-bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb.jsonl");
+            File.WriteAllText(locked, "{}");
+            File.WriteAllText(readable, "{}");
+
+            var listed = CodexAgentService.ListAllSessions(root, targetDirectory: null, getPreview: file =>
+            {
+                if (file == locked)
+                    throw new IOException("Session is being written.");
+
+                return "Readable session";
+            });
+
+            Assert.Equal(2, listed.Count);
+            Assert.Equal("(no messages)", listed.Single(session => session.Id.StartsWith("aaaaaaaa", StringComparison.Ordinal)).Preview);
+            Assert.Equal("Readable session", listed.Single(session => session.Id.StartsWith("bbbbbbbb", StringComparison.Ordinal)).Preview);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
     [Theory]
     [InlineData("file_change")]
     [InlineData("mcp_tool_call")]

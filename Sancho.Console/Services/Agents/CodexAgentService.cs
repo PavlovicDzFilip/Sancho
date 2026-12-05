@@ -111,7 +111,15 @@ public sealed class CodexAgentService : AgentService
     /// <c>~/.codex/sessions/&lt;year&gt;/&lt;month&gt;/&lt;day&gt;/</c>,
     /// newest first, optionally filtering session metadata by working directory.
     /// </summary>
-    public static IReadOnlyList<AgentService.SessionSummary> ListAllSessions(string sessionRoot, string? targetDirectory = null)
+    public static IReadOnlyList<AgentService.SessionSummary> ListAllSessions(
+        string sessionRoot,
+        string? targetDirectory = null) =>
+        ListAllSessions(sessionRoot, targetDirectory, file => SessionJson.GetSessionPreview(file, SessionJson.Format.Codex));
+
+    internal static IReadOnlyList<AgentService.SessionSummary> ListAllSessions(
+        string sessionRoot,
+        string? targetDirectory,
+        Func<string, string> getPreview)
     {
         var dir = Path.Combine(sessionRoot, "sessions");
         if (!Directory.Exists(dir))
@@ -123,11 +131,21 @@ public sealed class CodexAgentService : AgentService
             {
                 var match = SessionIdPattern.Match(Path.GetFileNameWithoutExtension(file));
                 var id = match.Success ? match.Value : Path.GetFileNameWithoutExtension(file);
+                string preview;
+                try
+                {
+                    preview = getPreview(file);
+                }
+                catch (IOException)
+                {
+                    preview = "(no messages)";
+                }
+
                 return new AgentService.SessionSummary(
                     id,
                     File.GetLastWriteTime(file),
                     null,
-                    SessionJson.GetSessionPreview(file, SessionJson.Format.Codex));
+                    preview);
             })
             .OrderByDescending(s => s.LastActivity)
             .ToList();

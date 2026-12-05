@@ -12,7 +12,7 @@ public class AgentStartPlannerTests
 {
     private static AgentRosterEntry Entry(
         string? backend = null, bool notes = false, string? directory = null)
-        => new("api", directory ?? Directory.GetCurrentDirectory(), backend, notes, false, null);
+        => new("api", directory ?? Directory.GetCurrentDirectory(), backend, notes, false, null, null);
 
     [Fact]
     public void MissingDirectoryBecomesAnErroredRow()

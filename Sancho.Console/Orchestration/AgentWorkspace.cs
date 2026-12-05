@@ -36,6 +36,7 @@ internal sealed class AgentWorkspace : IDisposable
         string directory,
         bool notesMode,
         bool subscribesToOthers,
+        string? thread,
         StreamMute micMute,
         StreamMute othersMute,
         Display display,
@@ -45,10 +46,12 @@ internal sealed class AgentWorkspace : IDisposable
         ILogger<LocalLane> laneLogger)
     {
         Id = descriptor.Id;
+        Name = descriptor.DisplayName;
         Agent = agent;
         Directory = directory;
         NotesMode = notesMode;
         SubscribesToOthers = subscribesToOthers;
+        Thread = thread;
         _display = display;
         _micMonitor = micMonitor;
         _logger = logger;
@@ -59,7 +62,14 @@ internal sealed class AgentWorkspace : IDisposable
         UpdateRow(AgentStatus.Ready);
     }
 
+    /// <summary>The stable routing key: the unique entry name.</summary>
     internal string Id { get; }
+
+    /// <summary>The display name for this agent's pane.</summary>
+    internal string Name { get; }
+
+    /// <summary>The pinned or claimed backend session id; resume-only, never a routing key.</summary>
+    internal string? Thread { get; }
 
     /// <summary>This agent's working directory (session store key and command lane root).</summary>
     internal string Directory { get; }
@@ -87,6 +97,7 @@ internal sealed class AgentWorkspace : IDisposable
 
     /// <summary>Raised on the consumer thread when a turn reaches its terminal event or Ready.</summary>
     internal event Action? TurnEnded;
+    internal event Action? FailedEvent;
 
     // ── Presentation push ─────────────────────────────────────────
 
@@ -168,6 +179,7 @@ internal sealed class AgentWorkspace : IDisposable
         if (IsFailed)
             return;
         IsFailed = true;
+        FailedEvent?.Invoke();
         LocalLane.Dispose();
         Notes.Dispose();
         StopInput(AgentStatus.Error);
@@ -265,7 +277,7 @@ internal sealed class AgentWorkspace : IDisposable
     /// </summary>
     private bool RouteTypedDraft(TypedCommand command) => command switch
     {
-        TypedCommand.Ordinary ordinary => SubmitUtterance(ordinary.Text, fromMic: true),
+        TypedCommand.Ordinary ordinary => SubmitUtterance(ordinary.Text, fromMic: true, isTyped: true),
         // TryWrite is O(1): the key loop never waits for a process. A stopped or
         // completed lane refuses the command so the draft is kept.
         TypedCommand.LocalExecution local => LocalLane.TryPost(local.Command),
@@ -309,7 +321,7 @@ internal sealed class AgentWorkspace : IDisposable
     /// any output. Assumes a non-empty trimmed line. Returns false when delivery
     /// was refused, so the caller can keep the user's text.
     /// </summary>
-    internal bool SubmitUtterance(string text, bool fromMic)
+    internal bool SubmitUtterance(string text, bool fromMic, bool isTyped = false)
     {
         if (SubscribesToOthers)
             text = (fromMic ? "Me: " : "Others: ") + text;
@@ -317,8 +329,19 @@ internal sealed class AgentWorkspace : IDisposable
         if (NotesMode)
             return AppendNote(text);
 
-        if (!InputQueue.Add(text, fromMic))
-            return false;
+        if (isTyped)
+        {
+            if (!InputQueue.AddTyped(text))
+                return false;
+        }
+        else
+        {
+            var enqueue = InputQueue.AddSpeech(text, fromMic);
+            if (enqueue == SpeechEnqueueResult.Refused)
+                return false;
+            if (enqueue == SpeechEnqueueResult.DroppedOldestSpeech)
+                AppendLine("⚠ queue full", Display.HistoryColor.Dim);
+        }
 
         PresentQueuedLine(text, fromMic);
         return true;
@@ -629,14 +652,12 @@ internal sealed class AgentWorkspace : IDisposable
         var micMuted = MicMute.IsMuted;
         var othersMuted = SubscribesToOthers && OthersMute.IsMuted;
 
-        // No "no signal" text: silence shows as a flat meter; clipping
-        // warns once in the history above. While muted the monitor sees no
-        // audio, so its stale state is ignored and the live suffix is
-        // replaced by a persistent muted indicator.
-        if (!micMuted)
+        // The meter is attached before per-agent gates, so it remains live
+        // while this workspace is muted. Clipping still describes the
+        // physical input and warns once per observed episode.
+        if (_micMonitor.IsClipped)
         {
-            var clipped = _micMonitor.IsClipped;
-            if (clipped && !_clipWarned)
+            if (!_clipWarned)
             {
                 // One-time warning per observed clipping episode. The signal
                 // alone cannot identify the microphone or hardware cause.
@@ -645,11 +666,9 @@ internal sealed class AgentWorkspace : IDisposable
                     "⚠ Microphone samples have repeatedly reached full scale (clipping). Lower the input volume or select another microphone.",
                     Display.HistoryColor.Warn);
             }
-            else if (!clipped)
-            {
-                _clipWarned = false;
-            }
         }
+        else
+            _clipWarned = false;
 
         // "me:" in meeting mode matches the hint vocabulary; single-stream
         // mode keeps the long-standing "mic:" label. Each stream renders its
@@ -677,15 +696,16 @@ internal sealed class AgentWorkspace : IDisposable
     private static string MutedStatus(string label) => $"{label}: {MutedIndicator}";
 
     /// <summary>
-    /// One stream's status suffix: its live meter, or a persistent muted
-    /// indicator in its place. The default-colour prefix keeps the label from
-    /// inheriting the connection-state colour in both branches.
+    /// One stream's physical meter plus this workspace's delivery state. The
+    /// default-colour prefix keeps the label from inheriting connection color.
     /// </summary>
     private string StreamStatusSuffix(bool fromMic, bool muted)
     {
         var label = fromMic ? MicLabel : "others";
         var monitor = fromMic ? _micMonitor : OthersMonitor;
-        var body = muted ? MutedStatus(label) : $"{label}: {Orchestrator.LevelMeter(monitor.Level)}";
+        var body = muted
+            ? $"{MutedStatus(label)} {Orchestrator.LevelMeter(monitor.Level)}"
+            : $"{label}: {Orchestrator.LevelMeter(monitor.Level)}";
         return $"{Display.HistoryColor.Default.Ansi}   {body}";
     }
 

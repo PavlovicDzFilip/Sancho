@@ -8,6 +8,44 @@ namespace Sancho.Tests;
 
 public class AgentInputQueueTests
 {
+    [Fact]
+    public void SpeechCapDropsOldestSpeechAndReportsOnlyOnceUntilReady()
+    {
+        var queue = new AgentInputQueue();
+        for (var index = 0; index < AgentInputQueue.SpeechCapacity; index++)
+            Assert.Equal(SpeechEnqueueResult.Accepted, queue.AddSpeech($"speech {index}", fromMic: true));
+
+        Assert.Equal(SpeechEnqueueResult.DroppedOldestSpeech, queue.AddSpeech("speech 100", fromMic: false));
+        Assert.Equal(SpeechEnqueueResult.Accepted, queue.AddSpeech("speech 101", fromMic: true));
+        Assert.Equal("speech 2", queue.Snapshot()[0].Text);
+
+        queue.MarkReady();
+        queue.TrySend(_ => { });
+        Assert.Equal(SpeechEnqueueResult.Accepted, queue.AddSpeech("new episode", fromMic: true));
+    }
+
+    [Fact]
+    public void TypedItemsAreNotDroppedWhenSpeechQueueIsFull()
+    {
+        var queue = new AgentInputQueue();
+        for (var index = 0; index < AgentInputQueue.SpeechCapacity; index++)
+            queue.AddSpeech($"speech {index}", fromMic: true);
+
+        Assert.True(queue.AddTyped("typed"));
+        Assert.Equal(SpeechEnqueueResult.DroppedOldestSpeech, queue.AddSpeech("overflow", fromMic: true));
+        Assert.Contains(queue.Snapshot(), item => item is QueuedItem.Typed { Text: "typed", FromMic: true });
+    }
+
+    [Fact]
+    public void TypedOnlyQueueHasNoSpeechCapacityLimit()
+    {
+        var queue = new AgentInputQueue();
+        for (var index = 0; index < AgentInputQueue.SpeechCapacity + 1; index++)
+            Assert.True(queue.AddTyped($"typed {index}"));
+
+        Assert.Equal(AgentInputQueue.SpeechCapacity + 1, queue.Snapshot().Length);
+    }
+
     [Theory]
     [InlineData("claude")]
     [InlineData("codex")]

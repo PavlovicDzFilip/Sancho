@@ -70,4 +70,71 @@ public class AgentPaneDisplayTests
         Assert.Equal("second", display.SelectedAgentId);
         Assert.Contains(display.LastFrame, row => row.Contains("hidden until selected"));
     }
+
+    [Fact]
+    public void DraftIsRetainedIndependentlyForEachAgent()
+    {
+        using var display = new Display(
+            [new AgentDescriptor("first", 1, "first"), new AgentDescriptor("second", 2, "second")],
+            new StringWriter(), () => (80, 24), OutputMode.Plain, () => false, showRoster: true);
+
+        display.InputRow.Append('a');
+        display.SelectAgent("second");
+        Assert.Equal("", display.InputRow.Draft);
+        display.InputRow.Append('b');
+
+        display.SelectAgent("first");
+        Assert.Equal("a", display.InputRow.Draft);
+        display.SelectAgent("second");
+        Assert.Equal("b", display.InputRow.Draft);
+    }
+
+    [Fact]
+    public void NonSelectedPaneFoldsOnlyWhenSelected()
+    {
+        using var display = new Display(
+            [new AgentDescriptor("first", 1, "first"), new AgentDescriptor("second", 2, "second")],
+            new StringWriter(), () => (80, 24), OutputMode.Interactive, () => true, showRoster: true);
+        display.Start(Help);
+        display.SelectAgent("second");
+
+        for (var index = 0; index < 20; index++)
+            display.AppendLine("first", $"first-{index}");
+
+        Assert.Equal(0, display.ChatLinesFolded);
+        display.SelectAgent("first");
+        Assert.Equal(20, display.ChatLinesFolded);
+        Assert.Contains(display.LastFrame, row => row.Contains("first-19"));
+    }
+
+    [Fact]
+    public void ChatFollowAndScrollPositionBelongToEachPane()
+    {
+        using var display = new Display(
+            [new AgentDescriptor("first", 1, "first"), new AgentDescriptor("second", 2, "second")],
+            new StringWriter(), () => (80, 24), OutputMode.Interactive, () => true, showRoster: true);
+        display.Start(Help);
+        for (var index = 0; index < 60; index++)
+            display.AppendLine("first", $"first-{index}");
+        display.Scroll(
+            Sancho.Console.Input.ScrollTarget.Chat,
+            Sancho.Console.Input.ScrollUnit.Page,
+            ScrollDirection.Older);
+        var firstOffset = display.ChatViewport.ScrollFromBottom;
+        Assert.True(firstOffset > 0);
+
+        display.SelectAgent("second");
+        for (var index = 0; index < 60; index++)
+            display.AppendLine("second", $"second-{index}");
+        display.Scroll(
+            Sancho.Console.Input.ScrollTarget.Chat,
+            Sancho.Console.Input.ScrollUnit.Page,
+            ScrollDirection.Older);
+        var secondOffset = display.ChatViewport.ScrollFromBottom;
+
+        display.SelectAgent("first");
+        Assert.Equal(firstOffset, display.ChatViewport.ScrollFromBottom);
+        display.SelectAgent("second");
+        Assert.Equal(secondOffset, display.ChatViewport.ScrollFromBottom);
+    }
 }

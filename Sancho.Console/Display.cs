@@ -45,6 +45,8 @@ public sealed class Display : IDisposable
     private bool _alternateScreen;
     private bool _cursorHidden;
     private bool _disposed;
+    private readonly ScrollViewport _agentsViewport = new();
+    private readonly ScrollViewport _helpViewport = new();
     private int _lastWidth = -1;
     private int _lastHeight = -1;
     private string[]? _lastFrame;
@@ -229,8 +231,7 @@ public sealed class Display : IDisposable
         {
             var statusChanged = pane.RowState.Status != state.Status;
             pane.RowState = state;
-            // P1 renders only the status glyph; mute indicators arrive in P3.
-            if (_showRoster && statusChanged)
+            if (_showRoster)
                 RepaintLocked();
         }
     }
@@ -251,6 +252,28 @@ public sealed class Display : IDisposable
     /// <summary>Moves the selection one row older; clamps at the start.</summary>
     internal void SelectPreviousAgent() => SelectRelative(-1);
 
+    internal void ScrollFocusedPanel(ScrollUnit unit, ScrollDirection direction)
+    {
+        lock (_renderLock)
+        {
+#pragma warning disable CS8524
+            var viewport = Focus switch
+            {
+                FocusPanel.Agents => _agentsViewport,
+                FocusPanel.Help => _helpViewport,
+                FocusPanel.Normal => null,
+            };
+#pragma warning restore CS8524
+            if (viewport is null)
+                return;
+            if (unit == ScrollUnit.Line)
+                viewport.ScrollLine(direction);
+            else
+                viewport.ScrollPage(direction);
+            RepaintLocked();
+        }
+    }
+
     private void SelectRelative(int delta)
     {
         lock (_renderLock)
@@ -261,6 +284,8 @@ public sealed class Display : IDisposable
                 return;
 
             _selectedPane = _panes[next];
+            if (_showRoster)
+                _agentsViewport.Reveal(next * 2);
             RepaintLocked();
         }
     }
@@ -455,19 +480,19 @@ public sealed class Display : IDisposable
             pane.InputRow.Draft,
             pane.InputRow.Available,
             Roster: BuildRosterLinesLocked(),
-            Focus: Focus);
+            Focus: Focus,
+            AgentsViewport: _agentsViewport,
+            HelpViewport: _helpViewport);
 
     /// <summary>
-    /// One line per agent: selection marker, number, display name and status
-    /// glyph. The view folds it to the panel width; the display owns marker and
-    /// glyph composition from the descriptor and row state.
+    /// Two lines per agent: identity/status, then independent mic/Others gates.
     /// </summary>
     private IReadOnlyList<StyledLine> BuildRosterLinesLocked()
     {
         if (!_showRoster)
             return [];
 
-        return _panes.Select(pane =>
+        return _panes.SelectMany(pane =>
         {
             var marker = ReferenceEquals(pane, _selectedPane) ? "▸" : " ";
             // CS8524 only guards unnamed enum values; every named case stays
@@ -481,7 +506,29 @@ public sealed class Display : IDisposable
                 AgentStatus.Stopped => "■",
             };
 #pragma warning restore CS8524
-            return new StyledLine($"{marker}{pane.Number} {pane.DisplayName} {glyph}");
+            var mic = pane.RowState.MicMuted ? "🔇" : "🎤";
+#pragma warning disable CS8524
+            var others = pane.RowState.Others switch
+            {
+                OthersSubscription.NotSubscribed => "–",
+                OthersSubscription.Live => "🔊",
+                OthersSubscription.Muted => "🔇",
+            };
+#pragma warning restore CS8524
+#pragma warning disable CS8524
+            var statusWord = pane.RowState.Status switch
+            {
+                AgentStatus.Ready => "Ready",
+                AgentStatus.Working => "Working",
+                AgentStatus.Error => "Error",
+                AgentStatus.Stopped => "Stopped",
+            };
+#pragma warning restore CS8524
+            return new[]
+            {
+                new StyledLine($"{marker}{pane.Number} {pane.DisplayName} {glyph}"),
+                new StyledLine($" {mic} {others} {statusWord}", "\e[2m"),
+            };
         }).ToArray();
     }
 
@@ -602,7 +649,11 @@ public sealed class Display : IDisposable
                 }
 
                 if (_display.IsPlain)
-                    _display._plain.Line(styled.Text);
+                    _display._plain.Line(
+                        _pane.Id,
+                        _pane.DisplayName,
+                        styled.Text,
+                        labelAgents: _display._showRoster && _display._panes.Count > 1);
                 else if (_display.IsSelected(_pane))
                     _display.RepaintLocked();
             }
@@ -675,7 +726,11 @@ public sealed class Display : IDisposable
                 _pane.StatusColor = color;
 
                 if (_display.IsPlain)
-                    _display._plain.Status(plainText);
+                    _display._plain.Status(
+                        _pane.Id,
+                        _pane.DisplayName,
+                        plainText,
+                        labelAgents: _display._showRoster && _display._panes.Count > 1);
                 else if (_display.IsSelected(_pane))
                     _display.RepaintLocked();
             }

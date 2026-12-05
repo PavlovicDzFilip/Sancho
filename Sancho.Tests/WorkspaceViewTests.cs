@@ -37,7 +37,9 @@ public class WorkspaceViewTests
         string draft = "",
         bool inputAvailable = true,
         IReadOnlyList<StyledLine>? roster = null,
-        FocusPanel focus = FocusPanel.Normal)
+        FocusPanel focus = FocusPanel.Normal,
+        ScrollViewport? agentsViewport = null,
+        ScrollViewport? helpViewport = null)
         => new(
             chat ?? [],
             queue ?? [],
@@ -56,7 +58,9 @@ public class WorkspaceViewTests
             Draft: draft,
             InputAvailable: inputAvailable,
             Roster: roster,
-            Focus: focus);
+            Focus: focus,
+            AgentsViewport: agentsViewport,
+            HelpViewport: helpViewport);
 
     private static Style Style(string sgr)
         => StyledText.Parse($"\e[{sgr}mX")[0].Style;
@@ -109,6 +113,83 @@ public class WorkspaceViewTests
         var sidebarWidth = Width / 4;
         Assert.True(IsTopLeft(rows[0][0]));
         Assert.True(IsTopLeft(rows[0][sidebarWidth]), rows[0]);
+    }
+
+    [Fact]
+    public void RosterSplitsAgents16Help8WithFourteenAndSixContentRows()
+    {
+        var roster = Enumerable.Range(1, 8)
+            .SelectMany(i => new[]
+            {
+                new StyledLine($"▸{i} agent-{i} ●"),
+                new StyledLine(" 🎤 🔊", "\e[2m"),
+            }).ToArray();
+        var state = State(roster: roster, help: Enumerable.Range(1, 10).Select(i => $"help-{i}").ToArray());
+
+        var rows = Render(state);
+
+        Assert.Equal(Height, rows.Count);
+        Assert.Contains(rows.Take(16), row => row.Contains("Agents"));
+        Assert.Contains(rows.Skip(16), row => row.Contains("Help"));
+        Assert.Contains(rows.Take(16), row => row.Contains("agent-1"));
+        Assert.Contains(rows.Skip(16), row => row.Contains("help-1"));
+        Assert.DoesNotContain(rows.Take(16), row => row.Contains("agent-8"));
+        Assert.DoesNotContain(rows.Skip(16), row => row.Contains("help-1 "));
+        Assert.Contains(rows.Skip(16), row => row.Contains("help-10"));
+    }
+
+    [Fact]
+    public void NoRosterKeepsFullHeightHelpAt80x24()
+    {
+        var rows = Render(State(help: ["Sancho", "line-2", "line-3"]));
+
+        Assert.Equal(Height, rows.Count);
+        Assert.Contains(rows, row => row.Contains("Sancho"));
+        Assert.DoesNotContain(rows, row => row.Contains("Agents"));
+    }
+
+    [Fact]
+    public void FocusedAgentsPanelKeepsSelectedMarkerVisible()
+    {
+        var rows = Render(State(
+            roster: [new StyledLine("▸1 api ●"), new StyledLine(" 🎤 –")],
+            focus: FocusPanel.Agents));
+
+        Assert.Contains(rows.Take(16), row => row.Contains("▸1 api"));
+        Assert.Contains(rows.Take(16), row => row.Contains("🎤"));
+    }
+
+    [Fact]
+    public void RosterAt80x23ShowsResizeNotice()
+    {
+        var rows = Render(State(roster: [new StyledLine("▸1 api ●")]), height: 23);
+
+        Assert.Contains(rows, row => row.Contains("Terminal too small"));
+    }
+
+    [Fact]
+    public void BothRosterPanelsScrollIndependently()
+    {
+        var agents = Enumerable.Range(1, 16)
+            .SelectMany(i => new[]
+            {
+                new StyledLine($"{i} agent-{i} ●"),
+                new StyledLine(" 🎤 –"),
+            }).ToArray();
+        var help = Enumerable.Range(1, 30).Select(i => $"help-{i}").ToArray();
+        var agentsViewport = new ScrollViewport();
+        var helpViewport = new ScrollViewport();
+        var state = State(
+            roster: agents,
+            help: help,
+            agentsViewport: agentsViewport,
+            helpViewport: helpViewport);
+        var before = Render(state);
+        helpViewport.ScrollPage(ScrollDirection.Older);
+        var after = Render(state);
+
+        Assert.Equal(before.Take(16), after.Take(16));
+        Assert.NotEqual(before.Skip(16), after.Skip(16));
     }
 
     [Fact]
@@ -218,36 +299,43 @@ public class WorkspaceViewTests
     }
 
     [Fact]
-    public void RosterRendersOneLinePerAgentAboveHelpAt80x24()
+    public void RosterRendersTwoLinesPerAgentInAgentsPanelAndHelpBelow()
     {
         var rows = Render(State(
             help: ["Sancho", "Ctrl+C: interrupt/quit"],
             roster:
             [
                 new StyledLine("▸1 api ●"),
+                new StyledLine(" 🎤 –"),
                 new StyledLine(" 2 web …"),
+                new StyledLine(" 🔇 🔊"),
             ]));
 
         Assert.Equal(Height, rows.Count);
         Assert.DoesNotContain(rows, row => row.Contains("Terminal too small"));
-        Assert.Contains(rows, row => row.Contains("▸1 api ●"));
-        Assert.Contains(rows, row => row.Contains(" 2 web …"));
-        Assert.Contains(rows, row => row.Contains("Ctrl+C"));
+        Assert.Contains(rows.Take(16), row => row.Contains("▸1 api ●"));
+        Assert.Contains(rows.Take(16), row => row.Contains("🎤"));
+        Assert.Contains(rows.Skip(16), row => row.Contains("Help"));
+        Assert.Contains(rows.Skip(16), row => row.Contains("Ctrl+C"));
     }
 
     [Fact]
     public void RosterOverflowAt80x24CapsInsteadOfShowingTooSmall()
     {
         var roster = Enumerable.Range(1, 40)
-            .Select(index => new StyledLine($"{index} agent-{index} ●"))
+            .SelectMany(index => new[]
+            {
+                new StyledLine($"{index} agent-{index} ●"),
+                new StyledLine(" 🎤 –"),
+            })
             .ToArray();
 
         var rows = Render(State(roster: roster));
 
         Assert.Equal(Height, rows.Count);
         Assert.DoesNotContain(rows, row => row.Contains("Terminal too small"));
-        Assert.Contains(rows, row => row.Contains("agent-1"));
-        Assert.Contains(rows, row => row.Contains("…"));
+        Assert.Contains(rows.Take(16), row => row.Contains("agent-40"));
+        Assert.Contains(rows.Take(16), row => row.Contains("🎤"));
     }
 
     [Fact]
@@ -258,9 +346,9 @@ public class WorkspaceViewTests
             roster: [new StyledLine("▸1 api ●"), new StyledLine(" 2 web …")],
             focus: FocusPanel.Agents));
 
-        Assert.Contains(rows, row => row.Contains("▸1 api ●"));
-        Assert.Contains(rows, row => row.Contains(" 2 web …"));
-        Assert.DoesNotContain(rows, row => row.Contains("Ctrl+C"));
+        Assert.Contains(rows.Take(16), row => row.Contains("▸1 api ●"));
+        Assert.Contains(rows.Skip(16), row => row.Contains("Help"));
+        Assert.Contains(rows.Skip(16), row => row.Contains("Ctrl+C"));
     }
 
     [Fact]

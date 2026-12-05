@@ -57,6 +57,43 @@ public class WorkspaceRosterTests
     }
 
     [Fact]
+    public void TwoWorkspacesSharingADirectoryRemainDistinctById()
+    {
+        var shared = Path.Combine(Path.GetTempPath(), "sancho-shared-" + Guid.NewGuid());
+        Directory.CreateDirectory(shared);
+        try
+        {
+            var descriptors = new[]
+            {
+                new AgentDescriptor("one", 1, "one"),
+                new AgentDescriptor("two", 2, "two"),
+            };
+            var display = new Display(
+                descriptors, new StringWriter(), () => (80, 24), OutputMode.Plain, () => false);
+            var factory = new DelegatingLoggerFactory(NullLogger<Orchestrator>.Instance);
+            var one = OrchestratorTestSeams.CreateWorkspace(
+                CliArgs.Parse([]), null, display, new AudioLevelMonitor(), null, factory,
+                directory: shared, id: "one", number: 1, displayName: "one", thread: "s1");
+            var two = OrchestratorTestSeams.CreateWorkspace(
+                CliArgs.Parse([]), null, display, new AudioLevelMonitor(), null, factory,
+                directory: shared, id: "two", number: 2, displayName: "two", thread: null);
+            var roster = new WorkspaceRoster([one, two]);
+
+            Assert.Equal(shared, one.Directory);
+            Assert.Equal(shared, two.Directory);
+            Assert.Equal("s1", one.Thread);
+            Assert.Null(two.Thread);
+            Assert.Same(one, roster.ById("one"));
+            Assert.Same(two, roster.ById("two"));
+            Assert.Equal(2, roster.All.Count);
+        }
+        finally
+        {
+            Directory.Delete(shared, true);
+        }
+    }
+
+    [Fact]
     public void DuplicateIdsAreRejected()
     {
         var (_, workspaces) = Build("api", "web");

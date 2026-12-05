@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Diagnostics;
 using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
 using SherpaOnnx;
@@ -35,6 +36,12 @@ public sealed class LocalTranscriptionService(
     // The recognizer is not thread-safe and decode is CPU-bound, so meeting
     // mode's two streams serialize their decodes on this lock.
     private readonly object _decodeLock = new();
+    private IReadOnlyDictionary<(string AgentId, bool FromMic), TranscriptionStreamMetrics> _lastStreamMetrics
+        = new Dictionary<(string AgentId, bool FromMic), TranscriptionStreamMetrics>();
+
+    /// <summary>Decode and input counters for the most recently started multi-stream run.</summary>
+    internal IReadOnlyDictionary<(string AgentId, bool FromMic), TranscriptionStreamMetrics> StreamMetrics
+        => _lastStreamMetrics;
 
     /// <summary>How much pre-speech audio the pending buffer keeps while nothing has been said.</summary>
     private const int SilencePreRollSamples = CaptureSampleRate * 2;
@@ -57,44 +64,55 @@ public sealed class LocalTranscriptionService(
         IAsyncEnumerable<byte[]> audioInput,
         [EnumeratorCancellation] CancellationToken ct = default)
     {
-        var events = Channel.CreateUnbounded<TranscriptionEvent>(
-            new UnboundedChannelOptions { SingleWriter = true, SingleReader = true });
-
-        var producer = ProduceAsync(audioInput, events.Writer, ct);
-
-        try
-        {
-            // Read without the token: the producer ends the stream by
-            // completing the channel once it has handled cancellation itself.
-            // (C# forbids yield return inside a try with a catch clause, so an
-            // OCE must not originate on this side of the channel.)
-            await foreach (var evt in events.Reader.ReadAllAsync())
-                yield return evt;
-        }
-        finally
-        {
-            // Re-surface producer failures once the channel has drained —
-            // the producer completes the channel in its own finally block.
-            await producer;
-        }
+        await foreach (var evt in WithoutAgentIds(
+                           TranscribeStreamsAsync([("single", true, audioInput)], ct: ct), ct))
+            yield return evt;
     }
 
-    /// <summary>
-    /// Meeting mode: two independent whisper streams — the microphone and the
-    /// system output (other participants) — sharing one recognizer.
-    /// <see cref="TranscriptionEvent.Completed"/> events are tagged with
-    /// <c>FromMic</c> so the caller can label the lines.
-    /// </summary>
+    /// <summary>Transcribes the microphone and system output through the shared recognizer.</summary>
     public async IAsyncEnumerable<TranscriptionEvent> TranscribeMeetingAsync(
         IAsyncEnumerable<byte[]> micInput,
         IAsyncEnumerable<byte[]> loopbackInput,
         [EnumeratorCancellation] CancellationToken ct = default)
     {
+        await foreach (var evt in WithoutAgentIds(
+                           TranscribeStreamsAsync(
+                               [("mic", true, micInput), ("others", false, loopbackInput)], ct: ct), ct))
+            yield return evt;
+    }
+
+    private static async IAsyncEnumerable<TranscriptionEvent> WithoutAgentIds(
+        IAsyncEnumerable<TranscriptionEvent> events,
+        [EnumeratorCancellation] CancellationToken ct)
+    {
+        await foreach (var evt in events.WithCancellation(ct))
+        {
+            yield return evt switch
+            {
+                TranscriptionEvent.Completed completed => completed with { AgentId = null },
+                TranscriptionEvent.SpeechDetected detected => detected with { AgentId = null },
+                TranscriptionEvent.Decoding decoding => decoding with { AgentId = null },
+                TranscriptionEvent.CandidateDropped dropped => dropped with { AgentId = null },
+                TranscriptionEvent.Connected connected => connected,
+                TranscriptionEvent.Reconnecting reconnecting => reconnecting,
+                TranscriptionEvent.Failed failed => failed,
+                TranscriptionEvent.Delta delta => delta,
+                _ => throw new UnreachableException($"Unknown transcription event: {evt.GetType().Name}"),
+            };
+        }
+    }
+    /// <summary>Transcribes independent per-agent streams through one shared recognizer.</summary>
+    internal async IAsyncEnumerable<TranscriptionEvent> TranscribeStreamsAsync(
+        IReadOnlyList<(string AgentId, bool FromMic, IAsyncEnumerable<byte[]> Audio)> streams,
+        IReadOnlyDictionary<(string AgentId, bool FromMic), TranscriptionStreamMetrics>? metrics = null,
+        [EnumeratorCancellation] CancellationToken ct = default)
+    {
+        metrics ??= streams.ToDictionary(
+            stream => (stream.AgentId, stream.FromMic), _ => new TranscriptionStreamMetrics());
+        _lastStreamMetrics = metrics;
         var events = Channel.CreateUnbounded<TranscriptionEvent>(
             new UnboundedChannelOptions { SingleWriter = false, SingleReader = true });
-
-        var producer = ProduceMeetingAsync(micInput, loopbackInput, events.Writer, ct);
-
+        var producer = ProduceStreamsAsync(streams, events.Writer, metrics, ct);
         try
         {
             await foreach (var evt in events.Reader.ReadAllAsync())
@@ -106,52 +124,10 @@ public sealed class LocalTranscriptionService(
         }
     }
 
-    /// <summary>Runs the single-stream recognizer and writes its events into the channel.</summary>
-    private async Task ProduceAsync(
-        IAsyncEnumerable<byte[]> audioInput,
+    private async Task ProduceStreamsAsync(
+        IReadOnlyList<(string AgentId, bool FromMic, IAsyncEnumerable<byte[]> Audio)> streams,
         ChannelWriter<TranscriptionEvent> events,
-        CancellationToken ct)
-    {
-        try
-        {
-            // Program.cs downloads the model at startup; this is the fast-path
-            // re-check (and the fallback download if the files vanished mid-run).
-            // Failures become a Failed event instead of an exception so the UI
-            // shows a clear message.
-            var modelDir = await models.EnsureDownloadedAsync(ct);
-            if (modelDir is null)
-            {
-                events.TryWrite(new TranscriptionEvent.Failed(
-                    "Could not download the speech model — check your connection and restart Sancho."));
-                return;
-            }
-
-            using var recognizer = CreateRecognizer(modelDir);
-            events.TryWrite(new TranscriptionEvent.Connected());
-            await RunStreamAsync(audioInput, modelDir, recognizer, events, ct, isMic: true);
-        }
-        catch (OperationCanceledException)
-        {
-            // Ctrl+C — stop without waiting for the engine to settle.
-        }
-        catch (Exception ex) when (ex is IOException or InvalidOperationException
-                                       or DllNotFoundException or BadImageFormatException)
-        {
-            logger.LogError("Local transcription stopped: {Message}", ex.Message);
-            events.TryWrite(new TranscriptionEvent.Failed(
-                $"Local transcription stopped: {ex.Message}"));
-        }
-        finally
-        {
-            events.TryComplete();
-        }
-    }
-
-    /// <summary>Runs the two meeting streams and writes their events into the channel.</summary>
-    private async Task ProduceMeetingAsync(
-        IAsyncEnumerable<byte[]> micInput,
-        IAsyncEnumerable<byte[]> loopbackInput,
-        ChannelWriter<TranscriptionEvent> events,
+        IReadOnlyDictionary<(string AgentId, bool FromMic), TranscriptionStreamMetrics>? metrics,
         CancellationToken ct)
     {
         try
@@ -166,11 +142,10 @@ public sealed class LocalTranscriptionService(
 
             using var recognizer = CreateRecognizer(modelDir);
             events.TryWrite(new TranscriptionEvent.Connected());
-
-            // Two streams, one recognizer: decodes serialize on _decodeLock.
-            await Task.WhenAll(
-                RunStreamAsync(micInput, modelDir, recognizer, events, ct, isMic: true),
-                RunStreamAsync(loopbackInput, modelDir, recognizer, events, ct, isMic: false));
+            await Task.WhenAll(streams.Select(stream => RunStreamAsync(
+                stream.Audio, modelDir, recognizer, events, ct, stream.FromMic, stream.AgentId,
+                metrics is not null && metrics.TryGetValue((stream.AgentId, stream.FromMic), out var counters)
+                    ? counters : null)));
         }
         catch (OperationCanceledException)
         {
@@ -179,8 +154,7 @@ public sealed class LocalTranscriptionService(
                                        or DllNotFoundException or BadImageFormatException)
         {
             logger.LogError("Local transcription stopped: {Message}", ex.Message);
-            events.TryWrite(new TranscriptionEvent.Failed(
-                $"Local transcription stopped: {ex.Message}"));
+            events.TryWrite(new TranscriptionEvent.Failed($"Local transcription stopped: {ex.Message}"));
         }
         finally
         {
@@ -188,18 +162,15 @@ public sealed class LocalTranscriptionService(
         }
     }
 
-    /// <summary>
-    /// Runs one transcription stream: its own silero VAD and pending buffer,
-    /// sharing <paramref name="recognizer"/> with any sibling stream. Swallows
-    /// cancellation so the producer task completes normally.
-    /// </summary>
     private async Task RunStreamAsync(
         IAsyncEnumerable<byte[]> audioInput,
         string modelDir,
         OfflineRecognizer recognizer,
         ChannelWriter<TranscriptionEvent> events,
         CancellationToken ct,
-        bool isMic)
+        bool isMic,
+        string? agentId = null,
+        TranscriptionStreamMetrics? metrics = null)
     {
         try
         {
@@ -214,8 +185,9 @@ public sealed class LocalTranscriptionService(
             var vadBatch = new List<float>();
             var hadSpeech = false;
 
-            await foreach (var chunk in audioInput.WithCancellation(ct))
+            await ConsumeStreamAsync(audioInput, ct, chunk =>
             {
+                metrics?.ChunkReceived();
                 var samples = ToSamples(chunk);
                 pending.AddRange(samples);
                 if (!hadSpeech && pending.Count > SilencePreRollSamples)
@@ -233,22 +205,36 @@ public sealed class LocalTranscriptionService(
                     if (vad.IsSpeechDetected() && !hadSpeech)
                     {
                         hadSpeech = true;
-                        events.TryWrite(new TranscriptionEvent.SpeechDetected(isMic));
+                        events.TryWrite(new TranscriptionEvent.SpeechDetected(isMic, agentId));
                     }
 
-                    DecodeReadySegments(vad, recognizer, pending, events, ref hadSpeech, isMic);
+                    DecodeReadySegments(vad, recognizer, pending, events, ref hadSpeech, isMic, agentId, metrics);
                 }
-            }
+            }, () =>
+            {
+                vad.Flush();
+                DecodeReadySegments(vad, recognizer, pending, events, ref hadSpeech, isMic, agentId, metrics);
+            });
 
             // The channel completed without cancellation — force out the final
             // utterance so its text still reaches Claude on graceful shutdown.
-            vad.Flush();
-            DecodeReadySegments(vad, recognizer, pending, events, ref hadSpeech, isMic);
         }
         catch (OperationCanceledException)
         {
             // Ctrl+C — stop without waiting for the engine to settle.
         }
+    }
+
+    /// <summary>Calls the finalizer only after graceful stream completion.</summary>
+    internal static async Task ConsumeStreamAsync(
+        IAsyncEnumerable<byte[]> audio,
+        CancellationToken ct,
+        Action<byte[]> acceptChunk,
+        Action complete)
+    {
+        await foreach (var chunk in audio.WithCancellation(ct))
+            acceptChunk(chunk);
+        complete();
     }
 
     /// <summary>
@@ -263,7 +249,9 @@ public sealed class LocalTranscriptionService(
         List<float> pending,
         ChannelWriter<TranscriptionEvent> events,
         ref bool hadSpeech,
-        bool isMic)
+        bool isMic,
+        string? agentId = null,
+        TranscriptionStreamMetrics? metrics = null)
     {
         while (!vad.IsEmpty())
         {
@@ -272,13 +260,18 @@ public sealed class LocalTranscriptionService(
             if (segment.Samples.Length < VadSampleRate / 2 || !hadSpeech)
                 continue; // shorter than 500 ms of speech: noise, not an utterance
 
-            events.TryWrite(new TranscriptionEvent.Decoding(isMic));
+            events.TryWrite(new TranscriptionEvent.Decoding(isMic, agentId));
 
             string transcript;
             float[] decodedAudio;
+            metrics?.DecodeStarted();
+            var waitStart = Stopwatch.GetTimestamp();
             lock (_decodeLock)
             {
+                metrics?.LockAcquired(Stopwatch.GetElapsedTime(waitStart));
+                var decodeStart = Stopwatch.GetTimestamp();
                 (transcript, decodedAudio) = Decode(recognizer, pending);
+                metrics?.DecodeCompleted(Stopwatch.GetElapsedTime(decodeStart));
             }
 
             pending.Clear();
@@ -289,7 +282,7 @@ public sealed class LocalTranscriptionService(
             // Dispatch lives on the candidate: a new outcome cannot compile
             // without implementing ToTerminalEvent.
             events.TryWrite(
-                DecideCandidate(transcript, decodedAudio).ToTerminalEvent(logger, isMic));
+                DecideCandidate(transcript, decodedAudio).ToTerminalEvent(logger, isMic, agentId));
         }
     }
 
@@ -299,23 +292,23 @@ public sealed class LocalTranscriptionService(
         private TranscriptCandidate() { }
 
         /// <summary>Converts this outcome into the terminal transcription event.</summary>
-        internal abstract TranscriptionEvent ToTerminalEvent(ILogger logger, bool isMic);
+        internal abstract TranscriptionEvent ToTerminalEvent(ILogger logger, bool isMic, string? agentId = null);
 
         /// <summary>A transcript to emit; <see cref="Text"/> is trimmed.</summary>
         internal sealed record Accepted(string Text) : TranscriptCandidate
         {
-            internal override TranscriptionEvent ToTerminalEvent(ILogger logger, bool isMic)
-                => new TranscriptionEvent.Completed(Text, isMic);
+            internal override TranscriptionEvent ToTerminalEvent(ILogger logger, bool isMic, string? agentId = null)
+                => new TranscriptionEvent.Completed(Text, isMic, agentId);
         }
 
         /// <summary>A transcript to drop; <see cref="Text"/> is trimmed.</summary>
         internal sealed record Rejected(string Text, CandidateRejection Reason) : TranscriptCandidate
         {
-            internal override TranscriptionEvent ToTerminalEvent(ILogger logger, bool isMic)
+            internal override TranscriptionEvent ToTerminalEvent(ILogger logger, bool isMic, string? agentId = null)
             {
                 logger.LogDebug(
                     "Dropped transcript candidate ({Reason}): {Text}", Reason, Text);
-                return new TranscriptionEvent.CandidateDropped(isMic);
+                return new TranscriptionEvent.CandidateDropped(isMic, agentId);
             }
         }
 

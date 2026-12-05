@@ -94,7 +94,7 @@ public sealed class Orchestrator
     }
 
     /// <summary>True when <c>--meeting</c> was passed: mic + system output.</summary>
-    private bool MeetingMode => _cliArgs.Meeting;
+    private bool MeetingMode => _workspaces.Any(workspace => workspace.SubscribesToOthers);
 
     /// <summary>The selected workspace, or the first entry if the id is unknown.</summary>
     internal AgentWorkspace SelectedWorkspace => WorkspaceFor(_display.SelectedAgentId);
@@ -128,13 +128,13 @@ public sealed class Orchestrator
     /// </summary>
     internal (IAudioSource Mic, IAudioSource? Others) CreateAudioSources()
     {
-        var mic = _audioSourceFactory.Create(MicMute);
+        var mic = _audioSourceFactory.CreateCapture();
         if (!MeetingMode)
             return (mic, null);
 
         try
         {
-            return (mic, _audioSourceFactory.CreateLoopback(OthersMute));
+            return (mic, _audioSourceFactory.CreateLoopbackCapture());
         }
         catch
         {
@@ -222,21 +222,57 @@ public sealed class Orchestrator
                 Display.HistoryColor.Warn);
         }
 
+        // Capture runs once per physical source. Fan-out applies the individual
+        // workspace gates after metering, so a mute never hides the live meter.
+        var micFanOut = new StreamFanOut();
+        var othersFanOut = new StreamFanOut();
+        var streams = new List<(string AgentId, bool FromMic, IAsyncEnumerable<byte[]> Audio)>();
+        var streamMetrics = new Dictionary<(string AgentId, bool FromMic), TranscriptionStreamMetrics>();
+        foreach (var workspace in active)
+        {
+            var micMetrics = new TranscriptionStreamMetrics();
+            streamMetrics.Add((workspace.Id, true), micMetrics);
+            var micBuffer = new AgentStreamBuffer(
+                BufferedAudioSeconds * 1000 / AudioChunkMilliseconds, micMetrics);
+            AgentStreamBuffer? othersBuffer = null;
+            micFanOut.Subscribe(workspace.Id, new GatedAudioWriter(micBuffer.Writer, workspace.MicMute));
+            streams.Add((workspace.Id, true, micBuffer.ReadAllAsync()));
+
+            if (workspace.SubscribesToOthers && loopback is not null)
+            {
+                var othersMetrics = new TranscriptionStreamMetrics();
+                streamMetrics.Add((workspace.Id, false), othersMetrics);
+                othersBuffer = new AgentStreamBuffer(
+                    BufferedAudioSeconds * 1000 / AudioChunkMilliseconds, othersMetrics);
+                othersFanOut.Subscribe(workspace.Id, new GatedAudioWriter(othersBuffer.Writer, workspace.OthersMute));
+                streams.Add((workspace.Id, false, othersBuffer.ReadAllAsync()));
+            }
+            workspace.FailedEvent += () =>
+            {
+                micFanOut.Unsubscribe(workspace.Id);
+                othersFanOut.Unsubscribe(workspace.Id);
+                micBuffer.Abort();
+                othersBuffer?.Abort();
+            };
+        }
+
         // Finish setup before starting either capture. Missing loopback support
-        // must not leave an already-running microphone. The factory wraps each
-        // source in its stream's mute decorator; metering stays at the publish
-        // boundary, so each meter sees its gated stream.
+        // must not leave an already-running microphone.
         var captureTask = audioSource.CaptureAsync(
             new LevelTrackedWriter(channel.Writer, _micMonitor), captureCts.Token);
         var loopbackTask = loopback is null
             ? null
             : loopback.CaptureAsync(
-                new LevelTrackedWriter(loopbackChannel!.Writer, _roster.First.OthersMonitor), captureCts.Token);
+                new MultiLevelTrackedWriter(loopbackChannel!.Writer, _roster.All.Select(workspace => workspace.OthersMonitor)), captureCts.Token);
+
+        var micFanOutTask = PumpFanOutAsync(channel.Reader, micFanOut, captureCts.Token);
+        var othersFanOutTask = loopbackChannel is null
+            ? null
+            : PumpFanOutAsync(loopbackChannel.Reader, othersFanOut, captureCts.Token);
 
         // Each backend gets its own linked lifetime, so one failure tears down
         // only that workspace's queue/input while the process and every other
-        // agent keep running. P1 has no audio fan-out: the one capture stream
-        // is routed to whichever workspace is selected.
+        // agent keep running.
         var agentRuns = new List<(CancellationTokenSource Lifetime, Task Task)>();
         foreach (var workspace in active.Where(workspace => workspace.Agent is not null))
         {
@@ -245,13 +281,11 @@ public sealed class Orchestrator
                 workspace.Agent!.RunAsync(lifetime.Token), lifetime)));
         }
 
-        var transcribeTask = MeetingMode
-            ? RunMeetingTranscriptionLoopAsync(
-                channel.Reader.ReadAllAsync(cts.Token),
-                loopbackChannel!.Reader.ReadAllAsync(cts.Token),
-                captureCts, cts.Token)
-            : RunTranscriptionLoopAsync(
-                channel.Reader.ReadAllAsync(cts.Token), captureCts, cts.Token);
+        // Capture cancellation closes the fan-out writers. Let their readers
+        // drain naturally so the transcription streams can flush their final
+        // VAD segment during graceful shutdown.
+        var transcribeTask = RunMultiTranscriptionLoopAsync(
+            streams, streamMetrics, captureCts, CancellationToken.None);
 
         var laneTasks = active.Select(workspace => workspace.LocalLane.RunAsync(cts.Token)).ToList();
         var micTask = MonitorMicAsync(cts.Token);
@@ -285,8 +319,9 @@ public sealed class Orchestrator
             foreach (var workspace in _workspaces)
                 workspace.LocalLane.Complete();
 
-            var shutdownTasks = new List<Task> { captureTask, transcribeTask, micTask };
+            var shutdownTasks = new List<Task> { captureTask, transcribeTask, micTask, micFanOutTask };
             if (loopbackTask is not null) shutdownTasks.Add(loopbackTask);
+            if (othersFanOutTask is not null) shutdownTasks.Add(othersFanOutTask);
             shutdownTasks.AddRange(agentRuns.Select(run => run.Task));
             shutdownTasks.AddRange(laneTasks);
             await Task.WhenAll(shutdownTasks);
@@ -326,8 +361,26 @@ public sealed class Orchestrator
                 case InputCommand.ToggleMicMute:
                 case InputCommand.ToggleOthersMute:
                 case InputCommand.FocusNext:
+#pragma warning disable CS8524
+                    _display.SetFocus(_display.Focus switch
+                    {
+                        FocusPanel.Agents => FocusPanel.Help,
+                        FocusPanel.Help => FocusPanel.Normal,
+                        FocusPanel.Normal => FocusPanel.Agents,
+                    });
+#pragma warning restore CS8524
+                    return true;
+
                 case InputCommand.FocusPrevious:
-                    break; // global keys still act on the selected agent
+#pragma warning disable CS8524
+                    _display.SetFocus(_display.Focus switch
+                    {
+                        FocusPanel.Agents => FocusPanel.Normal,
+                        FocusPanel.Help => FocusPanel.Agents,
+                        FocusPanel.Normal => FocusPanel.Help,
+                    });
+#pragma warning restore CS8524
+                    return true;
 
                 case InputCommand.CommitDraft:
                 case InputCommand.ClearDraft:
@@ -340,6 +393,10 @@ public sealed class Orchestrator
                         _display.SelectPreviousAgent();
                     else
                         _display.SelectNextAgent();
+                    return true;
+
+                case InputCommand.Scroll scroll:
+                    _display.ScrollFocusedPanel(scroll.Unit, scroll.Direction);
                     return true;
 
                 default:
@@ -367,9 +424,9 @@ public sealed class Orchestrator
                 // single-agent behaviour and must never hide the input row.
                 if (!_display.ShowRoster)
                     return true;
-                _display.SetFocus(_display.Focus == FocusPanel.Agents
-                    ? FocusPanel.Normal
-                    : FocusPanel.Agents);
+                _display.SetFocus(command is InputCommand.FocusNext
+                    ? FocusPanel.Agents
+                    : FocusPanel.Help);
                 return true;
 
             case InputCommand.Scroll scroll:
@@ -531,6 +588,75 @@ public sealed class Orchestrator
         => await ConsumeTranscriptionEventsCore(
             _transcriptionService.TranscribeAsync(audioInput, ct), captureCts, ct);
 
+    private async Task RunMultiTranscriptionLoopAsync(
+        IReadOnlyList<(string AgentId, bool FromMic, IAsyncEnumerable<byte[]> Audio)> streams,
+        IReadOnlyDictionary<(string AgentId, bool FromMic), TranscriptionStreamMetrics> metrics,
+        CancellationTokenSource captureCts,
+        CancellationToken ct)
+        => await ConsumeTranscriptionEventsCore(
+            _transcriptionService.TranscribeStreamsAsync(streams, metrics, ct), captureCts, ct);
+
+    private static async Task PumpFanOutAsync(
+        ChannelReader<byte[]> reader,
+        StreamFanOut fanOut,
+        CancellationToken ct)
+    {
+        try
+        {
+            await foreach (var chunk in reader.ReadAllAsync(ct))
+                fanOut.Publish(chunk);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            fanOut.Complete();
+        }
+    }
+
+    private sealed class GatedAudioWriter(
+        ChannelWriter<byte[]> inner,
+        StreamMute mute) : ChannelWriter<byte[]>
+    {
+        public override bool TryWrite(byte[] item) => mute.Forward(item, inner);
+        public override ValueTask<bool> WaitToWriteAsync(CancellationToken cancellationToken = default)
+            => inner.WaitToWriteAsync(cancellationToken);
+        public override async ValueTask WriteAsync(byte[] item, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!TryWrite(item))
+                throw new ChannelClosedException();
+        }
+        public override bool TryComplete(Exception? error = null) => inner.TryComplete(error);
+    }
+
+    private sealed class MultiLevelTrackedWriter(
+        ChannelWriter<byte[]> inner,
+        IEnumerable<AudioLevelMonitor> monitors) : ChannelWriter<byte[]>
+    {
+        private readonly AudioLevelMonitor[] _monitors = [.. monitors];
+
+        public override bool TryWrite(byte[] item)
+        {
+            foreach (var monitor in _monitors)
+                monitor.Update(item);
+            return inner.TryWrite(item);
+        }
+
+        public override ValueTask<bool> WaitToWriteAsync(CancellationToken cancellationToken = default)
+            => inner.WaitToWriteAsync(cancellationToken);
+
+        public override async ValueTask WriteAsync(byte[] item, CancellationToken cancellationToken = default)
+        {
+            foreach (var monitor in _monitors)
+                monitor.Update(item);
+            await inner.WriteAsync(item, cancellationToken);
+        }
+
+        public override bool TryComplete(Exception? error = null) => inner.TryComplete(error);
+    }
+
     /// <summary>Meeting mode: two sources, tagged events, same consumer.</summary>
     private async Task RunMeetingTranscriptionLoopAsync(
         IAsyncEnumerable<byte[]> micInput,
@@ -541,9 +667,8 @@ public sealed class Orchestrator
             _transcriptionService.TranscribeMeetingAsync(micInput, loopbackInput, ct), captureCts, ct);
 
     /// <summary>
-    /// P1 boundary: capture is still one stream, so every event is applied to
-    /// the workspace selected at that moment. P2 replaces this with per-stream
-    /// routing through <see cref="WorkspaceRoster.ByStreamId"/>.
+    /// Multi-agent events route by workspace id; connection-wide events are
+    /// broadcast to every active workspace.
     /// </summary>
     private async Task ConsumeTranscriptionEventsCore(
         IAsyncEnumerable<TranscriptionEvent> events,
@@ -555,7 +680,24 @@ public sealed class Orchestrator
         // not from the TranscribeAsync argument. Without it, a stalled receive
         // can never be interrupted and Ctrl+C hangs in Task.WhenAll.
         await foreach (var evt in events.WithCancellation(ct))
-            SelectedWorkspace.ApplyTranscriptionEvent(evt, captureCts);
+        {
+            if (evt is TranscriptionEvent.Failed)
+                captureCts.Cancel();
+            if (evt is TranscriptionEvent.Connected or TranscriptionEvent.Failed or TranscriptionEvent.Reconnecting)
+            {
+                foreach (var workspace in _workspaces.Where(workspace => !workspace.IsFailed))
+                    workspace.ApplyTranscriptionEvent(evt, captureCts);
+            }
+            else if (evt is IAgentTranscriptionEvent { AgentId: { } agentId }
+                     && _roster.ById(agentId) is { } workspace)
+            {
+                workspace.ApplyTranscriptionEvent(evt, captureCts);
+            }
+            else
+            {
+                SelectedWorkspace.ApplyTranscriptionEvent(evt, captureCts);
+            }
+        }
     }
 
     /// <summary>Re-renders the selected status bar at 10 Hz so the mic meter feels live and signal loss appears without any event.</summary>

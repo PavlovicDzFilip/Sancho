@@ -15,7 +15,8 @@ public sealed record AgentRosterEntry(
     string? Backend,
     bool Notes,
     bool Others,
-    string? Model);
+    string? Model,
+    string? Thread);
 
 /// <summary>The ordered entries plus the startup warnings the roster itself produced.</summary>
 public sealed record AgentRosterLoadResult(
@@ -89,21 +90,27 @@ public static class AgentRoster
                 throw EntryError(index, name, $"invalid directory '{raw.Directory}': {ex.Message}");
             }
 
+            var notes = ParseMode(index, name, raw.Mode);
+            var thread = string.IsNullOrWhiteSpace(raw.Thread) ? null : raw.Thread.Trim();
+            if (notes && thread is not null)
+                throw EntryError(index, name, "a notes entry cannot pin a thread.");
+
             parsed.Add(new ParsedEntry(
                 name,
                 directory,
                 ParseBackend(index, name, raw.Backend),
-                ParseMode(index, name, raw.Mode),
+                notes,
                 raw.Others ?? false,
-                ParseModel(index, name, raw.Model)));
+                ParseModel(index, name, raw.Model),
+                thread));
         }
 
         var names = AssignNames(parsed);
         var entries = parsed
             .Select((entry, index) => new AgentRosterEntry(
-                names[index], entry.Directory, entry.Backend, entry.Notes, entry.Others, entry.Model))
+                names[index], entry.Directory, entry.Backend, entry.Notes,
+                entry.Others, entry.Model, entry.Thread))
             .ToArray();
-        RejectDuplicateDirectories(entries);
 
         var warnings = entries
             .Where(entry => entry.Notes && entry.Backend is not null)
@@ -119,7 +126,32 @@ public static class AgentRoster
         string? Backend,
         bool Notes,
         bool Others,
-        string? Model);
+        string? Model,
+        string? Thread);
+
+    /// <summary>
+    /// Rejects two entries resuming the same backend session. The backend is
+    /// resolved (`entry.Backend ?? globalBackend`) because session ids are
+    /// backend-scoped; a null backend cannot form a pair.
+    /// </summary>
+    internal static void ValidateThreads(
+        IReadOnlyList<AgentRosterEntry> entries, string? globalBackend)
+    {
+        var seen = new HashSet<(string Backend, string Thread)>();
+        for (var index = 0; index < entries.Count; index++)
+        {
+            var entry = entries[index];
+            if (entry.Thread is null)
+                continue;
+            var backend = entry.Backend ?? globalBackend;
+            if (backend is null)
+                continue; // Program resolves or rejects a missing backend separately.
+            if (!seen.Add((backend, entry.Thread)))
+                throw new RosterException(
+                    $"Duplicate agent thread '{entry.Thread}' for backend '{backend}' "
+                    + $"in roster entry {Label(index, entry.Name)}.");
+        }
+    }
 
     /// <summary>
     /// One warning per entry whose roster model differs from the run's resolved
@@ -163,22 +195,6 @@ public static class AgentRoster
             throw EntryError(index, name,
                 $"unknown model '{model}' (use {string.Join(", ", WhisperModels.SupportedSizes)}).");
         return normalized;
-    }
-
-    private static void RejectDuplicateDirectories(IReadOnlyList<AgentRosterEntry> entries)
-    {
-        var comparer = OperatingSystem.IsWindows()
-            ? StringComparer.OrdinalIgnoreCase
-            : StringComparer.Ordinal;
-        var seen = new Dictionary<string, int>(comparer);
-        for (var index = 0; index < entries.Count; index++)
-        {
-            if (seen.TryGetValue(entries[index].Directory, out var previous))
-                throw new RosterException(
-                    $"Duplicate agent directory '{entries[index].Directory}' in roster entries "
-                    + $"{Label(previous, entries[previous].Name)} and {Label(index, entries[index].Name)}.");
-            seen.Add(entries[index].Directory, index);
-        }
     }
 
     /// <summary>
@@ -241,6 +257,7 @@ internal sealed class AgentRosterJsonEntry
 {
     public string? Name { get; set; }
     public string? Directory { get; set; }
+    public string? Thread { get; set; }
     public string? Backend { get; set; }
     public string? Mode { get; set; }
     public bool? Others { get; set; }

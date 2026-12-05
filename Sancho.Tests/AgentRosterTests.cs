@@ -39,11 +39,12 @@ public class AgentRosterTests
     }
 
     private static object Entry(string directory, string? name = null, string? backend = null,
-        string? mode = null, bool? others = null, string? model = null)
+        string? mode = null, bool? others = null, string? model = null, string? thread = null)
         => new
         {
             name,
             directory,
+            thread,
             backend,
             mode,
             others,
@@ -134,15 +135,70 @@ public class AgentRosterTests
     }
 
     [Fact]
-    public void DuplicateResolvedDirectoryIsAnError()
+    public void DuplicateResolvedDirectoriesAreAllowed()
     {
         using var temp = new TempDir();
         var path = temp.WriteEntries(
             Entry("same", name: "one", backend: "dummy"),
             Entry(Path.Combine(".", "same"), name: "two", backend: "dummy"));
 
+        var entries = AgentRoster.Load(temp.Path, path)!.Entries;
+
+        Assert.Equal(2, entries.Count);
+        Assert.Equal(entries[0].Directory, entries[1].Directory);
+        Assert.Equal(new[] { "one", "two" }, entries.Select(entry => entry.Name));
+    }
+
+    [Fact]
+    public void DuplicateBackendThreadPairIsAnError()
+    {
+        using var temp = new TempDir();
+        var path = temp.WriteEntries(
+            Entry("one", name: "one", backend: "claude", thread: "session-1"),
+            Entry("two", name: "two", backend: "claude", thread: "session-1"));
+
+        var entries = AgentRoster.Load(temp.Path, path)!.Entries;
+
+        var error = Assert.Throws<RosterException>(
+            () => AgentRoster.ValidateThreads(entries, globalBackend: null));
+        Assert.Contains("session-1", error.Message);
+        Assert.Contains("two", error.Message);
+    }
+
+    [Fact]
+    public void SameThreadUnderDifferentBackendsIsAllowed()
+    {
+        using var temp = new TempDir();
+        var path = temp.WriteEntries(
+            Entry("one", name: "one", backend: "claude", thread: "session-1"),
+            Entry("two", name: "two", backend: "codex", thread: "session-1"));
+
+        var entries = AgentRoster.Load(temp.Path, path)!.Entries;
+
+        AgentRoster.ValidateThreads(entries, globalBackend: null);
+    }
+
+    [Fact]
+    public void PinnedThreadIsPreserved()
+    {
+        using var temp = new TempDir();
+        var path = temp.WriteEntries(Entry("one", name: "api", thread: "session-1"));
+
+        var entry = Assert.Single(AgentRoster.Load(temp.Path, path)!.Entries);
+
+        Assert.Equal("session-1", entry.Thread);
+    }
+
+    [Fact]
+    public void ThreadOnNotesEntryIsAnError()
+    {
+        using var temp = new TempDir();
+        var path = temp.WriteEntries(
+            Entry("one", name: "api", mode: "notes", thread: "session-1"));
+
         var error = Assert.Throws<RosterException>(() => AgentRoster.Load(temp.Path, path));
-        Assert.Contains("Duplicate agent directory", error.Message);
+        Assert.Contains("thread", error.Message);
+        Assert.Contains("api", error.Message);
     }
 
     [Theory]
@@ -206,9 +262,9 @@ public class AgentRosterTests
     {
         var entries = new[]
         {
-            new AgentRosterEntry("one", "/one", "dummy", false, false, "small"),
-            new AgentRosterEntry("two", "/two", "dummy", false, false, "medium"),
-            new AgentRosterEntry("three", "/three", "dummy", false, false, null),
+            new AgentRosterEntry("one", "/one", "dummy", false, false, "small", null),
+            new AgentRosterEntry("two", "/two", "dummy", false, false, "medium", null),
+            new AgentRosterEntry("three", "/three", "dummy", false, false, null, null),
         };
 
         var warnings = AgentRoster.ModelWarnings(entries, "small");
@@ -235,11 +291,13 @@ public class AgentRosterTests
     public void OthersAndModelAreCarried()
     {
         using var temp = new TempDir();
-        var path = temp.WriteEntries(Entry("one", name: "api", backend: "dummy", others: true, model: "base"));
+        var path = temp.WriteEntries(
+            Entry("one", name: "api", backend: "dummy", others: true, model: "base", thread: "s1"));
 
         var entry = Assert.Single(AgentRoster.Load(temp.Path, path)!.Entries);
 
         Assert.True(entry.Others);
         Assert.Equal("base", entry.Model);
+        Assert.Equal("s1", entry.Thread);
     }
 }

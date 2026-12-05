@@ -61,7 +61,7 @@ public class MultiAgentProcessTests
         // The same decision and state Program reaches for a known-but-
         // unavailable backend: the planner marks it, the workspace fails it.
         var plan = AgentStartPlanner.Plan(
-            new AgentRosterEntry("api", Directory.GetCurrentDirectory(), "hermes", false, false, null),
+            new AgentRosterEntry("api", Directory.GetCurrentDirectory(), "hermes", false, false, null, null),
             globalBackend: null, rosterRun: true, directoryExists: true, _ => false);
         workspace.Fail(Assert.IsType<AgentStartPlan.NotStarted>(plan).Failure);
 
@@ -71,6 +71,57 @@ public class MultiAgentProcessTests
         Assert.False(display.InputRow.Available);
         Assert.Contains(display.LastFrame, row => row.Contains("api !"));
         Assert.NotNull(orchestrator); // the run keeps its other workspaces
+    }
+
+    [Fact]
+    public void TwoEntriesInTheSameDirectoryStartDistinctSessions()
+    {
+        var shared = Path.Combine(Path.GetTempPath(), "sancho-same-dir-" + Guid.NewGuid());
+        Directory.CreateDirectory(shared);
+        try
+        {
+            // Shared directories are valid: the thread, not the directory, is
+            // the session identity. Claims are deterministic in roster order.
+            var catalog = new AgentCatalog(
+                NullLoggerFactory.Instance,
+                new AgentLaunchOptions { WorkingDirectory = shared },
+                (_, _) =>
+                [
+                    new AgentService.SessionSummary("newest", DateTime.UtcNow, null, "newest"),
+                    new AgentService.SessionSummary("older", DateTime.UtcNow.AddDays(-1), null, "older"),
+                ]);
+            var first = catalog.ResolveThread("claude", shared, pinned: null);
+            var second = catalog.ResolveThread("claude", shared, pinned: null);
+            Assert.Equal("newest", first.SessionId);
+            Assert.Equal("older", second.SessionId);
+
+            var descriptors = new[]
+            {
+                new AgentDescriptor("one", 1, "one"),
+                new AgentDescriptor("two", 2, "two"),
+            };
+            var display = new Display(
+                descriptors, new StringWriter(), () => (80, 24), OutputMode.Plain, () => false);
+            var factory = new DelegatingLoggerFactory(NullLogger<Orchestrator>.Instance);
+            var one = OrchestratorTestSeams.CreateWorkspace(
+                CliArgs.Parse([]), null, display, new AudioLevelMonitor(), null, factory,
+                directory: shared, id: "one", number: 1, displayName: "one", thread: first.SessionId);
+            var two = OrchestratorTestSeams.CreateWorkspace(
+                CliArgs.Parse([]), null, display, new AudioLevelMonitor(), null, factory,
+                directory: shared, id: "two", number: 2, displayName: "two", thread: second.SessionId);
+            var roster = new WorkspaceRoster([one, two]);
+
+            Assert.Equal(shared, one.Directory);
+            Assert.Equal(shared, two.Directory);
+            Assert.NotEqual(one.Id, two.Id);
+            Assert.NotEqual(one.Thread, two.Thread);
+            Assert.Same(one, roster.ById("one"));
+            Assert.Same(two, roster.ById("two"));
+        }
+        finally
+        {
+            Directory.Delete(shared, true);
+        }
     }
 
     [Fact]

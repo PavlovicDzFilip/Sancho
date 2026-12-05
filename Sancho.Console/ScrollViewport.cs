@@ -103,6 +103,20 @@ internal sealed class ScrollViewport
     internal void ScrollPage(ScrollDirection direction)
         => ScrollBy(Steps(direction) * Math.Max(1, _lastViewportHeight - 1));
 
+    /// <summary>Keeps a selected row inside the last measured viewport.</summary>
+    internal void Reveal(int row)
+    {
+        if (_lastViewportHeight <= 0)
+            return;
+        var top = TopFor(_lastTotalRows, _lastViewportHeight);
+        var bottom = top + _lastViewportHeight - 1;
+        if (row < top)
+            _scrollFromBottom = Math.Max(0, _lastTotalRows - row - _lastViewportHeight);
+        else if (row > bottom)
+            _scrollFromBottom = Math.Max(0, _lastTotalRows - row - 1);
+        _scrollFromBottom = Math.Min(_scrollFromBottom, MaxOffset(_lastTotalRows, _lastViewportHeight));
+    }
+
     // CS8524 only guards unnamed enum values, which no producer creates; every
     // named case stays exhaustive and CS8509 remains an error.
 #pragma warning disable CS8524

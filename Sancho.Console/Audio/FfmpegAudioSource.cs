@@ -21,7 +21,7 @@ public sealed class FfmpegAudioSource : IAudioSource, IDisposable
     private readonly string[] _inputArgs;
     private readonly string[]? _fallbackInputArgs;
     private readonly ILogger<FfmpegAudioSource> _logger;
-    private readonly Display _display;
+    private readonly IAudioStatusSink _status;
 
     private Process? _process;
     private Task? _stderrTask;
@@ -31,13 +31,13 @@ public sealed class FfmpegAudioSource : IAudioSource, IDisposable
         string[] inputArgs,
         string[]? fallbackInputArgs,
         ILogger<FfmpegAudioSource> logger,
-        Display display)
+        IAudioStatusSink status)
     {
         _deviceDescription = deviceDescription;
         _inputArgs = inputArgs;
         _fallbackInputArgs = fallbackInputArgs;
         _logger = logger;
-        _display = display;
+        _status = status;
     }
 
     /// <summary>
@@ -90,7 +90,7 @@ public sealed class FfmpegAudioSource : IAudioSource, IDisposable
     {
         try
         {
-            _display.History.AppendLine(_deviceDescription, Display.HistoryColor.Default);
+            _status.Write(_deviceDescription);
 
             var captured = await TryCaptureAsync(_inputArgs, writer, ct).ConfigureAwait(false);
             if (!captured && _fallbackInputArgs is not null)

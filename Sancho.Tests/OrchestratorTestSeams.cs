@@ -55,7 +55,8 @@ internal static class OrchestratorTestSeams
         string? directory = null,
         string? id = null,
         int number = 1,
-        string? displayName = null)
+        string? displayName = null,
+        string? thread = null)
     {
         return new AgentWorkspace(
             new AgentDescriptor(id ?? display.SelectedAgentId, number, displayName ?? id ?? display.SelectedAgentId),
@@ -63,6 +64,7 @@ internal static class OrchestratorTestSeams
             directory ?? ResolveDirectory(cliArgs),
             notesMode: cliArgs.Notes,
             subscribesToOthers: cliArgs.Meeting,
+            thread,
             new StreamMute(),
             new StreamMute(),
             display,

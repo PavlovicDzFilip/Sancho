@@ -17,17 +17,17 @@ public sealed class LoopbackAudioSource : IAudioSource, IDisposable
     private const int ChunkSamples = TargetSampleRate / 10; // 100 ms chunks, same cadence as the mic
 
     private readonly ILogger<LoopbackAudioSource> _logger;
-    private readonly Display _display;
+    private readonly IAudioStatusSink _status;
 
     private WasapiLoopbackCapture? _capture;
     private Queue<float[]>? _queue;
     private WdlResamplingSampleProvider? _resampler;
     private readonly List<float> _pendingSamples = new();
 
-    public LoopbackAudioSource(ILogger<LoopbackAudioSource> logger, Display display)
+    public LoopbackAudioSource(ILogger<LoopbackAudioSource> logger, IAudioStatusSink status)
     {
         _logger = logger;
-        _display = display;
+        _status = status;
     }
 
     /// <inheritdoc />
@@ -72,7 +72,7 @@ public sealed class LoopbackAudioSource : IAudioSource, IDisposable
             catch { /* may already be stopped */ }
         });
 
-        _display.History.AppendLine("🔊 Capturing system output (other meeting participants)");
+        _status.Write("🔊 Capturing system output (other meeting participants)");
         _logger.LogDebug("Starting loopback capture: {Rate} Hz, {Channels} ch — resampling to mono {Target} Hz",
             _capture.WaveFormat.SampleRate, _capture.WaveFormat.Channels, TargetSampleRate);
 

@@ -29,7 +29,9 @@ internal sealed record WorkspaceState(
     string Draft = "",
     bool InputAvailable = true,
     IReadOnlyList<StyledLine>? Roster = null,
-    FocusPanel Focus = FocusPanel.Normal);
+    FocusPanel Focus = FocusPanel.Normal,
+    ScrollViewport? AgentsViewport = null,
+    ScrollViewport? HelpViewport = null);
 
 /// <summary>
 /// Composes the Spectre layout (help sidebar, chat, pinned status, queue),
@@ -97,30 +99,65 @@ internal static class WorkspaceView
 
         var sidebarInterior = Math.Max(0, sidebarWidth - 2);
         var roster = state.Roster ?? [];
-        var rosterOnly = roster.Count > 0 && state.Focus == FocusPanel.Agents;
-        var helpRows = rosterOnly ? [] : TextFold.FoldLines(state.Help, sidebarInterior);
-        IReadOnlyList<StyledLine> leftRows;
+        IReadOnlyList<StyledLine> sidebarRows;
+        IRenderable sidebar;
         if (roster.Count == 0)
         {
             // No roster: today's full-height Help, with its fit gate.
+            var helpRows = TextFold.FoldLines(state.Help, sidebarInterior);
             if (helpRows.Count + 2 > height)
                 return TooSmallNotice(width, height);
-            leftRows = helpRows.Select(line => new StyledLine(line)).ToArray();
+            sidebarRows = helpRows.Select(line => new StyledLine(line)).ToArray();
+            sidebar = PanelFor(sidebarRows);
         }
         else
         {
-            // P1 roster runs put one line per agent above the Help lines, or
-            // show only the roster while the Agents panel is focused. The P1
-            // panel cannot scroll, so it caps to the available content rows
-            // instead of regressing the minimum-size notice; P3 adds the split
-            // and independent scrolling.
+            var agentsHeight = height - height / 3;
+            var helpHeight = height / 3;
+            var agentsContentRows = agentsHeight - 2;
+            var helpContentRows = helpHeight - 2;
+            if (agentsContentRows < 1 || helpContentRows < 1)
+                return TooSmallNotice(width, height);
+
             var rosterRows = roster
                 .SelectMany(line => TextFold.FoldLine(line, sidebarInterior))
                 .ToList();
-            var combined = rosterOnly
-                ? rosterRows
-                : rosterRows.Concat(helpRows.Select(line => new StyledLine(line))).ToList();
-            leftRows = CapRows(combined, Math.Max(0, height - 2));
+            var helpRows = TextFold.FoldLines(state.Help, sidebarInterior)
+                .Select(line => new StyledLine(line)).ToArray();
+            var agentsViewport = state.AgentsViewport ?? new ScrollViewport();
+            var helpViewport = state.HelpViewport ?? new ScrollViewport();
+            agentsViewport.Sync(rosterRows.Count, agentsContentRows, appended: 0, trimmed: 0);
+            helpViewport.Sync(helpRows.Length, helpContentRows, appended: 0, trimmed: 0);
+            var selectedRow = rosterRows.FindIndex(row => row.Text.StartsWith("▸", StringComparison.Ordinal));
+            if (selectedRow >= 0)
+                agentsViewport.Reveal(selectedRow);
+            var visibleAgents = agentsViewport.Resolve(rosterRows, agentsContentRows, () => new StyledLine(""));
+            if (state.Focus == FocusPanel.Agents)
+            {
+                var selectedVisible = Array.FindIndex(
+                    visibleAgents.ToArray(), row => row.Text.StartsWith("▸", StringComparison.Ordinal));
+                if (selectedVisible >= 0)
+                {
+                    var highlighted = visibleAgents.ToArray();
+                    highlighted[selectedVisible] = highlighted[selectedVisible] with { Ansi = "\e[7m" };
+                    if (selectedVisible + 1 < highlighted.Length)
+                        highlighted[selectedVisible + 1] = highlighted[selectedVisible + 1] with { Ansi = "\e[7m" };
+                    visibleAgents = highlighted;
+                }
+            }
+            var visibleHelp = helpViewport.Resolve(helpRows, helpContentRows, () => new StyledLine(""));
+            var agentsPanel = PanelFor(visibleAgents);
+            agentsPanel.Header = new PanelHeader("Agents", Justify.Left);
+            var helpPanel = PanelFor(visibleHelp);
+            helpPanel.Header = new PanelHeader("Help", Justify.Left);
+            if (state.Focus == FocusPanel.Agents)
+                agentsPanel.BorderStyle = new Style(Color.Yellow);
+            if (state.Focus == FocusPanel.Help)
+                helpPanel.BorderStyle = new Style(Color.Yellow);
+
+            sidebar = new Layout("roster-sidebar").Size(sidebarWidth).SplitRows(
+                new Layout("agents").Size(agentsHeight).Update(agentsPanel),
+                new Layout("help").Size(helpHeight).Update(helpPanel));
         }
 
         var queueFold = state.QueueFold is not null
@@ -153,7 +190,6 @@ internal static class WorkspaceView
         var chatWindow = state.ChatViewport.Resolve(chatFold.Rows, chatContentRows, () => new StyledLine(""));
         var queueWindow = state.QueueViewport.Resolve(queueFold.Rows, queueContentRows, () => new StyledLine(""));
 
-        var sidebar = PanelFor(leftRows);
         var chat = PanelFor(chatWindow);
         var status = StatusRowFor(state, rightWidth);
         var queue = PanelFor(queueWindow);
@@ -194,22 +230,6 @@ internal static class WorkspaceView
     /// <summary>Folds plain text to `width` cells, preferring spaces but never losing content.</summary>
     internal static IReadOnlyList<string> FoldLines(IEnumerable<string> lines, int width)
         => TextFold.FoldLines(lines, width);
-
-    /// <summary>
-    /// Keeps the left panel to its content height. P1 has no panel viewport, so
-    /// overflow ends in one dim ellipsis row rather than the too-small notice.
-    /// </summary>
-    private static IReadOnlyList<StyledLine> CapRows(IReadOnlyList<StyledLine> rows, int capacity)
-    {
-        if (capacity <= 0)
-            return [];
-        if (rows.Count <= capacity)
-            return rows;
-
-        var kept = rows.Take(Math.Max(0, capacity - 1)).ToList();
-        kept.Add(new StyledLine("…", DimAnsi));
-        return kept;
-    }
 
     private static Panel PanelFor(IEnumerable<StyledLine> rows)
         => new(ParagraphFor(rows))

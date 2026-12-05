@@ -17,6 +17,7 @@ internal sealed class AgentCatalog
     private readonly ILoggerFactory _loggerFactory;
     private readonly AgentLaunchOptions _baseOptions;
     private readonly Func<string, string, IReadOnlyList<AgentService.SessionSummary>> _listSessions;
+    private readonly HashSet<(string Backend, string Thread)> _claimed = [];
 
     /// <param name="listSessions">
     /// Test seam for the real per-backend stores; production leaves it null.
@@ -72,13 +73,33 @@ internal sealed class AgentCatalog
         }
     }
 
-    /// <summary>The directory's most recent session, or <c>null</c> for a fresh start.</summary>
-    internal string? ResolveLatestSession(string backend, string directory)
-        => LatestSessionId(_listSessions(backend, directory));
+    /// <summary>
+    /// Resolves one entry's resume thread. A pinned id is claimed first and
+    /// resumed exactly; when it is absent from the directory's store the entry
+    /// starts fresh and reports <see cref="ThreadResolution.PinnedThreadMissing"/>.
+    /// Otherwise the newest unclaimed session in that directory is claimed, or
+    /// the entry starts fresh when none is left.
+    /// </summary>
+    internal ThreadResolution ResolveThread(string backend, string directory, string? pinned)
+    {
+        if (pinned is not null)
+        {
+            // Claim the pin even if the store no longer has it, so no unpinned
+            // entry can claim that identity later.
+            _claimed.Add((backend, pinned));
+            return _listSessions(backend, directory).Any(session => session.Id == pinned)
+                ? new ThreadResolution(pinned, PinnedThreadMissing: false)
+                : new ThreadResolution(null, PinnedThreadMissing: true);
+        }
 
-    /// <summary>The store contract is newest first; an empty store starts fresh.</summary>
-    internal static string? LatestSessionId(IReadOnlyList<AgentService.SessionSummary> sessions)
-        => sessions.Count == 0 ? null : sessions[0].Id;
+        foreach (var session in _listSessions(backend, directory))
+        {
+            if (_claimed.Add((backend, session.Id)))
+                return new ThreadResolution(session.Id, PinnedThreadMissing: false);
+        }
+
+        return new ThreadResolution(null, PinnedThreadMissing: false);
+    }
 
     /// <summary>Constructs one backend for one agent directory; never starts a process.</summary>
     internal AgentService Create(string backend, string directory, string? sessionId)
@@ -130,3 +151,6 @@ internal sealed class AgentCatalog
         }
     }
 }
+
+/// <summary>One entry's resolved resume session; a missing pin starts fresh with a note.</summary>
+internal readonly record struct ThreadResolution(string? SessionId, bool PinnedThreadMissing);

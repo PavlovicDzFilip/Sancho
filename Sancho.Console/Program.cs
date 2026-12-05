@@ -226,7 +226,8 @@ async Task<int> Run()
                 cliArgs.Notes ? null : globalBackend,
                 cliArgs.Notes,
                 cliArgs.Meeting,
-                null),
+                null,
+                Thread: null),
             new AgentDescriptor(targetDir, 1, displayName),
             MissingDirectory: false));
     }
@@ -247,6 +248,19 @@ async Task<int> Run()
                 AnsiConsole.MarkupLine(
                     $"[grey]Agent '{Markup.Escape(entry.Name)}': directory '{Markup.Escape(entry.Directory)}' does not exist — this agent is unavailable.[/]");
         }
+    }
+
+    // Thread identity is validated across entries before any session lookup:
+    // two entries may share a directory, but not a (backend, thread) pair.
+    try
+    {
+        AgentRoster.ValidateThreads(
+            planned.Select(agent => agent.Entry).ToArray(), globalBackend);
+    }
+    catch (RosterException ex)
+    {
+        AnsiConsole.MarkupLine($"[red]{Markup.Escape(ex.Message)}[/]");
+        return 2;
     }
 
     var backendNames = planned
@@ -310,6 +324,8 @@ async Task<int> Run()
     services.AddSingleton(stored);
     services.AddSingleton(new Display(
         planned.Select(agent => agent.Descriptor).ToArray(), showRoster: roster is not null));
+    services.AddSingleton<IAudioStatusSink>(provider =>
+        new DisplayAudioStatus(provider.GetRequiredService<Display>()));
     services.AddSingleton<AudioLevelMonitor>();
     services.AddSingleton<AudioSourceFactory>();
     services.AddSingleton<ILocalCommandRunner, ShellCommandRunner>();
@@ -328,8 +344,9 @@ async Task<int> Run()
         var commandRunner = provider.GetRequiredService<ILocalCommandRunner>();
 
         // The one backend-name mapping. P1 keeps mutes shared across agents
-        // (per-agent gates are P2) and resolves each entry's latest session
-        // from its own directory, replacing the removed --continue picker.
+        // (per-agent gates are P2). Session identity is the thread: pinned
+        // threads claim first, then unpinned entries claim the newest
+        // unclaimed session in their directory in roster order.
         var catalog = new AgentCatalog(loggerFactory, new AgentLaunchOptions
         {
             WorkingDirectory = targetDir,
@@ -347,17 +364,72 @@ async Task<int> Run()
             return available;
         }
 
+        var verified = new HashSet<string>(StringComparer.Ordinal);
+        void VerifyOnce(string backend)
+        {
+            if (verified.Add(backend))
+                catalog.Verify(backend);
+        }
+
+        // Pinned threads claim before any unpinned entry.
+        for (var index = 0; index < planned.Count; index++)
+        {
+            var plannedAgent = planned[index];
+            if (plannedAgent.Entry.Notes || plannedAgent.Entry.Thread is null
+                || plannedAgent.MissingDirectory)
+                continue;
+
+            var plan = AgentStartPlanner.Plan(
+                plannedAgent.Entry, globalBackend, roster is not null,
+                directoryExists: !plannedAgent.MissingDirectory, IsAvailable);
+            if (plan is not AgentStartPlan.Started started)
+                continue;
+
+            if (roster is null)
+                VerifyOnce(started.Backend);
+            var resolved = catalog.ResolveThread(
+                started.Backend, plannedAgent.Entry.Directory, plannedAgent.Entry.Thread);
+            planned[index] = plannedAgent with
+            {
+                Session = resolved.SessionId,
+                ThreadNote = resolved.PinnedThreadMissing
+                    ? $"Pinned thread '{plannedAgent.Entry.Thread}' was not found — starting a fresh session."
+                    : null,
+            };
+        }
+
+        // Unpinned entries claim the newest unclaimed session, in roster order.
+        for (var index = 0; index < planned.Count; index++)
+        {
+            var plannedAgent = planned[index];
+            if (plannedAgent.Entry.Notes || plannedAgent.Entry.Thread is not null
+                || plannedAgent.MissingDirectory)
+                continue;
+
+            var plan = AgentStartPlanner.Plan(
+                plannedAgent.Entry, globalBackend, roster is not null,
+                directoryExists: !plannedAgent.MissingDirectory, IsAvailable);
+            if (plan is not AgentStartPlan.Started started)
+                continue;
+
+            if (roster is null)
+                VerifyOnce(started.Backend);
+            var resolved = catalog.ResolveThread(
+                started.Backend, plannedAgent.Entry.Directory, pinned: null);
+            planned[index] = plannedAgent with { Session = resolved.SessionId };
+        }
+
         // The planner owns the start/notes/errored-row decision; this only
         // constructs the service once the decision is Start. No roster keeps
         // today's exit-2 on an unavailable explicit backend.
-        (AgentService? Agent, string? Failure) CreateAgentFor(AgentRosterEntry entry, string backend)
+        (AgentService? Agent, string? Failure) CreateAgentFor(
+            AgentRosterEntry entry, string backend, string? session)
         {
             try
             {
                 if (roster is null)
-                    catalog.Verify(backend);
-                return (catalog.Create(backend, entry.Directory,
-                    catalog.ResolveLatestSession(backend, entry.Directory)), null);
+                    VerifyOnce(backend);
+                return (catalog.Create(backend, entry.Directory, session), null);
             }
             catch (InvalidOperationException ex) when (roster is not null)
             {
@@ -380,7 +452,8 @@ async Task<int> Run()
             switch (plan)
             {
                 case AgentStartPlan.Started started:
-                    (agent, failure) = CreateAgentFor(entry, started.Backend);
+                    (agent, failure) = CreateAgentFor(
+                        entry, started.Backend, plannedAgent.Session);
                     break;
                 case AgentStartPlan.Notes:
                     failure = null;
@@ -398,8 +471,8 @@ async Task<int> Run()
                 agent,
                 entry.Directory,
                 entry.Notes,
-                // Others capture fan-out is P2; P1 keeps today's meeting flag.
-                subscribesToOthers: cliArgs.Meeting,
+                subscribesToOthers: roster is null ? cliArgs.Meeting : entry.Others,
+                plannedAgent.Session,
                 micMute,
                 othersMute,
                 display,
@@ -407,6 +480,12 @@ async Task<int> Run()
                 commandRunner,
                 loggerFactory.CreateLogger<AgentWorkspace>(),
                 loggerFactory.CreateLogger<LocalLane>());
+            if (plannedAgent.ThreadNote is { } note)
+            {
+                AnsiConsole.MarkupLine(
+                    $"[yellow]Agent '{Markup.Escape(entry.Name)}': {Markup.Escape(note)}[/]");
+                workspace.AppendLine($"⚠ {note}", Display.HistoryColor.Warn);
+            }
             if (failure is not null)
                 workspace.Fail(failure);
             workspaces.Add(workspace);
@@ -461,7 +540,9 @@ return await Run();
 internal sealed record PlannedAgent(
     AgentRosterEntry Entry,
     AgentDescriptor Descriptor,
-    bool MissingDirectory);
+    bool MissingDirectory,
+    string? Session = null,
+    string? ThreadNote = null);
 
 /// <summary>Console logging in Sancho's raw display style.</summary>
 internal static class ConsoleLogging

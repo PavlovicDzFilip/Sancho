@@ -9,6 +9,10 @@ If a request contradicts an existing entry, surface the conflict instead of dive
 
 ## Features
 
+### multi-agent — shipped
+**What it does now:** One process hosts an ordered roster of independent agent workspaces, sharing physical audio capture and one offline recognizer while keeping sessions, queues, mute gates, input, and UI state per agent. Redirected output labels multiple agents; without a roster the single-agent layout remains.
+**Why it is there:** Running one process per project duplicated capture/model memory and forced manual terminal switching.
+
 ### whisper-hallucination-silence — shipped
 **What it does now:** Silence, room tone and steady low-level noise produce no
 transcript line, agent turn or notes entry in any mode; real speech still passes.

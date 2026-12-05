@@ -64,7 +64,7 @@ public class SelectionGestureTests
     }
 
     [Fact]
-    public void TabTogglesAgentsFocus()
+    public void TabCyclesAgentsHelpNormalAndShiftTabReverses()
     {
         var (display, orchestrator) = Create();
 
@@ -72,7 +72,16 @@ public class SelectionGestureTests
         Assert.Equal(FocusPanel.Agents, display.Focus);
 
         Assert.True(Handle(orchestrator, new InputCommand.FocusNext()));
+        Assert.Equal(FocusPanel.Help, display.Focus);
+
+        Assert.True(Handle(orchestrator, new InputCommand.FocusPrevious()));
+        Assert.Equal(FocusPanel.Agents, display.Focus);
+
+        Assert.True(Handle(orchestrator, new InputCommand.FocusPrevious()));
         Assert.Equal(FocusPanel.Normal, display.Focus);
+
+        Assert.True(Handle(orchestrator, new InputCommand.FocusPrevious()));
+        Assert.Equal(FocusPanel.Help, display.Focus);
     }
 
     [Fact]

@@ -219,6 +219,16 @@ public class CodexAgentTests
         finally { Directory.Delete(root, true); }
     }
 
+    [Fact]
+    public void SessionMessageIoFailureFallsBackToEmptyHistory()
+    {
+        var messages = CodexAgentService.ReadSessionMessages(
+            "active-rollout.jsonl",
+            _ => throw new IOException("Session is being written."));
+
+        Assert.Empty(messages);
+    }
+
     [Theory]
     [InlineData("file_change")]
     [InlineData("mcp_tool_call")]

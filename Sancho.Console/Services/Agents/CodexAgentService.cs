@@ -157,7 +157,23 @@ public sealed class CodexAgentService : AgentService
         var file = ResolveSessionFile();
         return file is null
             ? Array.Empty<(bool IsUser, string Text)>()
-            : SessionJson.ReadMessages(file, SessionJson.Format.Codex);
+            : ReadSessionMessages(file, path => SessionJson.ReadMessages(path, SessionJson.Format.Codex));
+    }
+
+    internal static IReadOnlyList<(bool IsUser, string Text)> ReadSessionMessages(
+        string file,
+        Func<string, IReadOnlyList<(bool IsUser, string Text)>> readMessages)
+    {
+        try
+        {
+            return readMessages(file);
+        }
+        catch (IOException)
+        {
+            // Codex can hold its active rollout exclusively while writing. Keep
+            // the resumed workspace alive and let it show the empty-history note.
+            return Array.Empty<(bool IsUser, string Text)>();
+        }
     }
 
     /// <inheritdoc />

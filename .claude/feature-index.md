@@ -9,8 +9,8 @@ If a request contradicts an existing entry, surface the conflict instead of dive
 
 ## Features
 
-### multi-agent — active
-**What it does now:** One process hosts independent agent workspaces with shared capture/recognition and per-agent sessions, queues, mutes, input, and UI state. Next: always show the Agents/Help layout and allow runtime creation in the launch directory with the selected backend; backend/directory picking is deferred.
+### multi-agent — shipped
+**What it does now:** One process hosts independent agent workspaces with shared capture/recognition and per-agent sessions, queues, mutes, input, and UI state. New Agent guides the user to select an installed backend and a unique working directory. `--agent` remains the default; installed roster and interim same-directory entries remain supported.
 **Why it is there:** Running one process per project duplicated capture/model memory and forced manual terminal switching; agents should be available on demand without editing a roster and restarting.
 
 ### whisper-hallucination-silence — shipped

@@ -13,6 +13,10 @@ If a request contradicts an existing entry, surface the conflict instead of dive
 **What it does now:** One process hosts independent agent workspaces with shared capture/recognition and per-agent sessions, queues, mutes, input, and UI state. New Agent guides the user to select an installed backend and a unique working directory. `--agent` remains the default; installed roster and interim same-directory entries remain supported.
 **Why it is there:** Running one process per project duplicated capture/model memory and forced manual terminal switching; agents should be available on demand without editing a roster and restarting.
 
+### agent-navigation — shipped
+**What it does now:** Tab is inert; Shift+Tab cycles backward through selected agents with wraparound. Ctrl+N opens the New Agent picker; Ctrl+Delete removes the selected agent and its persisted roster entry. Panel focus navigation is removed.
+**Why it is there:** Panel focus was modal and obscured the selected agent; direct agent cycling and removal make roster management available from the keyboard while Ctrl+N retains agent creation.
+
 ### whisper-hallucination-silence — shipped
 **What it does now:** Silence, room tone and steady low-level noise produce no
 transcript line, agent turn or notes entry in any mode; real speech still passes.

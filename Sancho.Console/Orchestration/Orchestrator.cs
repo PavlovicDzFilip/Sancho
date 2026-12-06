@@ -51,7 +51,7 @@ public sealed class Orchestrator
     private readonly Display _display;
     private readonly AudioLevelMonitor _micMonitor;
     private readonly ILogger<Orchestrator> _logger;
-    private readonly Func<int, string, string, (AgentWorkspace Workspace, AgentRosterEntry Entry)>? _createWorkspace;
+    private readonly Func<int, string?, string, (AgentWorkspace Workspace, AgentRosterEntry Entry)>? _createWorkspace;
     private readonly Action<IReadOnlyList<AgentRosterEntry>>? _persistRoster;
     private readonly IReadOnlyList<string> _installedBackends;
     private readonly string? _defaultBackend;
@@ -100,7 +100,7 @@ public sealed class Orchestrator
         AudioLevelMonitor micMonitor,
         ILogger<Orchestrator> logger,
         IReadOnlyList<AgentRosterEntry>? rosterEntries = null,
-        Func<int, string, string, (AgentWorkspace Workspace, AgentRosterEntry Entry)>? createWorkspace = null,
+        Func<int, string?, string, (AgentWorkspace Workspace, AgentRosterEntry Entry)>? createWorkspace = null,
         Action<IReadOnlyList<AgentRosterEntry>>? persistRoster = null,
         KeyboardInput? keyboard = null,
         IReadOnlyList<string>? installedBackends = null,
@@ -568,7 +568,7 @@ public sealed class Orchestrator
                 dialog.Confirm();
                 if (dialog.Choice is { } choice)
                 {
-                    var error = CreateAgent(choice.Backend, choice.Directory);
+                    var error = CreateAgent(choice);
                     if (error is null)
                     {
                         _agentCreationDialog = null;
@@ -611,14 +611,15 @@ public sealed class Orchestrator
             _launchDirectory,
             _roster.All.Select(workspace => workspace.Directory),
             _pickerDirectoryExists,
-            _pickerGetDirectories);
+            _pickerGetDirectories,
+            notesMode: _cliArgs.Notes);
         _display.SetCreationDialog(_agentCreationDialog);
     }
 
     internal AgentCreationDialog? AgentCreationDialogForTests => _agentCreationDialog;
     internal bool IsNewAgentSelectedForTests => _display.IsNewAgentSelected;
 
-    private string? CreateAgent(string backend, string directory)
+    private string? CreateAgent(AgentCreationChoice choice)
     {
         if (_createWorkspace is null || _persistRoster is null
             || _micFanOut is null || _othersFanOut is null || _streamMetrics is null
@@ -637,10 +638,16 @@ public sealed class Orchestrator
         var rosterAdded = false;
         try
         {
-            if (_roster.All.Any(workspace => AgentCreationDialog.DirectoriesEqual(workspace.Directory, directory)))
+            if (_roster.All.Any(workspace => AgentCreationDialog.DirectoriesEqual(workspace.Directory, choice.Directory)))
                 throw new InvalidOperationException("Choose a directory that is not already assigned to an agent.");
 
-            var (created, entry) = _createWorkspace(_roster.All.Count + 1, backend, directory);
+            var backend = choice switch
+            {
+                AgentCreationChoice.BackendChoice selected => selected.Backend,
+                AgentCreationChoice.NotesChoice => null,
+                _ => throw new UnreachableException($"Unknown agent creation choice: {choice.GetType().Name}.")
+            };
+            var (created, entry) = _createWorkspace(_roster.All.Count + 1, backend, choice.Directory);
             workspace = created;
             if (!_display.CanAddAgent(workspace.Id) || !_roster.CanAdd(workspace))
                 throw new InvalidOperationException($"Agent '{workspace.Id}' is already registered.");

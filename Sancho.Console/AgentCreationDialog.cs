@@ -19,12 +19,17 @@ internal sealed record AgentCreationDirectoryRow(
     string? Path,
     bool Available);
 
-internal sealed record AgentCreationChoice(string Backend, string Directory);
+internal abstract record AgentCreationChoice(string Directory)
+{
+    internal sealed record BackendChoice(string Backend, string Directory) : AgentCreationChoice(Directory);
+    internal sealed record NotesChoice(string Directory) : AgentCreationChoice(Directory);
+}
 
 /// <summary>State and navigation rules for the modal New Agent picker.</summary>
 internal sealed class AgentCreationDialog
 {
     private readonly string[] _backends;
+    private readonly bool _notesMode;
     private readonly HashSet<string> _occupiedDirectories;
     private readonly Func<string, bool> _directoryExists;
     private readonly Func<string, string[]> _getDirectories;
@@ -37,9 +42,11 @@ internal sealed class AgentCreationDialog
         string launchDirectory,
         IEnumerable<string> occupiedDirectories,
         Func<string, bool>? directoryExists = null,
-        Func<string, string[]>? getDirectories = null)
+        Func<string, string[]>? getDirectories = null,
+        bool notesMode = false)
     {
         _backends = backends.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        _notesMode = notesMode;
         _directoryExists = directoryExists ?? Directory.Exists;
         _getDirectories = getDirectories ?? Directory.GetDirectories;
         _pathComparer = OperatingSystem.IsWindows()
@@ -49,14 +56,14 @@ internal sealed class AgentCreationDialog
             .Select(NormalizeDirectory)
             .ToHashSet(_pathComparer);
         CurrentDirectory = NormalizeDirectory(launchDirectory);
-        Stage = AgentCreationStage.Backend;
+        Stage = notesMode ? AgentCreationStage.Directory : AgentCreationStage.Backend;
         _selectedIndex = Array.FindIndex(
             _backends,
             backend => string.Equals(backend, defaultBackend, StringComparison.OrdinalIgnoreCase));
         if (_selectedIndex < 0)
             _selectedIndex = 0;
         RefreshDirectoryRows();
-        if (_backends.Length == 0)
+        if (!_notesMode && _backends.Length == 0)
             Error = "No supported agent CLIs were found on PATH.";
     }
 
@@ -64,6 +71,7 @@ internal sealed class AgentCreationDialog
     internal int SelectedIndex => _selectedIndex;
     internal string CurrentDirectory { get; private set; }
     internal string? Error { get; private set; }
+    internal bool NotesMode => _notesMode;
     internal AgentCreationChoice? Choice { get; private set; }
     internal bool IsCancelled { get; private set; }
     internal IReadOnlyList<string> Backends => _backends;
@@ -120,7 +128,9 @@ internal sealed class AgentCreationDialog
                     return;
                 }
 
-                Choice = new AgentCreationChoice(_backends[_selectedBackendIndex], CurrentDirectory);
+                Choice = _notesMode
+                    ? new AgentCreationChoice.NotesChoice(CurrentDirectory)
+                    : new AgentCreationChoice.BackendChoice(_backends[_selectedBackendIndex], CurrentDirectory);
                 return;
             default:
                 throw new InvalidOperationException($"Unknown directory row: {row.Kind}.");
@@ -136,8 +146,8 @@ internal sealed class AgentCreationDialog
     internal void PrepareRetry(string error)
     {
         Choice = null;
-        Stage = AgentCreationStage.Backend;
-        _selectedIndex = _backendIndex;
+        Stage = _notesMode ? AgentCreationStage.Directory : AgentCreationStage.Backend;
+        _selectedIndex = _notesMode ? 0 : _backendIndex;
         Error = error;
     }
 

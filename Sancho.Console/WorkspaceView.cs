@@ -233,7 +233,7 @@ internal static class WorkspaceView
         }
         else
         {
-            lines.Add(new StyledLine("Backend: " + dialog.SelectedBackend));
+            lines.Add(new StyledLine(dialog.NotesMode ? "Mode: notes" : "Backend: " + dialog.SelectedBackend));
             lines.Add(new StyledLine("Directory: " + dialog.CurrentDirectory));
             var visibleCount = Math.Min(8, Math.Max(1, height - 12));
             var start = Math.Clamp(dialog.SelectedIndex - visibleCount + 1, 0,

@@ -87,7 +87,7 @@ internal static class OrchestratorTestSeams
         AudioLevelMonitor micMonitor,
         ILogger<Orchestrator>? logger = null,
         IReadOnlyList<AgentRosterEntry>? rosterEntries = null,
-        Func<int, string, string, (AgentWorkspace Workspace, AgentRosterEntry Entry)>? createWorkspace = null,
+        Func<int, string?, string, (AgentWorkspace Workspace, AgentRosterEntry Entry)>? createWorkspace = null,
         Action<IReadOnlyList<AgentRosterEntry>>? persistRoster = null,
         KeyboardInput? keyboard = null,
         IReadOnlyList<string>? installedBackends = null,

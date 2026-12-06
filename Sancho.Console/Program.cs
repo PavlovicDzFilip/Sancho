@@ -499,7 +499,7 @@ async Task<int> Run()
 
         var runtimeEntries = planned.Select(agent => agent.Entry).ToList();
         (AgentWorkspace Workspace, AgentRosterEntry Entry) CreateRuntimeWorkspace(
-            int number, string backend, string directory)
+            int number, string? backend, string directory)
         {
             var leaf = AgentRoster.DisplayNameFor(directory);
             var names = runtimeEntries.Select(entry => entry.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);

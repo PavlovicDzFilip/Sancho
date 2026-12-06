@@ -22,7 +22,7 @@ public sealed class AgentCreationDialogTests
         Assert.Equal(target, dialog.CurrentDirectory);
         dialog.Confirm();
 
-        Assert.Equal(new AgentCreationChoice("codex", target), dialog.Choice);
+        Assert.Equal(new AgentCreationChoice.BackendChoice("codex", target), dialog.Choice);
         Assert.False(dialog.IsCancelled);
     }
 
@@ -42,7 +42,7 @@ public sealed class AgentCreationDialogTests
 
         Assert.Equal(root.Path, dialog.CurrentDirectory);
         dialog.Confirm();
-        Assert.Equal(new AgentCreationChoice("claude", root.Path), dialog.Choice);
+        Assert.Equal(new AgentCreationChoice.BackendChoice("claude", root.Path), dialog.Choice);
     }
 
     [Fact]
@@ -62,7 +62,7 @@ public sealed class AgentCreationDialogTests
         dialog.Confirm();
         dialog.Confirm();
 
-        Assert.Equal(new AgentCreationChoice("codex", child), dialog.Choice);
+        Assert.Equal(new AgentCreationChoice.BackendChoice("codex", child), dialog.Choice);
     }
 
     [Fact]

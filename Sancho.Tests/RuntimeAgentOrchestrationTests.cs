@@ -24,7 +24,7 @@ public sealed class RuntimeAgentOrchestrationTests
         var created = new List<RuntimeAgentService>();
         var requestedNumbers = new List<int>();
         var rosterPath = Path.Combine(temp.Path, "agents.json");
-        (AgentWorkspace Workspace, AgentRosterEntry Entry) CreateRuntimeWorkspace(int number, string backend, string directory)
+        (AgentWorkspace Workspace, AgentRosterEntry Entry) CreateRuntimeWorkspace(int number, string? backend, string directory)
         {
             requestedNumbers.Add(number);
             var service = new RuntimeAgentService();
@@ -341,7 +341,7 @@ public sealed class RuntimeAgentOrchestrationTests
         using var display = new Display(
             [], new StringWriter(), () => (80, 24), OutputMode.Plain, () => false, showRoster: true);
         using var runLifetime = new CancellationTokenSource();
-        var requested = new List<(string Backend, string Directory)>();
+        var requested = new List<(string? Backend, string Directory)>();
         var persisted = new List<AgentRosterEntry[]>();
         var orchestrator = OrchestratorTestSeams.CreateWithWorkspaces(
             null!, null!, CliArgs.Parse([]), [], display, new AudioLevelMonitor(),
@@ -379,6 +379,74 @@ public sealed class RuntimeAgentOrchestrationTests
         Assert.Equal([("codex", temp.Path), ("claude", otherDirectory)], requested);
         Assert.Equal("claude", Assert.Single(persisted[^1], entry => entry.Name == "picker-2").Backend);
         Assert.Equal(otherDirectory, persisted[^1].Single(entry => entry.Name == "picker-2").Directory);
+        await orchestrator.StopRuntimeAgentTestSeamAsync();
+    }
+
+    [Fact]
+    public async Task NotesModeNewAgentSkipsBackendPickerAndCreatesNotesWorkspace()
+    {
+        using var temp = new TempDir();
+        var firstDirectory = Path.Combine(temp.Path, "notes-one");
+        var secondDirectory = Path.Combine(temp.Path, "notes-two");
+        Directory.CreateDirectory(firstDirectory);
+        Directory.CreateDirectory(secondDirectory);
+        using var display = new Display(
+            [], new StringWriter(), () => (80, 24), OutputMode.Plain, () => false, showRoster: true);
+        using var runLifetime = new CancellationTokenSource();
+        var requests = new List<string?>();
+        var persisted = new List<AgentRosterEntry[]>();
+        var orchestrator = OrchestratorTestSeams.CreateWithWorkspaces(
+            null!, null!, CliArgs.Parse(["--notes"]), [], display, new AudioLevelMonitor(),
+            createWorkspace: (number, backend, directory) =>
+            {
+                requests.Add(backend);
+                var name = $"notes-{number}";
+                var workspace = new AgentWorkspace(
+                    new AgentDescriptor(name, number, name),
+                    null,
+                    directory,
+                    notesMode: true,
+                    subscribesToOthers: false,
+                    thread: null,
+                    new StreamMute(),
+                    new StreamMute(),
+                    display,
+                    new AudioLevelMonitor(),
+                    NoLocalCommands.Instance,
+                    NullLogger<AgentWorkspace>.Instance,
+                    NullLogger<LocalLane>.Instance);
+                return (workspace, new AgentRosterEntry(
+                    name, directory, backend, true, false, null, null));
+            },
+            persistRoster: entries => persisted.Add(entries.ToArray()),
+            keyboard: new KeyboardInput(available: true),
+            installedBackends: ["codex"],
+            defaultBackend: "codex",
+            launchDirectory: temp.Path);
+        orchestrator.PrepareRuntimeAgentTestSeam(runLifetime);
+
+        CreateFromNewAgentAction(orchestrator, directory: firstDirectory);
+        Assert.Equal([firstDirectory], orchestrator.Workspaces.Select(workspace => workspace.Directory));
+        Assert.True(orchestrator.Workspaces[0].NotesMode);
+        Assert.Equal([null], requests);
+        Assert.Equal(firstDirectory, Assert.Single(persisted).Single().Directory);
+        Assert.True(persisted[0][0].Notes);
+        Assert.Null(persisted[0][0].Backend);
+
+        CreateFromNewAgentAction(orchestrator, panelAlreadyFocused: true, directory: secondDirectory);
+        Assert.Equal([null, null], requests);
+        Assert.Equal([firstDirectory, secondDirectory], persisted[^1].Select(entry => entry.Directory));
+        Assert.All(orchestrator.Workspaces, workspace => Assert.True(workspace.NotesMode));
+
+        if (!orchestrator.IsNewAgentSelectedForTests)
+            orchestrator.HandleCommand(new InputCommand.Scroll(
+                ScrollTarget.Chat, ScrollUnit.Line, ScrollDirection.Newer));
+        orchestrator.HandleCommand(new InputCommand.CommitDraft());
+        Assert.Equal(AgentCreationStage.Directory, orchestrator.AgentCreationDialogForTests?.Stage);
+        orchestrator.HandleCommand(new InputCommand.ClearDraft());
+        Assert.Null(orchestrator.AgentCreationDialogForTests);
+        Assert.Equal(2, requests.Count);
+        Assert.Equal(2, persisted[^1].Length);
         await orchestrator.StopRuntimeAgentTestSeamAsync();
     }
 
@@ -436,27 +504,30 @@ public sealed class RuntimeAgentOrchestrationTests
         orchestrator.HandleCommand(new InputCommand.CommitDraft());
         var dialog = orchestrator.AgentCreationDialogForTests
             ?? throw new InvalidOperationException("The New Agent picker did not open.");
-        var backendIndex = backend is null
-            ? Array.IndexOf(dialog.Backends.ToArray(), dialog.SelectedBackend)
-            : Array.IndexOf(dialog.Backends.ToArray(), backend);
-        if (backendIndex < 0)
-            throw new InvalidOperationException($"Backend '{backend}' is not in the picker.");
-        while (dialog.SelectedIndex < backendIndex)
+        if (dialog.Stage == AgentCreationStage.Backend)
         {
-            orchestrator.HandleCommand(new InputCommand.Scroll(
-                ScrollTarget.Chat, ScrollUnit.Line, ScrollDirection.Newer));
-            dialog = orchestrator.AgentCreationDialogForTests!;
-        }
-        while (dialog.SelectedIndex > backendIndex)
-        {
-            orchestrator.HandleCommand(new InputCommand.Scroll(
-                ScrollTarget.Chat, ScrollUnit.Line, ScrollDirection.Older));
-            dialog = orchestrator.AgentCreationDialogForTests!;
-        }
+            var backendIndex = backend is null
+                ? Array.IndexOf(dialog.Backends.ToArray(), dialog.SelectedBackend)
+                : Array.IndexOf(dialog.Backends.ToArray(), backend);
+            if (backendIndex < 0)
+                throw new InvalidOperationException($"Backend '{backend}' is not in the picker.");
+            while (dialog.SelectedIndex < backendIndex)
+            {
+                orchestrator.HandleCommand(new InputCommand.Scroll(
+                    ScrollTarget.Chat, ScrollUnit.Line, ScrollDirection.Newer));
+                dialog = orchestrator.AgentCreationDialogForTests!;
+            }
+            while (dialog.SelectedIndex > backendIndex)
+            {
+                orchestrator.HandleCommand(new InputCommand.Scroll(
+                    ScrollTarget.Chat, ScrollUnit.Line, ScrollDirection.Older));
+                dialog = orchestrator.AgentCreationDialogForTests!;
+            }
 
-        orchestrator.HandleCommand(new InputCommand.CommitDraft());
-        dialog = orchestrator.AgentCreationDialogForTests
-            ?? throw new InvalidOperationException("The directory picker did not open.");
+            orchestrator.HandleCommand(new InputCommand.CommitDraft());
+            dialog = orchestrator.AgentCreationDialogForTests
+                ?? throw new InvalidOperationException("The directory picker did not open.");
+        }
         if (directory is not null)
         {
             while (!AgentCreationDialog.DirectoriesEqual(dialog.CurrentDirectory, directory))

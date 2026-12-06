@@ -51,8 +51,13 @@ public sealed class Orchestrator
     private readonly Display _display;
     private readonly AudioLevelMonitor _micMonitor;
     private readonly ILogger<Orchestrator> _logger;
-    private readonly Func<int, (AgentWorkspace Workspace, AgentRosterEntry Entry)>? _createWorkspace;
+    private readonly Func<int, string, string, (AgentWorkspace Workspace, AgentRosterEntry Entry)>? _createWorkspace;
     private readonly Action<IReadOnlyList<AgentRosterEntry>>? _persistRoster;
+    private readonly IReadOnlyList<string> _installedBackends;
+    private readonly string? _defaultBackend;
+    private readonly string _launchDirectory;
+    private readonly Func<string, bool>? _pickerDirectoryExists;
+    private readonly Func<string, string[]>? _pickerGetDirectories;
     private readonly List<AgentRosterEntry> _rosterEntries;
     private readonly List<(CancellationTokenSource Lifetime, Task Task)> _agentRuns = [];
     private readonly List<Task> _laneTasks = [];
@@ -64,6 +69,7 @@ public sealed class Orchestrator
     private CancellationTokenSource? _activeCts;
     private CancellationTokenSource? _captureCts;
     private bool _transcriptionConnected;
+    private AgentCreationDialog? _agentCreationDialog;
 
     // Owns the interactive key loop and the raw-mode setting it changes.
     private readonly KeyboardInput _keyboard;
@@ -94,9 +100,14 @@ public sealed class Orchestrator
         AudioLevelMonitor micMonitor,
         ILogger<Orchestrator> logger,
         IReadOnlyList<AgentRosterEntry>? rosterEntries = null,
-        Func<int, (AgentWorkspace Workspace, AgentRosterEntry Entry)>? createWorkspace = null,
+        Func<int, string, string, (AgentWorkspace Workspace, AgentRosterEntry Entry)>? createWorkspace = null,
         Action<IReadOnlyList<AgentRosterEntry>>? persistRoster = null,
-        KeyboardInput? keyboard = null)
+        KeyboardInput? keyboard = null,
+        IReadOnlyList<string>? installedBackends = null,
+        string? defaultBackend = null,
+        string? launchDirectory = null,
+        Func<string, bool>? pickerDirectoryExists = null,
+        Func<string, string[]>? pickerGetDirectories = null)
     {
         _audioSourceFactory = audioSourceFactory;
         _transcriptionService = transcriptionService;
@@ -108,6 +119,11 @@ public sealed class Orchestrator
         _rosterEntries = [.. rosterEntries ?? []];
         _createWorkspace = createWorkspace;
         _persistRoster = persistRoster;
+        _installedBackends = installedBackends ?? [];
+        _defaultBackend = defaultBackend;
+        _launchDirectory = launchDirectory ?? Directory.GetCurrentDirectory();
+        _pickerDirectoryExists = pickerDirectoryExists;
+        _pickerGetDirectories = pickerGetDirectories;
         _keyboard = keyboard ?? new KeyboardInput();
 
         foreach (var workspace in workspaces)
@@ -414,6 +430,9 @@ public sealed class Orchestrator
     /// </summary>
     internal bool HandleCommand(InputCommand command)
     {
+        if (_agentCreationDialog is { } dialog)
+            return HandleAgentCreationCommand(dialog, command);
+
         if (_display.Focus != FocusPanel.Normal)
         {
             switch (command)
@@ -445,7 +464,7 @@ public sealed class Orchestrator
 
                 case InputCommand.CommitDraft:
                     if (_display.Focus == FocusPanel.Agents && _display.IsNewAgentSelected)
-                        CreateAgent();
+                        OpenAgentCreationDialog();
                     else
                         _display.SetFocus(FocusPanel.Normal);
                     return true;
@@ -534,14 +553,79 @@ public sealed class Orchestrator
         }
     }
 
-    private void CreateAgent()
+    private bool HandleAgentCreationCommand(AgentCreationDialog dialog, InputCommand command)
+    {
+        switch (command)
+        {
+            case InputCommand.InterruptOrQuit:
+                return HandleInterruptRequest(Clock(), InterruptSource.Key)
+                    == InterruptOutcome.Continue;
+            case InputCommand.Scroll scroll:
+                dialog.MoveSelection(scroll.Direction == ScrollDirection.Older ? -1 : 1);
+                _display.SetCreationDialog(dialog);
+                return true;
+            case InputCommand.CommitDraft:
+                dialog.Confirm();
+                if (dialog.Choice is { } choice)
+                {
+                    var error = CreateAgent(choice.Backend, choice.Directory);
+                    if (error is null)
+                    {
+                        _agentCreationDialog = null;
+                        _display.SetCreationDialog(null);
+                    }
+                    else
+                    {
+                        dialog.PrepareRetry(error);
+                        _agentCreationDialog = dialog;
+                        _display.SetCreationDialog(dialog);
+                    }
+                }
+                else
+                    _display.SetCreationDialog(dialog);
+
+                return true;
+            case InputCommand.ClearDraft:
+                dialog.Cancel();
+                _agentCreationDialog = null;
+                _display.SetCreationDialog(null);
+                return true;
+            case InputCommand.FocusNext:
+            case InputCommand.FocusPrevious:
+            case InputCommand.ToggleMicMute:
+            case InputCommand.ToggleOthersMute:
+            case InputCommand.InsertCharacter:
+            case InputCommand.RemoveLastCharacter:
+            case InputCommand.Ignore:
+                return true;
+            default:
+                throw new UnreachableException($"Unhandled picker command: {command.GetType().Name}");
+        }
+    }
+
+    private void OpenAgentCreationDialog()
+    {
+        _agentCreationDialog = new AgentCreationDialog(
+            _installedBackends,
+            _defaultBackend,
+            _launchDirectory,
+            _roster.All.Select(workspace => workspace.Directory),
+            _pickerDirectoryExists,
+            _pickerGetDirectories);
+        _display.SetCreationDialog(_agentCreationDialog);
+    }
+
+    internal AgentCreationDialog? AgentCreationDialogForTests => _agentCreationDialog;
+    internal bool IsNewAgentSelectedForTests => _display.IsNewAgentSelected;
+
+    private string? CreateAgent(string backend, string directory)
     {
         if (_createWorkspace is null || _persistRoster is null
             || _micFanOut is null || _othersFanOut is null || _streamMetrics is null
             || _captureCts is null || _activeCts is null)
         {
             _logger.LogWarning("New Agent is unavailable before the interactive run is ready.");
-            return;
+            return "New Agent is unavailable before the interactive run is ready.";
         }
 
         AgentWorkspace? workspace = null;
@@ -553,7 +637,10 @@ public sealed class Orchestrator
         var rosterAdded = false;
         try
         {
-            var (created, entry) = _createWorkspace(_roster.All.Count + 1);
+            if (_roster.All.Any(workspace => AgentCreationDialog.DirectoriesEqual(workspace.Directory, directory)))
+                throw new InvalidOperationException("Choose a directory that is not already assigned to an agent.");
+
+            var (created, entry) = _createWorkspace(_roster.All.Count + 1, backend, directory);
             workspace = created;
             if (!_display.CanAddAgent(workspace.Id) || !_roster.CanAdd(workspace))
                 throw new InvalidOperationException($"Agent '{workspace.Id}' is already registered.");
@@ -587,6 +674,7 @@ public sealed class Orchestrator
 
             StartWorkspace(workspace, _activeCts.Token);
             _display.SelectAgent(workspace.Id);
+            return null;
         }
         catch (Exception ex) when (
             ex is InvalidOperationException or IOException or UnauthorizedAccessException or ArgumentException)
@@ -633,10 +721,7 @@ public sealed class Orchestrator
             _rosterEntries.Clear();
             _rosterEntries.AddRange(previousEntries);
             _logger.LogError("Could not create agent workspace: {Message}", ex.Message);
-            if (WorkspaceFor(_display.SelectedAgentId) is { } selected)
-                selected.AppendLine($"⚠ Could not create agent: {ex.Message}", Display.HistoryColor.Error);
-            else
-                _display.AppendEmptyLine($"⚠ Could not create agent: {ex.Message}", Display.HistoryColor.Error);
+            return $"Could not create agent: {ex.Message}";
         }
     }
 

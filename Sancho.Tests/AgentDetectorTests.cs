@@ -52,6 +52,16 @@ public class AgentDetectorTests
         Assert.False(AgentDetector.IsOnPath("claude", dir.Path));
     }
 
+    [Fact]
+    public void InstalledBackends_ContainsOnlySupportedExecutablesOnPath()
+    {
+        using var dir = new TempDir();
+        dir.WriteExecutable("cursor-agent");
+        dir.WriteExecutable("codex");
+
+        Assert.Equal(["cursor", "codex"], AgentDetector.InstalledBackends(dir.Path));
+    }
+
     /// <summary>Wipes itself on dispose.</summary>
     private sealed class TempDir : IDisposable
     {

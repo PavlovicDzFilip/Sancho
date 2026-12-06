@@ -54,6 +54,7 @@ public sealed class Display : IDisposable
     private int _lastWidth = -1;
     private int _lastHeight = -1;
     private string[]? _lastFrame;
+    private AgentCreationDialog? _creationDialog;
 
     // ── Value objects ─────────────────────────────────────────────
 
@@ -161,6 +162,17 @@ public sealed class Display : IDisposable
     }
 
     internal bool IsNewAgentSelected => _showRoster && _selectedRowIndex == _panes.Count;
+
+    internal AgentCreationDialog? CreationDialog => _creationDialog;
+
+    internal void SetCreationDialog(AgentCreationDialog? dialog)
+    {
+        lock (_renderLock)
+        {
+            _creationDialog = dialog;
+            RepaintLocked();
+        }
+    }
 
     /// <summary>The last rendered frame (test seam; empty before the first frame).</summary>
     internal IReadOnlyList<string> LastFrame => _lastFrame ?? [];
@@ -546,7 +558,8 @@ public sealed class Display : IDisposable
             NewAgentSelected: IsNewAgentSelected,
             Focus: Focus,
             AgentsViewport: _agentsViewport,
-            HelpViewport: _helpViewport);
+            HelpViewport: _helpViewport,
+            CreationDialog: _creationDialog);
 
     private WorkspaceState BuildEmptyStateLocked()
         => new(
@@ -558,7 +571,8 @@ public sealed class Display : IDisposable
             NewAgentSelected: IsNewAgentSelected,
             Focus: Focus,
             AgentsViewport: _agentsViewport,
-            HelpViewport: _helpViewport);
+            HelpViewport: _helpViewport,
+            CreationDialog: _creationDialog);
 
     /// <summary>
     /// Two lines per agent: identity/status, then independent mic/Others gates.

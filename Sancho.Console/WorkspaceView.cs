@@ -33,7 +33,8 @@ internal sealed record WorkspaceState(
     bool NewAgentSelected = false,
     FocusPanel Focus = FocusPanel.Normal,
     ScrollViewport? AgentsViewport = null,
-    ScrollViewport? HelpViewport = null);
+    ScrollViewport? HelpViewport = null,
+    AgentCreationDialog? CreationDialog = null);
 
 /// <summary>
 /// Composes the Spectre layout (help sidebar, chat, pinned status, queue),
@@ -94,6 +95,9 @@ internal static class WorkspaceView
         cachesRefreshed = false;
         if (width < MinimumWidth || height < MinimumHeight)
             return TooSmallNotice(width, height);
+
+        if (state.CreationDialog is { } dialog)
+            return RenderCreationDialog(dialog, width, height, ansi);
 
         var sidebarWidth = width / 4;
         var rightWidth = width - sidebarWidth;
@@ -211,6 +215,70 @@ internal static class WorkspaceView
         var root = new Layout("root").SplitColumns(left, right);
 
         return RenderToRows(root, width, height, ansi);
+    }
+
+    private static IReadOnlyList<string> RenderCreationDialog(
+        AgentCreationDialog dialog, int width, int height, bool ansi)
+    {
+        var lines = new List<StyledLine>();
+        if (dialog.Stage == AgentCreationStage.Backend)
+        {
+            lines.Add(new StyledLine("Choose an installed backend"));
+            for (var index = 0; index < dialog.Backends.Count; index++)
+            {
+                var marker = dialog.SelectedIndex == index ? "▸ " : "  ";
+                lines.Add(new StyledLine(marker + dialog.Backends[index],
+                    dialog.SelectedIndex == index ? "\e[7m" : null));
+            }
+        }
+        else
+        {
+            lines.Add(new StyledLine("Backend: " + dialog.SelectedBackend));
+            lines.Add(new StyledLine("Directory: " + dialog.CurrentDirectory));
+            var visibleCount = Math.Min(8, Math.Max(1, height - 12));
+            var start = Math.Clamp(dialog.SelectedIndex - visibleCount + 1, 0,
+                Math.Max(0, dialog.DirectoryRows.Count - visibleCount));
+            for (var index = start; index < Math.Min(dialog.DirectoryRows.Count, start + visibleCount); index++)
+            {
+                var row = dialog.DirectoryRows[index];
+                var marker = dialog.SelectedIndex == index ? "▸ " : "  ";
+                var suffix = row.Kind == AgentCreationDirectoryRowKind.UseCurrent && !row.Available
+                    ? " (already assigned)"
+                    : row.Kind == AgentCreationDirectoryRowKind.UseCurrent
+                        ? " → " + row.Path
+                        : "";
+                lines.Add(new StyledLine(marker + row.Label + suffix,
+                    dialog.SelectedIndex == index ? "\e[7m" : null));
+            }
+        }
+
+        if (dialog.Error is { Length: > 0 } error)
+            lines.Add(new StyledLine(error, "\e[33m"));
+        lines.Add(new StyledLine("↑/↓ move · Enter select · Esc cancel", DimAnsi));
+
+        var widest = lines.Max(line => line.Text.GetCellWidth());
+        var panelWidth = Math.Min(width - 4, Math.Clamp(widest + 4, 42, 72));
+        var panelHeight = Math.Min(height - 4, Math.Max(8, lines.Count + 4));
+        var panel = PanelFor(lines);
+        panel.Header = new PanelHeader(
+            dialog.Stage == AgentCreationStage.Backend ? "New Agent · Backend" : "New Agent · Directory",
+            Justify.Left);
+        panel.BorderStyle = new Style(Color.Cyan);
+        var panelRows = RenderToRows(panel, panelWidth, panelHeight, ansi);
+        var top = Math.Max(0, (height - panelRows.Count) / 2);
+        var left = Math.Max(0, (width - panelWidth) / 2);
+        var frame = Enumerable.Repeat(new string(' ', width), height).ToArray();
+        for (var index = 0; index < panelRows.Count && top + index < frame.Length; index++)
+        {
+            var row = panelRows[index];
+            var plain = StyledText.ToPlain(row);
+            var cells = plain.GetCellWidth();
+            if (cells > panelWidth)
+                row = TextFold.FoldLine(new StyledLine(plain), panelWidth)[0].Text;
+            frame[top + index] = new string(' ', left) + row;
+        }
+
+        return frame;
     }
 
     /// <summary>

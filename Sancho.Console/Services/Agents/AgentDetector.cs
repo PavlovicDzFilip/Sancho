@@ -57,6 +57,13 @@ public static class AgentDetector
         return false;
     }
 
+    /// <summary>Supported CLI backends present on PATH, in product display order.</summary>
+    internal static IReadOnlyList<string> InstalledBackends(string? pathEnv = null)
+        => Supported
+            .Where(agent => IsOnPath(agent.Executable, pathEnv))
+            .Select(agent => agent.Name)
+            .ToArray();
+
     /// <summary>
     /// PATHEXT from the environment, plus the bare name (extensionless
     /// binaries exist too). Fallback covers PATHEXT being unset or mangled.

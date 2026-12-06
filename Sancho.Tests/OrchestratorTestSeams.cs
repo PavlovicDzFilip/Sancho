@@ -87,11 +87,18 @@ internal static class OrchestratorTestSeams
         AudioLevelMonitor micMonitor,
         ILogger<Orchestrator>? logger = null,
         IReadOnlyList<AgentRosterEntry>? rosterEntries = null,
-        Func<int, (AgentWorkspace Workspace, AgentRosterEntry Entry)>? createWorkspace = null,
+        Func<int, string, string, (AgentWorkspace Workspace, AgentRosterEntry Entry)>? createWorkspace = null,
         Action<IReadOnlyList<AgentRosterEntry>>? persistRoster = null,
-        KeyboardInput? keyboard = null)
+        KeyboardInput? keyboard = null,
+        IReadOnlyList<string>? installedBackends = null,
+        string? defaultBackend = null,
+        string? launchDirectory = null,
+        Func<string, bool>? pickerDirectoryExists = null,
+        Func<string, string[]>? pickerGetDirectories = null)
         => new(audioSourceFactory, transcriptionService, cliArgs, workspaces, display, micMonitor,
-            logger ?? NullLogger<Orchestrator>.Instance, rosterEntries, createWorkspace, persistRoster, keyboard);
+            logger ?? NullLogger<Orchestrator>.Instance, rosterEntries, createWorkspace, persistRoster,
+            keyboard, installedBackends, defaultBackend, launchDirectory,
+            pickerDirectoryExists, pickerGetDirectories);
 
     private static string ResolveDirectory(CliArgs cliArgs)
         // Keep a missing --dir as missing: the local lane must give up, exactly

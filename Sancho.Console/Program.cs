@@ -498,16 +498,15 @@ async Task<int> Run()
         }
 
         var runtimeEntries = planned.Select(agent => agent.Entry).ToList();
-        (AgentWorkspace Workspace, AgentRosterEntry Entry) CreateRuntimeWorkspace(int number)
+        (AgentWorkspace Workspace, AgentRosterEntry Entry) CreateRuntimeWorkspace(
+            int number, string backend, string directory)
         {
-            var directory = targetDir;
             var leaf = AgentRoster.DisplayNameFor(directory);
             var names = runtimeEntries.Select(entry => entry.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var name = leaf;
             for (var suffix = 2; names.Contains(name); suffix++)
                 name = $"{leaf}#{suffix}";
 
-            var backend = cliArgs.Notes ? null : globalBackend;
             string? thread = null;
             AgentService? agent = null;
             if (backend is not null)
@@ -587,7 +586,12 @@ async Task<int> Run()
             provider.GetRequiredService<ILogger<Orchestrator>>(),
             runtimeEntries,
             CreateRuntimeWorkspace,
-            PersistRuntimeRoster);
+            PersistRuntimeRoster,
+            installedBackends: cliArgs.Notes
+                ? []
+                : AgentDetector.InstalledBackends(),
+            defaultBackend: globalBackend,
+            launchDirectory: targetDir);
 
         await orchestrator.RunAsync(cts.Token);
 

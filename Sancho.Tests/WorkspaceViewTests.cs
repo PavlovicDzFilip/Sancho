@@ -62,6 +62,23 @@ public class WorkspaceViewTests
             AgentsViewport: agentsViewport,
             HelpViewport: helpViewport);
 
+    [Fact]
+    public void AgentCreationDialogRendersAsCenteredModalAndSwitchesToDirectoryStage()
+    {
+        var dialog = new AgentCreationDialog(
+            ["codex"], "codex", Directory.GetCurrentDirectory(), []);
+        var backendRows = Render(State() with { CreationDialog = dialog });
+        Assert.Equal(Height, backendRows.Count);
+        Assert.Contains("New Agent", string.Join('\n', backendRows));
+        Assert.Contains("codex", string.Join('\n', backendRows));
+
+        dialog.Confirm();
+        var directoryRows = Render(State() with { CreationDialog = dialog });
+        Assert.Contains("Directory", string.Join('\n', directoryRows));
+        Assert.Contains("Use this directory", string.Join('\n', directoryRows));
+        Assert.Contains("Esc cancel", string.Join('\n', directoryRows));
+    }
+
     private static Style Style(string sgr)
         => StyledText.Parse($"\e[{sgr}mX")[0].Style;
 

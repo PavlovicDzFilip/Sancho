@@ -6,6 +6,10 @@ namespace Sancho.Tests;
 public sealed class AgentCreationDialogTests
 {
     [Fact]
+    public void CreationChoicesAreExactlyTheHandledSet()
+        => ClosedUnionAssertions.AssertCases<AgentCreationChoice>("BackendChoice", "NotesChoice");
+
+    [Fact]
     public void DefaultsToRunBackendAndCompletesWithSelectedBackendAndDirectory()
     {
         using var root = new TempDir();

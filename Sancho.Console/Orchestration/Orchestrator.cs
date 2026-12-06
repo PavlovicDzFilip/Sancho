@@ -35,7 +35,7 @@ internal enum InterruptOutcome
 /// <summary>
 /// Owns the run: capture setup, the transcription/typed routing, the shared
 /// interrupt/quit arm and shutdown. Per-agent state lives in each
-/// <see cref="AgentWorkspace"/>; this type owns no per-agent state.
+/// <see cref="AgentWorkspace"/>; this type coordinates each workspace's run lifetime.
 /// </summary>
 public sealed class Orchestrator
 {
@@ -59,8 +59,9 @@ public sealed class Orchestrator
     private readonly Func<string, bool>? _pickerDirectoryExists;
     private readonly Func<string, string[]>? _pickerGetDirectories;
     private readonly List<AgentRosterEntry> _rosterEntries;
-    private readonly List<(CancellationTokenSource Lifetime, Task Task)> _agentRuns = [];
-    private readonly List<Task> _laneTasks = [];
+    private readonly Dictionary<string, (CancellationTokenSource Lifetime, Task Task)> _agentRuns = [];
+    private readonly Dictionary<string, (CancellationTokenSource Lifetime, Task Task)> _laneRuns = [];
+    private readonly Dictionary<string, Action> _workspaceStreamUnregister = [];
     private StreamFanOut? _micFanOut;
     private StreamFanOut? _othersFanOut;
     private ChannelWriter<(string AgentId, bool FromMic, IAsyncEnumerable<byte[]> Audio)>? _streamWriter;
@@ -151,6 +152,17 @@ public sealed class Orchestrator
 
     internal void CompleteRuntimeRegistrationsForTests() => _streamWriter?.TryComplete();
 
+    internal void StartRuntimeWorkspaceForTests(AgentWorkspace workspace)
+    {
+        if (_activeCts is null || _streamMetrics is null || _micFanOut is null || _othersFanOut is null)
+            throw new InvalidOperationException("Runtime workspace tests are not initialized.");
+
+        _workspaceStreamUnregister[workspace.Id] = RegisterWorkspaceStreams(
+            workspace, hasLoopback: false, initialStreams: null,
+            _streamMetrics, _micFanOut, _othersFanOut);
+        StartWorkspace(workspace, _activeCts.Token);
+    }
+
     internal void PrepareRuntimeAgentTestSeam(CancellationTokenSource runLifetime)
     {
         _micFanOut = new StreamFanOut();
@@ -164,7 +176,7 @@ public sealed class Orchestrator
         _activeCts = runLifetime;
         _captureCts = runLifetime;
         _agentRuns.Clear();
-        _laneTasks.Clear();
+        _laneRuns.Clear();
     }
 
     internal async Task StopRuntimeAgentTestSeamAsync()
@@ -179,8 +191,9 @@ public sealed class Orchestrator
             workspace.LocalLane.Stop();
             workspace.LocalLane.Complete();
         }
-        await Task.WhenAll(_agentRuns.Select(run => run.Task).Concat(_laneTasks));
-        foreach (var run in _agentRuns)
+        await Task.WhenAll(
+            _agentRuns.Values.Select(run => run.Task).Concat(_laneRuns.Values.Select(run => run.Task)));
+        foreach (var run in _agentRuns.Values.Concat(_laneRuns.Values))
             run.Lifetime.Dispose();
         foreach (var workspace in _roster.All)
             workspace.Dispose();
@@ -325,7 +338,8 @@ public sealed class Orchestrator
         _streamWriter = streamRegistrations.Writer;
         _streamReader = streamRegistrations.Reader;
         foreach (var workspace in active)
-            RegisterWorkspaceStreams(workspace, loopback is not null, streams, streamMetrics, micFanOut, othersFanOut);
+            _workspaceStreamUnregister[workspace.Id] = RegisterWorkspaceStreams(
+                workspace, loopback is not null, streams, streamMetrics, micFanOut, othersFanOut);
         foreach (var stream in streams)
             streamRegistrations.Writer.TryWrite(stream);
 
@@ -350,7 +364,7 @@ public sealed class Orchestrator
         // only that workspace's queue/input while the process and every other
         // agent keep running.
         _agentRuns.Clear();
-        _laneTasks.Clear();
+        _laneRuns.Clear();
         foreach (var workspace in active)
             StartWorkspace(workspace, cts.Token);
 
@@ -397,8 +411,8 @@ public sealed class Orchestrator
             var shutdownTasks = new List<Task> { captureTask, transcribeTask, micTask, micFanOutTask };
             if (loopbackTask is not null) shutdownTasks.Add(loopbackTask);
             if (othersFanOutTask is not null) shutdownTasks.Add(othersFanOutTask);
-            shutdownTasks.AddRange(_agentRuns.Select(run => run.Task));
-            shutdownTasks.AddRange(_laneTasks);
+            shutdownTasks.AddRange(_agentRuns.Values.Select(run => run.Task));
+            shutdownTasks.AddRange(_laneRuns.Values.Select(run => run.Task));
             await Task.WhenAll(shutdownTasks);
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
@@ -407,7 +421,7 @@ public sealed class Orchestrator
         finally
         {
             System.Console.CancelKeyPress -= OnCancelKeyPress;
-            foreach (var run in _agentRuns)
+            foreach (var run in _agentRuns.Values.Concat(_laneRuns.Values))
                 run.Lifetime.Dispose();
             foreach (var workspace in _roster.All)
                 workspace.Dispose();
@@ -453,6 +467,10 @@ public sealed class Orchestrator
                 _display.SelectPreviousAgent();
                 return true;
 
+            case InputCommand.RemoveSelectedAgent:
+                RemoveSelectedAgent();
+                return true;
+
             case InputCommand.OpenAgentCreationDialog:
                 if (_display.ShowRoster)
                     OpenAgentCreationDialog();
@@ -494,6 +512,7 @@ public sealed class Orchestrator
         switch (command)
         {
             case InputCommand.SelectPreviousAgent:
+            case InputCommand.RemoveSelectedAgent:
                 return true;
             case InputCommand.InterruptOrQuit:
                 return HandleInterruptRequest(Clock(), InterruptSource.Key)
@@ -600,6 +619,7 @@ public sealed class Orchestrator
             workspace.SetInputAvailable(_keyboard.IsAvailable);
             unregisterStreams = RegisterWorkspaceStreams(
                 workspace, MeetingMode, null, _streamMetrics, _micFanOut, _othersFanOut);
+            _workspaceStreamUnregister[workspace.Id] = unregisterStreams;
             if (workspace.NotesMode)
                 workspace.AnnounceNotesOpened();
             else
@@ -624,6 +644,8 @@ public sealed class Orchestrator
             try
             {
                 unregisterStreams?.Invoke();
+                if (workspace is not null)
+                    _workspaceStreamUnregister.Remove(workspace.Id);
             }
             catch (Exception cleanupError) when (
                 cleanupError is InvalidOperationException or IOException or ObjectDisposedException)
@@ -664,6 +686,78 @@ public sealed class Orchestrator
             _rosterEntries.AddRange(previousEntries);
             _logger.LogError("Could not create agent workspace: {Message}", ex.Message);
             return $"Could not create agent: {ex.Message}";
+        }
+    }
+
+    private void RemoveSelectedAgent()
+    {
+        if (_display.IsNewAgentSelected || _persistRoster is null)
+            return;
+
+        var id = _display.SelectedAgentId;
+        var workspace = _roster.ById(id);
+        if (workspace is null)
+            return;
+
+        var remainingEntries = _rosterEntries.Where(entry => entry.Name != id).ToArray();
+        try
+        {
+            _persistRoster(remainingEntries);
+        }
+        catch (Exception ex) when (
+            ex is InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            workspace.AppendLine($"Could not remove agent: {ex.Message}", Display.HistoryColor.Warn);
+            return;
+        }
+
+        var remainingIds = _display.AgentIds.Where(agentId => agentId != id).ToArray();
+        var selectedIndex = Array.IndexOf(_display.AgentIds.ToArray(), id);
+        if (selectedIndex < 0)
+            selectedIndex = 0;
+        var fallbackId = remainingIds.Length == 0
+            ? ""
+            : remainingIds[Math.Min(selectedIndex, remainingIds.Length - 1)];
+
+        if (_workspaceStreamUnregister.Remove(id, out var unregisterStreams))
+            unregisterStreams();
+
+        var hasAgentRun = _agentRuns.Remove(id, out var agentRun);
+        var hasLaneRun = _laneRuns.Remove(id, out var laneRun);
+        workspace.LocalLane.Stop();
+        workspace.LocalLane.Complete();
+        if (hasAgentRun)
+            agentRun.Lifetime.Cancel();
+        if (hasLaneRun)
+            laneRun.Lifetime.Cancel();
+
+        try
+        {
+            Task.WhenAll(new[]
+                {
+                    hasAgentRun ? agentRun.Task : null,
+                    hasLaneRun ? laneRun.Task : null,
+                }.OfType<Task>())
+                .GetAwaiter().GetResult();
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "An agent task failed while removing workspace {AgentId}.", id);
+        }
+        finally
+        {
+            _roster.Remove(id);
+            _rosterEntries.Clear();
+            _rosterEntries.AddRange(remainingEntries);
+            _display.RemoveAgent(id, fallbackId);
+            if (hasAgentRun)
+                agentRun.Lifetime.Dispose();
+            if (hasLaneRun)
+                laneRun.Lifetime.Dispose();
+            workspace.Dispose();
         }
     }
 
@@ -873,10 +967,13 @@ public sealed class Orchestrator
         if (workspace.Agent is { } agent)
         {
             var lifetime = CancellationTokenSource.CreateLinkedTokenSource(runToken);
-            _agentRuns.Add((lifetime, workspace.ConsumeAgentEventsAsync(agent.RunAsync(lifetime.Token), lifetime)));
+            _agentRuns.Add(
+                workspace.Id,
+                (lifetime, workspace.ConsumeAgentEventsAsync(agent.RunAsync(lifetime.Token), lifetime)));
         }
 
-        _laneTasks.Add(workspace.LocalLane.RunAsync(runToken));
+        var laneLifetime = CancellationTokenSource.CreateLinkedTokenSource(runToken);
+        _laneRuns.Add(workspace.Id, (laneLifetime, workspace.LocalLane.RunAsync(laneLifetime.Token)));
     }
 
     private static async Task PumpFanOutAsync(

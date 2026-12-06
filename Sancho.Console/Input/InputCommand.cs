@@ -60,6 +60,9 @@ public abstract record InputCommand
     /// <summary>Select the previous agent, wrapping at the start of the roster.</summary>
     public sealed record SelectPreviousAgent : InputCommand;
 
+    /// <summary>Remove the selected agent from this run and its roster.</summary>
+    public sealed record RemoveSelectedAgent : InputCommand;
+
     /// <summary>
     /// No intent: an unbound key maps here so <see cref="KeyBindings"/> is
     /// total. The key reader skips it and never dispatches it.

@@ -485,6 +485,122 @@ public sealed class RuntimeAgentOrchestrationTests
         await orchestrator.StopRuntimeAgentTestSeamAsync();
     }
 
+    [Fact]
+    public async Task ControlDeletePersistsAndRemovesSelectedWorkspaceIncludingFinalAgent()
+    {
+        using var temp = new TempDir();
+        var firstDescriptor = new AgentDescriptor("first", 1, "first");
+        var secondDescriptor = new AgentDescriptor("second", 2, "second");
+        using var display = new Display(
+            [firstDescriptor, secondDescriptor], new StringWriter(), () => (80, 24),
+            OutputMode.Plain, () => false, showRoster: true);
+        using var runLifetime = new CancellationTokenSource();
+        var factory = new DelegatingLoggerFactory(NullLogger<Orchestrator>.Instance);
+        var firstService = new RuntimeAgentService();
+        var secondService = new RuntimeAgentService();
+        var workspaces = new[]
+        {
+            OrchestratorTestSeams.CreateWorkspace(
+                CliArgs.Parse([]), firstService, display, new AudioLevelMonitor(), null, factory,
+                directory: temp.Path, id: firstDescriptor.Id, number: 1),
+            OrchestratorTestSeams.CreateWorkspace(
+                CliArgs.Parse([]), secondService, display, new AudioLevelMonitor(), null, factory,
+                directory: temp.Path, id: secondDescriptor.Id, number: 2),
+        };
+        var entries = new[]
+        {
+            new AgentRosterEntry("first", temp.Path, "codex", false, false, null, null),
+            new AgentRosterEntry("second", temp.Path, "codex", false, false, null, null),
+        };
+        var persisted = new List<string[]>();
+        var orchestrator = OrchestratorTestSeams.CreateWithWorkspaces(
+            null!, null!, CliArgs.Parse([]), workspaces, display, new AudioLevelMonitor(),
+            rosterEntries: entries,
+            persistRoster: snapshot => persisted.Add(snapshot.Select(entry => entry.Name).ToArray()));
+        orchestrator.PrepareRuntimeAgentTestSeam(runLifetime);
+        foreach (var workspace in workspaces)
+            orchestrator.StartRuntimeWorkspaceForTests(workspace);
+        await Task.WhenAll(
+            firstService.Started.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken),
+            secondService.Started.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+        Assert.Equal(2, orchestrator.RuntimeStreamCountForTests);
+
+        display.SelectNextAgent();
+        display.SelectNextAgent();
+        orchestrator.HandleCommand(new InputCommand.RemoveSelectedAgent());
+        Assert.Empty(persisted);
+        Assert.Equal(2, orchestrator.Workspaces.Count);
+        display.SelectAgent("first");
+
+        Assert.True(orchestrator.HandleCommand(new InputCommand.RemoveSelectedAgent()));
+        Assert.Equal(["second"], display.AgentIds);
+        Assert.Equal("second", display.SelectedAgentId);
+        Assert.Equal(["second"], orchestrator.Workspaces.Select(workspace => workspace.Id));
+        Assert.Equal(["second"], persisted[^1]);
+        Assert.True(firstService.CancellationObserved);
+        Assert.False(secondService.CancellationObserved);
+        Assert.Equal(1, orchestrator.RuntimeStreamCountForTests);
+
+        Assert.True(orchestrator.HandleCommand(new InputCommand.RemoveSelectedAgent()));
+        Assert.Empty(display.AgentIds);
+        Assert.Equal("", display.SelectedAgentId);
+        Assert.Empty(orchestrator.Workspaces);
+        Assert.Empty(persisted[^1]);
+        Assert.True(secondService.CancellationObserved);
+        Assert.Equal(0, orchestrator.RuntimeStreamCountForTests);
+        Assert.True(orchestrator.HandleCommand(new InputCommand.RemoveSelectedAgent()));
+        Assert.Equal(2, persisted.Count);
+
+        await orchestrator.StopRuntimeAgentTestSeamAsync();
+    }
+
+    [Fact]
+    public void ControlDeleteDoesNothingWhileThePickerIsOpen()
+    {
+        using var temp = new TempDir();
+        using var display = new Display(
+            [], new StringWriter(), () => (80, 24), OutputMode.Plain, () => false, showRoster: true);
+        var persistCalls = 0;
+        var orchestrator = OrchestratorTestSeams.CreateWithWorkspaces(
+            null!, null!, CliArgs.Parse([]), [], display, new AudioLevelMonitor(),
+            persistRoster: _ => persistCalls++, installedBackends: ["codex"],
+            defaultBackend: "codex", launchDirectory: temp.Path);
+
+        orchestrator.HandleCommand(new InputCommand.OpenAgentCreationDialog());
+        var dialog = orchestrator.AgentCreationDialogForTests;
+        orchestrator.HandleCommand(new InputCommand.RemoveSelectedAgent());
+
+        Assert.Same(dialog, orchestrator.AgentCreationDialogForTests);
+        Assert.Equal(0, persistCalls);
+    }
+
+    [Fact]
+    public async Task ControlDeletePersistenceFailureKeepsTheWorkspaceAndPane()
+    {
+        using var temp = new TempDir();
+        var descriptor = new AgentDescriptor("first", 1, "first");
+        using var display = new Display(
+            [descriptor], new StringWriter(), () => (80, 24), OutputMode.Plain, () => false, showRoster: true);
+        using var runLifetime = new CancellationTokenSource();
+        var factory = new DelegatingLoggerFactory(NullLogger<Orchestrator>.Instance);
+        var workspace = OrchestratorTestSeams.CreateWorkspace(
+            CliArgs.Parse([]), null, display, new AudioLevelMonitor(), null, factory,
+            directory: temp.Path, id: descriptor.Id);
+        var entry = new AgentRosterEntry("first", temp.Path, "codex", false, false, null, null);
+        var orchestrator = OrchestratorTestSeams.CreateWithWorkspaces(
+            null!, null!, CliArgs.Parse([]), [workspace], display, new AudioLevelMonitor(),
+            rosterEntries: [entry],
+            persistRoster: _ => throw new IOException("roster is read-only"));
+        orchestrator.PrepareRuntimeAgentTestSeam(runLifetime);
+
+        Assert.True(orchestrator.HandleCommand(new InputCommand.RemoveSelectedAgent()));
+
+        Assert.Equal(["first"], display.AgentIds);
+        Assert.Equal(["first"], orchestrator.Workspaces.Select(item => item.Id));
+        Assert.Contains(display.History.Lines, line => line.Text.Contains("Could not remove agent"));
+        await orchestrator.StopRuntimeAgentTestSeamAsync();
+    }
+
     private static void CreateFromNewAgentAction(
         Orchestrator orchestrator,
         string? directory = null,

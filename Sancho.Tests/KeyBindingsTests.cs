@@ -67,6 +67,13 @@ public class KeyBindingsTests
             KeyBindings.Map(Key(ConsoleKey.N, 'n', control: true)));
     }
 
+    [Fact]
+    public void ControlDeleteRemovesTheSelectedAgent()
+    {
+        Assert.IsType<InputCommand.RemoveSelectedAgent>(
+            KeyBindings.Map(Key(ConsoleKey.Delete, control: true)));
+    }
+
     [Theory]
     [InlineData(ConsoleKey.UpArrow, false, ScrollTarget.Chat, ScrollUnit.Line, ScrollDirection.Older)]
     [InlineData(ConsoleKey.DownArrow, false, ScrollTarget.Chat, ScrollUnit.Line, ScrollDirection.Newer)]

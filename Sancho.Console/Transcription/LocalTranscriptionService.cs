@@ -172,17 +172,15 @@ public sealed class LocalTranscriptionService(
 
             using var recognizer = CreateRecognizer(modelDir);
             events.TryWrite(new TranscriptionEvent.Connected());
-            var streamTasks = new List<Task>();
-            await foreach (var stream in streams.WithCancellation(ct))
+            await RunRegisteredStreamsAsync(streams, stream =>
             {
                 TranscriptionStreamMetrics? counters = null;
                 if (metrics is not null)
                     metrics.TryGetValue((stream.AgentId, stream.FromMic), out counters);
-                streamTasks.Add(RunStreamAsync(
+                return RunStreamAsync(
                     stream.Audio, modelDir, recognizer, events, ct,
-                    stream.FromMic, stream.AgentId, counters));
-            }
-            await Task.WhenAll(streamTasks);
+                    stream.FromMic, stream.AgentId, counters);
+            }, ct);
         }
         catch (OperationCanceledException)
         {
@@ -197,6 +195,17 @@ public sealed class LocalTranscriptionService(
         {
             events.TryComplete();
         }
+    }
+
+    internal static async Task RunRegisteredStreamsAsync(
+        IAsyncEnumerable<(string AgentId, bool FromMic, IAsyncEnumerable<byte[]> Audio)> streams,
+        Func<(string AgentId, bool FromMic, IAsyncEnumerable<byte[]> Audio), Task> startStream,
+        CancellationToken ct)
+    {
+        var streamTasks = new List<Task>();
+        await foreach (var stream in streams.WithCancellation(ct))
+            streamTasks.Add(startStream(stream));
+        await Task.WhenAll(streamTasks);
     }
 
     private async Task RunStreamAsync(

@@ -29,6 +29,7 @@ internal sealed class AgentWorkspace : IDisposable
     private string? _hintText;
     private Display.HistoryColor _hintColor = Display.HistoryColor.Dim;
     private AgentStatus _rowStatus = AgentStatus.Ready;
+    private string? _notesFileName;
 
     internal AgentWorkspace(
         AgentDescriptor descriptor,
@@ -139,6 +140,17 @@ internal sealed class AgentWorkspace : IDisposable
             throw new Cli.UsageError($"Directory '{Directory}' does not exist.");
         return Directory;
     }
+
+    /// <summary>Opens the dated notes file without touching the display.</summary>
+    internal void PrepareNotes()
+    {
+        var notesPath = Path.Combine(Directory, $"sancho-notes-{DateTime.Now:yyyy-MM-dd}.md");
+        Notes.Open(notesPath);
+        _notesFileName = Path.GetFileName(notesPath);
+    }
+
+    internal void AnnounceNotesOpened()
+        => AppendLine($"ðŸ“ Transcribing to {_notesFileName} â€” the assistant is not involved.");
 
     /// <summary>Opens the dated notes file and announces it in chat.</summary>
     internal void OpenNotes()

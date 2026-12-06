@@ -4,6 +4,8 @@ using Sancho.Console;
 using Sancho.Console.Agents;
 using Sancho.Console.Audio;
 using Sancho.Console.Cli;
+using Sancho.Console.Config;
+using Sancho.Console.Input;
 using Sancho.Console.LocalCommands;
 using Sancho.Console.Orchestration;
 using Sancho.Console.Transcription;
@@ -83,9 +85,13 @@ internal static class OrchestratorTestSeams
         IReadOnlyList<AgentWorkspace> workspaces,
         Display display,
         AudioLevelMonitor micMonitor,
-        ILogger<Orchestrator>? logger = null)
+        ILogger<Orchestrator>? logger = null,
+        IReadOnlyList<AgentRosterEntry>? rosterEntries = null,
+        Func<int, (AgentWorkspace Workspace, AgentRosterEntry Entry)>? createWorkspace = null,
+        Action<IReadOnlyList<AgentRosterEntry>>? persistRoster = null,
+        KeyboardInput? keyboard = null)
         => new(audioSourceFactory, transcriptionService, cliArgs, workspaces, display, micMonitor,
-            logger ?? NullLogger<Orchestrator>.Instance);
+            logger ?? NullLogger<Orchestrator>.Instance, rosterEntries, createWorkspace, persistRoster, keyboard);
 
     private static string ResolveDirectory(CliArgs cliArgs)
         // Keep a missing --dir as missing: the local lane must give up, exactly

@@ -154,6 +154,12 @@ public sealed class Display : IDisposable
 
     internal bool HasAgents => _panes.Count > 0;
 
+    internal bool CanAddAgent(string id)
+    {
+        lock (_renderLock)
+            return !_panesById.ContainsKey(id);
+    }
+
     internal bool IsNewAgentSelected => _showRoster && _selectedRowIndex == _panes.Count;
 
     /// <summary>The last rendered frame (test seam; empty before the first frame).</summary>
@@ -264,6 +270,28 @@ public sealed class Display : IDisposable
             _panesById.Add(pane.Id, pane);
             _selectedPane = pane;
             _selectedRowIndex = _panes.Count - 1;
+            if (_started)
+                RepaintLocked();
+        }
+    }
+
+    internal void RemoveAgent(string id, string fallbackSelectedId)
+    {
+        lock (_renderLock)
+        {
+            if (!_panesById.Remove(id, out var pane))
+                return;
+
+            _panes.Remove(pane);
+            if (ReferenceEquals(_selectedPane, pane))
+            {
+                _selectedPane = _panesById.GetValueOrDefault(fallbackSelectedId)
+                    ?? _panes.FirstOrDefault()!;
+            }
+
+            _selectedRowIndex = _selectedPane is null
+                ? _panes.Count
+                : _panes.IndexOf(_selectedPane);
             if (_started)
                 RepaintLocked();
         }

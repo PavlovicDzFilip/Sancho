@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Threading.Channels;
 using Microsoft.Extensions.Logging.Abstractions;
 using Sancho.Console;
 using Sancho.Console.Audio;
@@ -10,6 +12,37 @@ namespace Sancho.Tests;
 
 public sealed class MultiStreamTranscriptionTests
 {
+    [Fact]
+    public async Task DynamicStreamRegistrationAcceptsLateAgentsAndWaitsForStreamsOnShutdown()
+    {
+        var registrations = Channel.CreateUnbounded<(
+            string AgentId, bool FromMic, IAsyncEnumerable<byte[]> Audio)>();
+        var started = new ConcurrentDictionary<string, TaskCompletionSource>();
+        var releaseStreams = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var consumer = LocalTranscriptionService.RunRegisteredStreamsAsync(
+            registrations.Reader.ReadAllAsync(TestContext.Current.CancellationToken),
+            stream =>
+            {
+                started.GetOrAdd(stream.AgentId, _ =>
+                    new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).TrySetResult();
+                return releaseStreams.Task;
+            },
+            TestContext.Current.CancellationToken);
+
+        await registrations.Writer.WriteAsync(("first", true, EmptyAudio()), TestContext.Current.CancellationToken);
+        await started.GetOrAdd("first", _ => new TaskCompletionSource()).Task
+            .WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await registrations.Writer.WriteAsync(("second", true, EmptyAudio()), TestContext.Current.CancellationToken);
+        await started.GetOrAdd("second", _ => new TaskCompletionSource()).Task
+            .WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        registrations.Writer.TryComplete();
+
+        Assert.False(consumer.IsCompleted);
+        releaseStreams.TrySetResult();
+        await consumer;
+        Assert.Equal(2, started.Count);
+    }
+
     [Fact]
     public async Task AbortSkipsTheFinalDecode()
     {
@@ -68,5 +101,11 @@ public sealed class MultiStreamTranscriptionTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         while (!condition())
             await Task.Delay(1, timeout.Token);
+    }
+
+    private static async IAsyncEnumerable<byte[]> EmptyAudio()
+    {
+        await Task.CompletedTask;
+        yield break;
     }
 }

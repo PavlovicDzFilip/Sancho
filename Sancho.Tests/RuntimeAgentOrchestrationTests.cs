@@ -1,0 +1,399 @@
+using System.Runtime.CompilerServices;
+using Microsoft.Extensions.Logging.Abstractions;
+using Sancho.Console;
+using Sancho.Console.Agents;
+using Sancho.Console.Audio;
+using Sancho.Console.Cli;
+using Sancho.Console.Config;
+using Sancho.Console.Input;
+using Sancho.Console.Orchestration;
+using Xunit;
+
+namespace Sancho.Tests;
+
+public sealed class RuntimeAgentOrchestrationTests
+{
+    [Fact]
+    public async Task NewAgentAddsAndStartsMultipleWorkspacesAndRestoresTheirRoster()
+    {
+        using var temp = new TempDir();
+        using var display = new Display(
+            [], new StringWriter(), () => (80, 24), OutputMode.Plain, () => false, showRoster: true);
+        using var runLifetime = new CancellationTokenSource();
+        var launchDirectory = temp.Path;
+        var created = new List<RuntimeAgentService>();
+        var requestedNumbers = new List<int>();
+        var rosterPath = Path.Combine(temp.Path, "agents.json");
+        AgentWorkspace CreateWorkspace(int number)
+        {
+            requestedNumbers.Add(number);
+            var service = new RuntimeAgentService();
+            created.Add(service);
+            return new AgentWorkspace(
+                new AgentDescriptor($"worker-{number}", number, $"worker-{number}"),
+                service,
+                launchDirectory,
+                notesMode: false,
+                subscribesToOthers: false,
+                thread: null,
+                new StreamMute(),
+                new StreamMute(),
+                display,
+                new AudioLevelMonitor(),
+                NoLocalCommands.Instance,
+                NullLogger<AgentWorkspace>.Instance,
+                NullLogger<LocalLane>.Instance);
+        }
+
+        (AgentWorkspace Workspace, AgentRosterEntry Entry) CreateRuntimeWorkspace(int number)
+        {
+            var workspace = CreateWorkspace(number);
+            return (workspace, new AgentRosterEntry(
+                workspace.Id, launchDirectory, "codex", false, false, null, null));
+        }
+
+        void Persist(IReadOnlyList<AgentRosterEntry> entries) => AgentRoster.Save(entries, rosterPath);
+
+        var orchestrator = OrchestratorTestSeams.CreateWithWorkspaces(
+            null!, null!, CliArgs.Parse([]), [], display, new AudioLevelMonitor(),
+            rosterEntries: [], createWorkspace: CreateRuntimeWorkspace, persistRoster: Persist,
+            keyboard: new KeyboardInput(available: true));
+        orchestrator.PrepareRuntimeAgentTestSeam(runLifetime);
+
+        CreateFromNewAgentAction(orchestrator);
+        await created[0].Started.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        orchestrator.HandleCommand(new InputCommand.Scroll(
+            ScrollTarget.Chat, ScrollUnit.Line, ScrollDirection.Newer));
+        orchestrator.HandleCommand(new InputCommand.CommitDraft());
+
+        CreateFromNewAgentAction(orchestrator, panelAlreadyFocused: true);
+        await created[1].Started.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        Assert.Equal([1, 2], requestedNumbers);
+        Assert.Equal(["worker-1", "worker-2"], orchestrator.Workspaces.Select(workspace => workspace.Id));
+        Assert.All(orchestrator.Workspaces, workspace => Assert.Equal(launchDirectory, workspace.Directory));
+        Assert.Equal(2, orchestrator.RuntimeStreamCountForTests);
+        Assert.True(orchestrator.RuntimeStreamsForTests.TryRead(out var firstStream));
+        Assert.True(orchestrator.RuntimeStreamsForTests.TryRead(out var secondStream));
+        Assert.Equal(["worker-1", "worker-2"], new[] { firstStream.AgentId, secondStream.AgentId });
+        Assert.All(created, service => Assert.Equal(1, service.RunCalls));
+
+        foreach (var character in "only worker two")
+            orchestrator.HandleCommand(new InputCommand.InsertCharacter(character));
+        orchestrator.HandleCommand(new InputCommand.CommitDraft());
+        await WaitUntilAsync(() => created[1].Sent.Count == 1
+            || orchestrator.Workspaces[1].InputQueue.Snapshot().Any(item => item.Text == "only worker two"));
+
+        Assert.Empty(created[0].Sent);
+        Assert.True(created[1].Sent.Contains("only worker two")
+                    || orchestrator.Workspaces[1].InputQueue.Snapshot()
+                        .Any(item => item.Text == "only worker two"));
+        Assert.DoesNotContain(
+            orchestrator.Workspaces[0].InputQueue.Snapshot(), item => item.Text == "only worker two");
+
+        var restored = AgentRoster.Load(launchDirectory, rosterPath)!;
+        Assert.Equal(["worker-1", "worker-2"], restored.Entries.Select(entry => entry.Name));
+        Assert.All(restored.Entries, entry =>
+        {
+            Assert.Equal(launchDirectory, entry.Directory);
+            Assert.Equal("codex", entry.Backend);
+        });
+
+        var sessions = new[]
+        {
+            new AgentService.SessionSummary("session-2", DateTime.UtcNow, null, "second"),
+            new AgentService.SessionSummary("session-1", DateTime.UtcNow, null, "first"),
+        };
+        var catalog = new AgentCatalog(
+            NullLoggerFactory.Instance,
+            new AgentLaunchOptions { WorkingDirectory = launchDirectory },
+            (_, _) => sessions);
+        var resumed = restored.Entries
+            .Select(entry => catalog.ResolveThread(entry.Backend!, entry.Directory, entry.Thread).SessionId)
+            .ToArray();
+        Assert.Equal("session-2", resumed[0]);
+        Assert.Equal("session-1", resumed[1]);
+        Assert.Equal(2, resumed.Distinct(StringComparer.Ordinal).Count());
+
+        var streamReader = orchestrator.RuntimeStreamsForTests;
+        await orchestrator.StopRuntimeAgentTestSeamAsync();
+        await streamReader.Completion;
+        Assert.All(created, service => Assert.True(service.CancellationObserved));
+    }
+
+    [Fact]
+    public async Task NotesOpenFailureDoesNotRegisterOrPersistAnAgent()
+    {
+        using var temp = new TempDir();
+        var invalidDirectory = Path.Combine(temp.Path, "not-a-directory");
+        File.WriteAllText(invalidDirectory, "file");
+        using var display = new Display(
+            [], new StringWriter(), () => (80, 24), OutputMode.Plain, () => false, showRoster: true);
+        using var runLifetime = new CancellationTokenSource();
+        var persistCalls = 0;
+        var orchestrator = OrchestratorTestSeams.CreateWithWorkspaces(
+            null!, null!, CliArgs.Parse([]), [], display, new AudioLevelMonitor(),
+            rosterEntries: [],
+            createWorkspace: number =>
+            {
+                var workspace = new AgentWorkspace(
+                    new AgentDescriptor($"notes-{number}", number, $"notes-{number}"),
+                    null,
+                    invalidDirectory,
+                    notesMode: true,
+                    subscribesToOthers: false,
+                    thread: null,
+                    new StreamMute(),
+                    new StreamMute(),
+                    display,
+                    new AudioLevelMonitor(),
+                    NoLocalCommands.Instance,
+                    NullLogger<AgentWorkspace>.Instance,
+                    NullLogger<LocalLane>.Instance);
+                return (workspace, new AgentRosterEntry(
+                    workspace.Id, invalidDirectory, null, true, false, null, null));
+            },
+            persistRoster: _ => persistCalls++,
+            keyboard: new KeyboardInput(available: true));
+        orchestrator.PrepareRuntimeAgentTestSeam(runLifetime);
+
+        CreateFromNewAgentAction(orchestrator);
+
+        Assert.Empty(orchestrator.Workspaces);
+        Assert.Empty(display.AgentIds);
+        Assert.Equal(0, persistCalls);
+        Assert.Equal(0, orchestrator.RuntimeStreamCountForTests);
+
+        await orchestrator.StopRuntimeAgentTestSeamAsync();
+    }
+
+    [Fact]
+    public async Task PersistenceFailureRestoresPreviousRosterWithoutRegisteringAgent()
+    {
+        using var temp = new TempDir();
+        using var display = new Display(
+            [], new StringWriter(), () => (80, 24), OutputMode.Plain, () => false, showRoster: true);
+        using var runLifetime = new CancellationTokenSource();
+        var rosterPath = Path.Combine(temp.Path, "agents.json");
+        var persistCalls = 0;
+        var service = new RuntimeAgentService();
+        var orchestrator = OrchestratorTestSeams.CreateWithWorkspaces(
+            null!, null!, CliArgs.Parse([]), [], display, new AudioLevelMonitor(),
+            rosterEntries: [],
+            createWorkspace: number =>
+            {
+                var workspace = new AgentWorkspace(
+                    new AgentDescriptor($"worker-{number}", number, $"worker-{number}"),
+                    service,
+                    temp.Path,
+                    notesMode: false,
+                    subscribesToOthers: false,
+                    thread: null,
+                    new StreamMute(),
+                    new StreamMute(),
+                    display,
+                    new AudioLevelMonitor(),
+                    NoLocalCommands.Instance,
+                    NullLogger<AgentWorkspace>.Instance,
+                    NullLogger<LocalLane>.Instance);
+                return (workspace, new AgentRosterEntry(
+                    workspace.Id, temp.Path, "codex", false, false, null, null));
+            },
+            persistRoster: entries =>
+            {
+                AgentRoster.Save(entries, rosterPath);
+                if (Interlocked.Increment(ref persistCalls) == 1)
+                    throw new IOException("simulated post-write failure");
+            },
+            keyboard: new KeyboardInput(available: true));
+        orchestrator.PrepareRuntimeAgentTestSeam(runLifetime);
+
+        CreateFromNewAgentAction(orchestrator);
+
+        Assert.Empty(orchestrator.Workspaces);
+        Assert.Empty(display.AgentIds);
+        Assert.Equal(2, persistCalls); // failed write plus restoration of the previous empty roster
+        Assert.Null(AgentRoster.Load(temp.Path, rosterPath));
+        Assert.Equal(0, orchestrator.RuntimeStreamCountForTests);
+        Assert.False(service.Started.Task.IsCompleted);
+
+        await orchestrator.StopRuntimeAgentTestSeamAsync();
+    }
+
+    [Fact]
+    public async Task StreamRegistrationFailureRollsBackPersistedRosterAndPane()
+    {
+        using var temp = new TempDir();
+        using var display = new Display(
+            [], new StringWriter(), () => (80, 24), OutputMode.Plain, () => false, showRoster: true);
+        using var runLifetime = new CancellationTokenSource();
+        var rosterPath = Path.Combine(temp.Path, "agents.json");
+        var persistCalls = 0;
+        var service = new RuntimeAgentService();
+        var orchestrator = OrchestratorTestSeams.CreateWithWorkspaces(
+            null!, null!, CliArgs.Parse([]), [], display, new AudioLevelMonitor(),
+            rosterEntries: [],
+            createWorkspace: number =>
+            {
+                var workspace = new AgentWorkspace(
+                    new AgentDescriptor($"worker-{number}", number, $"worker-{number}"),
+                    service,
+                    temp.Path,
+                    notesMode: false,
+                    subscribesToOthers: false,
+                    thread: null,
+                    new StreamMute(),
+                    new StreamMute(),
+                    display,
+                    new AudioLevelMonitor(),
+                    NoLocalCommands.Instance,
+                    NullLogger<AgentWorkspace>.Instance,
+                    NullLogger<LocalLane>.Instance);
+                return (workspace, new AgentRosterEntry(
+                    workspace.Id, temp.Path, "codex", false, false, null, null));
+            },
+            persistRoster: entries =>
+            {
+                AgentRoster.Save(entries, rosterPath);
+                Interlocked.Increment(ref persistCalls);
+            },
+            keyboard: new KeyboardInput(available: true));
+        orchestrator.PrepareRuntimeAgentTestSeam(runLifetime);
+        orchestrator.CompleteRuntimeRegistrationsForTests();
+
+        CreateFromNewAgentAction(orchestrator);
+
+        Assert.Empty(orchestrator.Workspaces);
+        Assert.Empty(display.AgentIds);
+        Assert.Equal(2, persistCalls);
+        Assert.Null(AgentRoster.Load(temp.Path, rosterPath));
+        Assert.Equal(0, orchestrator.RuntimeStreamCountForTests);
+        Assert.False(orchestrator.RuntimeStreamsForTests.TryRead(out _));
+        Assert.False(service.Started.Task.IsCompleted);
+
+        await orchestrator.StopRuntimeAgentTestSeamAsync();
+    }
+
+    [Fact]
+    public async Task DuplicateIdentityDoesNotPersistOrRegisterStreams()
+    {
+        using var temp = new TempDir();
+        var descriptor = new AgentDescriptor("existing", 1, "existing");
+        using var display = new Display(
+            [descriptor], new StringWriter(), () => (80, 24), OutputMode.Plain, () => false, showRoster: true);
+        using var runLifetime = new CancellationTokenSource();
+        var launchDirectory = temp.Path;
+        var existingEntry = new AgentRosterEntry("existing", launchDirectory, "codex", false, false, null, null);
+        var persistSnapshots = new List<string[]>();
+        var initialWorkspace = OrchestratorTestSeams.CreateWorkspace(
+            CliArgs.Parse([]), null, display, new AudioLevelMonitor(), null,
+            new DelegatingLoggerFactory(NullLogger<Orchestrator>.Instance),
+            directory: launchDirectory, id: "existing", displayName: "existing");
+        var orchestrator = OrchestratorTestSeams.CreateWithWorkspaces(
+            null!, null!, CliArgs.Parse([]), [initialWorkspace], display, new AudioLevelMonitor(),
+            rosterEntries: [existingEntry],
+            createWorkspace: number =>
+            {
+                var workspace = new AgentWorkspace(
+                    descriptor,
+                    null,
+                    launchDirectory,
+                    notesMode: false,
+                    subscribesToOthers: false,
+                    thread: null,
+                    new StreamMute(),
+                    new StreamMute(),
+                    display,
+                    new AudioLevelMonitor(),
+                    NoLocalCommands.Instance,
+                    NullLogger<AgentWorkspace>.Instance,
+                    NullLogger<LocalLane>.Instance);
+                return (workspace, new AgentRosterEntry(
+                    "existing", launchDirectory, "codex", false, false, null, null));
+            },
+            persistRoster: entries => persistSnapshots.Add(entries.Select(entry => entry.Name).ToArray()),
+            keyboard: new KeyboardInput(available: true));
+        orchestrator.PrepareRuntimeAgentTestSeam(runLifetime);
+
+        orchestrator.HandleCommand(new InputCommand.FocusNext());
+        orchestrator.HandleCommand(new InputCommand.Scroll(
+            ScrollTarget.Chat, ScrollUnit.Line, ScrollDirection.Newer));
+        orchestrator.HandleCommand(new InputCommand.CommitDraft());
+
+        Assert.Equal(["existing"], display.AgentIds);
+        Assert.Equal(["existing"], orchestrator.Workspaces.Select(workspace => workspace.Id));
+        Assert.Empty(persistSnapshots);
+        Assert.Equal(0, orchestrator.RuntimeStreamCountForTests);
+        Assert.False(orchestrator.RuntimeStreamsForTests.TryRead(out _));
+
+        await orchestrator.StopRuntimeAgentTestSeamAsync();
+    }
+
+    private static void CreateFromNewAgentAction(Orchestrator orchestrator, bool panelAlreadyFocused = false)
+    {
+        if (!panelAlreadyFocused)
+            orchestrator.HandleCommand(new InputCommand.FocusNext());
+        orchestrator.HandleCommand(new InputCommand.CommitDraft());
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(
+            timeout.Token, TestContext.Current.CancellationToken);
+        while (!condition())
+            await Task.Delay(1, linked.Token);
+    }
+
+    private sealed class TempDir : IDisposable
+    {
+        internal TempDir()
+        {
+            Path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "sancho-runtime-agent-" + Guid.NewGuid());
+            Directory.CreateDirectory(Path);
+        }
+
+        internal string Path { get; }
+
+        public void Dispose() => Directory.Delete(Path, recursive: true);
+    }
+
+    private sealed class RuntimeAgentService : AgentService
+    {
+        private readonly object _gate = new();
+        private readonly List<string> _sent = [];
+
+        internal TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal IReadOnlyList<string> Sent { get { lock (_gate) return _sent.ToArray(); } }
+        internal int RunCalls { get; private set; }
+        internal bool CancellationObserved { get; private set; }
+
+        public override bool ContinueSession => false;
+        public override bool Interrupt() => false;
+        public override void VerifyAvailable() { }
+        public override IReadOnlyList<SessionSummary> ListSessions(string targetDirectory) => [];
+        public override IReadOnlyList<(bool IsUser, string Text)> GetSessionMessages() => [];
+
+        public override void Send(string sentence)
+        {
+            lock (_gate)
+                _sent.Add(sentence);
+        }
+
+        public override async IAsyncEnumerable<AgentEvent> RunAsync(
+            [EnumeratorCancellation] CancellationToken ct = default)
+        {
+            RunCalls++;
+            Started.TrySetResult();
+            yield return AgentEvent.Ready.Instance;
+            try
+            {
+                await Task.Delay(Timeout.Infinite, ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                CancellationObserved = true;
+            }
+        }
+    }
+}

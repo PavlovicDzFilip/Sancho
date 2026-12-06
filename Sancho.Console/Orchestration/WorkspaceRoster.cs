@@ -57,6 +57,25 @@ internal sealed class WorkspaceRoster
         }
     }
 
+    internal bool Remove(string id)
+    {
+        lock (_gate)
+        {
+            if (!_byId.Remove(id, out var workspace))
+                return false;
+
+            _byStreamId.Remove(workspace.StreamId);
+            _workspaces.Remove(workspace);
+            return true;
+        }
+    }
+
+    internal bool CanAdd(AgentWorkspace workspace)
+    {
+        lock (_gate)
+            return !_byId.ContainsKey(workspace.Id) && !_byStreamId.ContainsKey(workspace.StreamId);
+    }
+
     internal AgentWorkspace? ById(string id)
     {
         lock (_gate) return _byId.GetValueOrDefault(id);

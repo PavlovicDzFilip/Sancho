@@ -59,13 +59,14 @@ public sealed class Orchestrator
     private StreamFanOut? _micFanOut;
     private StreamFanOut? _othersFanOut;
     private ChannelWriter<(string AgentId, bool FromMic, IAsyncEnumerable<byte[]> Audio)>? _streamWriter;
+    private ChannelReader<(string AgentId, bool FromMic, IAsyncEnumerable<byte[]> Audio)>? _streamReader;
     private ConcurrentDictionary<(string AgentId, bool FromMic), TranscriptionStreamMetrics>? _streamMetrics;
     private CancellationTokenSource? _activeCts;
     private CancellationTokenSource? _captureCts;
     private bool _transcriptionConnected;
 
     // Owns the interactive key loop and the raw-mode setting it changes.
-    private readonly KeyboardInput _keyboard = new();
+    private readonly KeyboardInput _keyboard;
 
     // The quit arm is process-wide and remembers which workspace was targeted,
     // so another agent's turn boundary can never disarm it. The key loop and
@@ -94,7 +95,8 @@ public sealed class Orchestrator
         ILogger<Orchestrator> logger,
         IReadOnlyList<AgentRosterEntry>? rosterEntries = null,
         Func<int, (AgentWorkspace Workspace, AgentRosterEntry Entry)>? createWorkspace = null,
-        Action<IReadOnlyList<AgentRosterEntry>>? persistRoster = null)
+        Action<IReadOnlyList<AgentRosterEntry>>? persistRoster = null,
+        KeyboardInput? keyboard = null)
     {
         _audioSourceFactory = audioSourceFactory;
         _transcriptionService = transcriptionService;
@@ -106,6 +108,7 @@ public sealed class Orchestrator
         _rosterEntries = [.. rosterEntries ?? []];
         _createWorkspace = createWorkspace;
         _persistRoster = persistRoster;
+        _keyboard = keyboard ?? new KeyboardInput();
 
         foreach (var workspace in workspaces)
             workspace.TurnEnded += () => OnWorkspaceTurnEnded(workspace.Id);
@@ -123,6 +126,51 @@ public sealed class Orchestrator
 
     /// <summary>The workspaces in roster order (test seam).</summary>
     internal IReadOnlyList<AgentWorkspace> Workspaces => _roster.All;
+
+    internal ChannelReader<(string AgentId, bool FromMic, IAsyncEnumerable<byte[]> Audio)>
+        RuntimeStreamsForTests
+        => _streamReader ?? throw new InvalidOperationException("Runtime streams are not initialized.");
+
+    internal int RuntimeStreamCountForTests => _streamMetrics?.Count ?? 0;
+
+    internal void CompleteRuntimeRegistrationsForTests() => _streamWriter?.TryComplete();
+
+    internal void PrepareRuntimeAgentTestSeam(CancellationTokenSource runLifetime)
+    {
+        _micFanOut = new StreamFanOut();
+        _othersFanOut = new StreamFanOut();
+        _streamMetrics = new ConcurrentDictionary<
+            (string AgentId, bool FromMic), TranscriptionStreamMetrics>();
+        var streams = Channel.CreateUnbounded<(
+            string AgentId, bool FromMic, IAsyncEnumerable<byte[]> Audio)>();
+        _streamReader = streams.Reader;
+        _streamWriter = streams.Writer;
+        _activeCts = runLifetime;
+        _captureCts = runLifetime;
+        _agentRuns.Clear();
+        _laneTasks.Clear();
+    }
+
+    internal async Task StopRuntimeAgentTestSeamAsync()
+    {
+        if (_activeCts is { } active)
+            await active.CancelAsync();
+        _streamWriter?.TryComplete();
+        _micFanOut?.Complete();
+        _othersFanOut?.Complete();
+        foreach (var workspace in _roster.All)
+        {
+            workspace.LocalLane.Stop();
+            workspace.LocalLane.Complete();
+        }
+        await Task.WhenAll(_agentRuns.Select(run => run.Task).Concat(_laneTasks));
+        foreach (var run in _agentRuns)
+            run.Lifetime.Dispose();
+        foreach (var workspace in _roster.All)
+            workspace.Dispose();
+        _activeCts = null;
+        _captureCts = null;
+    }
 
     /// <summary>The first workspace's system-output level tracker (test seam; no rendering side effects).</summary>
     internal AudioLevelMonitor OthersMonitor
@@ -259,6 +307,7 @@ public sealed class Orchestrator
         var streamRegistrations = Channel.CreateUnbounded<(
             string AgentId, bool FromMic, IAsyncEnumerable<byte[]> Audio)>();
         _streamWriter = streamRegistrations.Writer;
+        _streamReader = streamRegistrations.Reader;
         foreach (var workspace in active)
             RegisterWorkspaceStreams(workspace, loopback is not null, streams, streamMetrics, micFanOut, othersFanOut);
         foreach (var stream in streams)
@@ -496,21 +545,34 @@ public sealed class Orchestrator
         }
 
         AgentWorkspace? workspace = null;
+        Action? unregisterStreams = null;
+        var previousSelection = _display.SelectedAgentId;
+        var previousEntries = _rosterEntries.ToArray();
+        var persistenceAttempted = false;
+        var paneAdded = false;
+        var rosterAdded = false;
         try
         {
             var (created, entry) = _createWorkspace(_roster.All.Count + 1);
             workspace = created;
-            var updatedEntries = _rosterEntries.Append(entry).ToArray();
-            _persistRoster(updatedEntries);
-            _rosterEntries.Add(entry);
+            if (!_display.CanAddAgent(workspace.Id) || !_roster.CanAdd(workspace))
+                throw new InvalidOperationException($"Agent '{workspace.Id}' is already registered.");
+            if (workspace.NotesMode)
+                workspace.PrepareNotes();
+            persistenceAttempted = true;
+            _persistRoster(previousEntries.Append(entry).ToArray());
 
             _display.AddAgent(workspace.Descriptor);
-            workspace.InitializeDisplay();
+            paneAdded = true;
             _roster.Add(workspace);
+            rosterAdded = true;
+            _rosterEntries.Add(entry);
             workspace.TurnEnded += () => OnWorkspaceTurnEnded(workspace.Id);
             workspace.SetInputAvailable(_keyboard.IsAvailable);
+            unregisterStreams = RegisterWorkspaceStreams(
+                workspace, MeetingMode, null, _streamMetrics, _micFanOut, _othersFanOut);
             if (workspace.NotesMode)
-                workspace.OpenNotes();
+                workspace.AnnounceNotesOpened();
             else
                 workspace.AppendLine("🎤 Live transcription + assistant started.");
             if (workspace.SubscribesToOthers)
@@ -520,16 +582,56 @@ public sealed class Orchestrator
                 : "transcription: connecting…",
                 _transcriptionConnected ? Display.HistoryColor.Ok : Display.HistoryColor.Warn);
             workspace.SetHint(workspace.IdleHint, Display.HistoryColor.Dim);
+            workspace.InitializeDisplay();
             workspace.UpdateTranscript();
 
-            RegisterWorkspaceStreams(
-                workspace, MeetingMode, null, _streamMetrics, _micFanOut, _othersFanOut);
             StartWorkspace(workspace, _activeCts.Token);
             _display.SelectAgent(workspace.Id);
         }
-        catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (
+            ex is InvalidOperationException or IOException or UnauthorizedAccessException or ArgumentException)
         {
-            workspace?.Dispose();
+            try
+            {
+                unregisterStreams?.Invoke();
+            }
+            catch (Exception cleanupError) when (
+                cleanupError is InvalidOperationException or IOException or ObjectDisposedException)
+            {
+                _logger.LogWarning(cleanupError, "Could not fully unregister failed agent streams.");
+            }
+            if (workspace is not null)
+            {
+                if (rosterAdded)
+                    _roster.Remove(workspace.Id);
+                if (paneAdded)
+                    _display.RemoveAgent(workspace.Id, previousSelection);
+                workspace.LocalLane.Stop();
+                workspace.LocalLane.Complete();
+                try
+                {
+                    workspace.Dispose();
+                }
+                catch (Exception cleanupError) when (
+                    cleanupError is IOException or UnauthorizedAccessException or ObjectDisposedException)
+                {
+                    _logger.LogWarning(cleanupError, "Could not fully dispose the failed agent workspace.");
+                }
+            }
+            if (persistenceAttempted)
+            {
+                try
+                {
+                    _persistRoster(previousEntries);
+                }
+                catch (Exception rollbackError) when (
+                    rollbackError is InvalidOperationException or IOException or UnauthorizedAccessException)
+                {
+                    _logger.LogCritical(rollbackError, "Could not roll back a failed agent roster save.");
+                }
+            }
+            _rosterEntries.Clear();
+            _rosterEntries.AddRange(previousEntries);
             _logger.LogError("Could not create agent workspace: {Message}", ex.Message);
             if (WorkspaceFor(_display.SelectedAgentId) is { } selected)
                 selected.AppendLine($"⚠ Could not create agent: {ex.Message}", Display.HistoryColor.Error);
@@ -676,7 +778,7 @@ public sealed class Orchestrator
         => await ConsumeTranscriptionEventsCore(
             _transcriptionService.TranscribeStreamsAsync(streams, metrics, ct), captureCts, ct);
 
-    private void RegisterWorkspaceStreams(
+    private Action RegisterWorkspaceStreams(
         AgentWorkspace workspace,
         bool hasLoopback,
         List<(string AgentId, bool FromMic, IAsyncEnumerable<byte[]> Audio)>? initialStreams,
@@ -699,28 +801,44 @@ public sealed class Orchestrator
             othersFanOut.Subscribe(workspace.Id, new GatedAudioWriter(othersBuffer.Writer, workspace.OthersMute));
         }
 
-        if (initialStreams is not null)
+        var cleaned = 0;
+        void Unregister()
         {
-            initialStreams.Add(micStream);
-            if (othersBuffer is not null)
-                initialStreams.Add((workspace.Id, false, othersBuffer.ReadAllAsync()));
-        }
-        else
-        {
-            if (!(_streamWriter?.TryWrite(micStream) ?? false))
-                throw new InvalidOperationException("Transcription streams are no longer accepting agents.");
-            if (othersBuffer is not null
-                && !(_streamWriter?.TryWrite((workspace.Id, false, othersBuffer.ReadAllAsync())) ?? false))
-                throw new InvalidOperationException("Transcription streams are no longer accepting agents.");
-        }
-
-        workspace.FailedEvent += () =>
-        {
+            if (Interlocked.Exchange(ref cleaned, 1) != 0)
+                return;
             micFanOut.Unsubscribe(workspace.Id);
             othersFanOut.Unsubscribe(workspace.Id);
             micBuffer.Abort();
             othersBuffer?.Abort();
-        };
+            metrics.TryRemove((workspace.Id, true), out _);
+            metrics.TryRemove((workspace.Id, false), out _);
+        }
+
+        try
+        {
+            if (initialStreams is not null)
+            {
+                initialStreams.Add(micStream);
+                if (othersBuffer is not null)
+                    initialStreams.Add((workspace.Id, false, othersBuffer.ReadAllAsync()));
+            }
+            else
+            {
+                if (!(_streamWriter?.TryWrite(micStream) ?? false))
+                    throw new InvalidOperationException("Transcription streams are no longer accepting agents.");
+                if (othersBuffer is not null
+                    && !(_streamWriter?.TryWrite((workspace.Id, false, othersBuffer.ReadAllAsync())) ?? false))
+                    throw new InvalidOperationException("Transcription streams are no longer accepting agents.");
+            }
+        }
+        catch
+        {
+            Unregister();
+            throw;
+        }
+
+        workspace.FailedEvent += Unregister;
+        return Unregister;
     }
 
     private void StartWorkspace(AgentWorkspace workspace, CancellationToken runToken)

@@ -459,8 +459,8 @@ public class InterruptTurnTests
             [typeof(InputCommand.RemoveLastCharacter)] = new InputCommand.RemoveLastCharacter(),
             [typeof(InputCommand.CommitDraft)] = new InputCommand.CommitDraft(),
             [typeof(InputCommand.ClearDraft)] = new InputCommand.ClearDraft(),
-            [typeof(InputCommand.FocusNext)] = new InputCommand.FocusNext(),
-            [typeof(InputCommand.FocusPrevious)] = new InputCommand.FocusPrevious(),
+            [typeof(InputCommand.OpenAgentCreationDialog)] = new InputCommand.OpenAgentCreationDialog(),
+            [typeof(InputCommand.SelectPreviousAgent)] = new InputCommand.SelectPreviousAgent(),
             [typeof(InputCommand.Ignore)] = new InputCommand.Ignore(),
         };
 

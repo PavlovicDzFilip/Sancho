@@ -308,8 +308,23 @@ public sealed class Display : IDisposable
     /// <summary>Moves the selection one row newer; clamps at the end.</summary>
     internal void SelectNextAgent() => SelectRelative(1);
 
-    /// <summary>Moves the selection one row older; clamps at the start.</summary>
-    internal void SelectPreviousAgent() => SelectRelative(-1);
+    /// <summary>Selects the previous agent, wrapping at the first pane.</summary>
+    internal void SelectPreviousAgent()
+    {
+        lock (_renderLock)
+        {
+            if (_panes.Count < 2)
+                return;
+
+            var current = _panes.IndexOf(_selectedPane);
+            var previous = current <= 0 ? _panes.Count - 1 : current - 1;
+            _selectedPane = _panes[previous];
+            _selectedRowIndex = previous;
+            if (_showRoster)
+                _agentsViewport.Reveal(previous * 2);
+            RepaintLocked();
+        }
+    }
 
     private void SelectRelative(int delta)
     {

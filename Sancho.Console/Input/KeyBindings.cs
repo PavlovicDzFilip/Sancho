@@ -34,6 +34,8 @@ public static class KeyBindings
             return new InputCommand.Scroll(target, ScrollUnit.Line, ScrollDirection.Older);
         if (key.Key == ConsoleKey.DownArrow)
             return new InputCommand.Scroll(target, ScrollUnit.Line, ScrollDirection.Newer);
+        if (key.Key == ConsoleKey.Tab && (key.Modifiers & ConsoleModifiers.Shift) != 0)
+            return new InputCommand.SelectPreviousAgent();
         if (key.Key == ConsoleKey.PageUp)
             return new InputCommand.Scroll(target, ScrollUnit.Page, ScrollDirection.Older);
         if (key.Key == ConsoleKey.PageDown)

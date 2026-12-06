@@ -62,6 +62,10 @@ public sealed class RuntimeAgentOrchestrationTests
         await created[0].Started.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         CreateFromNewAgentAction(orchestrator, directory: secondDirectory);
         await created[1].Started.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        orchestrator.HandleCommand(new InputCommand.SelectPreviousAgent());
+        Assert.Equal("worker-1", display.SelectedAgentId);
+        orchestrator.HandleCommand(new InputCommand.SelectPreviousAgent());
+        Assert.Equal("worker-2", display.SelectedAgentId);
         orchestrator.HandleCommand(new InputCommand.CommitDraft());
 
         Assert.Equal([1, 2], requestedNumbers);

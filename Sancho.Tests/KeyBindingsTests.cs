@@ -49,10 +49,15 @@ public class KeyBindingsTests
     }
 
     [Fact]
-    public void TabAndShiftTabAreIgnored()
+    public void TabIsIgnored()
     {
         Assert.IsType<InputCommand.Ignore>(KeyBindings.Map(Key(ConsoleKey.Tab)));
-        Assert.IsType<InputCommand.Ignore>(KeyBindings.Map(Key(ConsoleKey.Tab, shift: true)));
+    }
+
+    [Fact]
+    public void ShiftTabSelectsPreviousAgent()
+    {
+        Assert.IsType<InputCommand.SelectPreviousAgent>(KeyBindings.Map(Key(ConsoleKey.Tab, shift: true)));
     }
 
     [Fact]

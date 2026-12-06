@@ -15,6 +15,23 @@ public class AgentPaneDisplayTests
         WorkspaceHelp.Compose(CliArgs.Parse([]), keyboardAvailable: true);
 
     [Fact]
+    public void PreviousAgentSelectionWrapsAndIgnoresSingleAgent()
+    {
+        using var display = new Display(
+            [new AgentDescriptor("first", 1, "first"), new AgentDescriptor("second", 2, "second")],
+            new StringWriter(), () => (80, 24), OutputMode.Plain, () => false, showRoster: true);
+
+        display.SelectPreviousAgent();
+        Assert.Equal("second", display.SelectedAgentId);
+
+        display.SelectPreviousAgent();
+        Assert.Equal("first", display.SelectedAgentId);
+
+        display.RemoveAgent("second", "first");
+        display.SelectPreviousAgent();
+        Assert.Equal("first", display.SelectedAgentId);
+    }
+    [Fact]
     public void EmptyRosterShowsTheNewAgentRow()
     {
         using var display = new Display(

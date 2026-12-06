@@ -103,8 +103,19 @@ public class WorkspaceRosterTests
     }
 
     [Fact]
-    public void EmptyRosterIsRejected()
+    public void EmptyRosterIsSupportedUntilAnAgentIsAdded()
     {
-        Assert.Throws<ArgumentException>(() => new WorkspaceRoster([]));
+        var (_, workspaces) = Build("api");
+        var roster = new WorkspaceRoster([]);
+
+        Assert.Empty(roster.All);
+        Assert.Null(roster.First);
+        Assert.Null(roster.FirstHealthy);
+
+        roster.Add(workspaces[0]);
+
+        Assert.Same(workspaces[0], roster.First);
+        Assert.Same(workspaces[0], roster.ById("api"));
+        Assert.Same(workspaces[0], roster.ByStreamId("api"));
     }
 }

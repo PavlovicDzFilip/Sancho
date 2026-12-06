@@ -29,6 +29,8 @@ internal sealed record WorkspaceState(
     string Draft = "",
     bool InputAvailable = true,
     IReadOnlyList<StyledLine>? Roster = null,
+    bool ShowRoster = false,
+    bool NewAgentSelected = false,
     FocusPanel Focus = FocusPanel.Normal,
     ScrollViewport? AgentsViewport = null,
     ScrollViewport? HelpViewport = null);
@@ -99,9 +101,10 @@ internal static class WorkspaceView
 
         var sidebarInterior = Math.Max(0, sidebarWidth - 2);
         var roster = state.Roster ?? [];
+        var showRoster = state.ShowRoster || roster.Count > 0;
         IReadOnlyList<StyledLine> sidebarRows;
         IRenderable sidebar;
-        if (roster.Count == 0)
+        if (!showRoster)
         {
             // No roster: today's full-height Help, with its fit gate.
             var helpRows = TextFold.FoldLines(state.Help, sidebarInterior);
@@ -122,6 +125,9 @@ internal static class WorkspaceView
             var rosterRows = roster
                 .SelectMany(line => TextFold.FoldLine(line, sidebarInterior))
                 .ToList();
+            rosterRows.AddRange(TextFold.FoldLine(
+                new StyledLine(state.NewAgentSelected ? "▸ + New Agent" : "  + New Agent", DimAnsi),
+                sidebarInterior));
             var helpRows = TextFold.FoldLines(state.Help, sidebarInterior)
                 .Select(line => new StyledLine(line)).ToArray();
             var agentsViewport = state.AgentsViewport ?? new ScrollViewport();
@@ -134,8 +140,9 @@ internal static class WorkspaceView
             var visibleAgents = agentsViewport.Resolve(rosterRows, agentsContentRows, () => new StyledLine(""));
             if (state.Focus == FocusPanel.Agents)
             {
+                var visibleArray = visibleAgents.ToArray();
                 var selectedVisible = Array.FindIndex(
-                    visibleAgents.ToArray(), row => row.Text.StartsWith("▸", StringComparison.Ordinal));
+                    visibleArray, row => row.Text.StartsWith("▸", StringComparison.Ordinal));
                 if (selectedVisible >= 0)
                 {
                     var highlighted = visibleAgents.ToArray();

@@ -15,6 +15,24 @@ public class AgentPaneDisplayTests
         WorkspaceHelp.Compose(CliArgs.Parse([]), keyboardAvailable: true);
 
     [Fact]
+    public void EmptyRosterShowsSelectableNewAgentRow()
+    {
+        using var display = new Display(
+            [], new StringWriter(), () => (80, 24), OutputMode.Interactive, () => true, showRoster: true);
+
+        display.Start(Help);
+
+        Assert.False(display.HasAgents);
+        Assert.True(display.IsNewAgentSelected);
+        Assert.Contains(display.LastFrame, row => row.Contains("Agents"));
+        Assert.Contains(display.LastFrame, row => row.Contains("+ New Agent"));
+        Assert.Contains(display.LastFrame, row => row.Contains("Help"));
+
+        display.SelectNextAgent();
+        Assert.True(display.IsNewAgentSelected);
+    }
+
+    [Fact]
     public void DescriptorOverloadAndLegacyConstructorRenderTheSameFrame()
     {
         (int, int) size = (80, 24);

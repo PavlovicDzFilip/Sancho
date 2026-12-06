@@ -20,7 +20,7 @@ mic → on-device whisper transcription → your agent CLI
 - You speak; each utterance is transcribed when you pause (~1 s), not word-by-word.
 - The transcript is sent to the agent CLI running in the current directory, exactly as if you'd typed it.
 - The agent's system prompt comes from `.sancho.md` in that directory — created with a sensible default on first run, edit it to steer the agent for your project.
-- Sessions resume automatically. For multiple projects, create `~/.sancho/agents.json` to run a roster of agents in one Sancho process.
+- Sessions resume automatically. Interactive runs always show the Agents and Help panels; use `+ New Agent` to start an agent, or configure `~/.sancho/agents.json` to restore a roster.
 
 ## How it was built
 
@@ -100,7 +100,7 @@ Create `~/.sancho/agents.json` (or `$SANCHO_CONFIG_DIR/agents.json`) to host sev
 }
 ```
 
-Relative directories resolve from the directory where Sancho starts. Each agent resumes its own latest unclaimed session, or starts fresh. A `thread` field pins a specific session. When a roster is configured, Tab and Shift+Tab move between Normal, Agents, and Help; selecting an agent routes typed input and local commands to it, while speech reaches every agent whose microphone gate is open. F2 toggles the selected agent's microphone gate; F3 toggles its Others gate when subscribed. Without a roster, Sancho keeps the single-agent layout.
+Relative directories resolve from the directory where Sancho starts. Each agent resumes its own latest unclaimed session, or starts fresh. A `thread` field pins a specific session. Tab and Shift+Tab move between Normal, Agents, and Help; selecting an agent routes typed input and local commands to it, while speech reaches every agent whose microphone gate is open. F2 toggles the selected agent's microphone gate; F3 toggles its Others gate when subscribed. `+ New Agent` creates an agent in the launch directory using the run's resolved backend and mode, then saves it to `agents.json` so it returns on the next launch. Redirected runs without a configured roster retain the implicit single-agent plain-output behavior.
 
 While Sancho is listening, press **F2** to mute the microphone and again to unmute. In `--meeting` mode, press **F3** to mute the other participants' system audio the same way; the two mutes are independent and never affect each other.
 

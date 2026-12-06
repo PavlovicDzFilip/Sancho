@@ -30,6 +30,39 @@ public sealed record AgentRosterLoadResult(
 /// </summary>
 public static class AgentRoster
 {
+    /// <summary>Atomically persists the current ordered roster.</summary>
+    internal static void Save(IReadOnlyList<AgentRosterEntry> entries, string? path = null)
+    {
+        path ??= SanchoPaths.AgentsFile;
+        var document = new AgentRosterDocument
+        {
+            Agents = entries.Select(entry => new AgentRosterJsonEntry
+            {
+                Name = entry.Name,
+                Directory = entry.Directory,
+                Thread = entry.Thread,
+                Backend = entry.Backend,
+                Mode = entry.Notes ? "notes" : "agent",
+                Others = entry.Others,
+                Model = entry.Model,
+            }).Cast<AgentRosterJsonEntry?>().ToList(),
+        };
+        var json = JsonSerializer.Serialize(document, AgentRosterJsonContext.Default.AgentRosterDocument);
+        var directory = Path.GetDirectoryName(Path.GetFullPath(path))!;
+        Directory.CreateDirectory(directory);
+        var temporary = path + ".tmp-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            File.WriteAllText(temporary, json);
+            File.Move(temporary, path, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(temporary))
+                File.Delete(temporary);
+        }
+    }
+
     /// <summary>
     /// Loads the roster from <paramref name="path"/> (the user file by default)
     /// resolved against <paramref name="launchDirectory"/>; <c>null</c> when no

@@ -46,6 +46,7 @@ internal sealed class AgentWorkspace : IDisposable
         ILogger<LocalLane> laneLogger)
     {
         Id = descriptor.Id;
+        Descriptor = descriptor;
         Name = descriptor.DisplayName;
         Agent = agent;
         Directory = directory;
@@ -59,11 +60,13 @@ internal sealed class AgentWorkspace : IDisposable
         OthersMute = othersMute;
         LocalLane = new LocalLane(
             commandRunner, display, Id, ResolveDirectory, laneLogger);
-        UpdateRow(AgentStatus.Ready);
     }
 
     /// <summary>The stable routing key: the unique entry name.</summary>
     internal string Id { get; }
+    internal AgentDescriptor Descriptor { get; }
+
+    internal void InitializeDisplay() => UpdateRow(AgentStatus.Ready);
 
     /// <summary>The display name for this agent's pane.</summary>
     internal string Name { get; }
@@ -74,7 +77,7 @@ internal sealed class AgentWorkspace : IDisposable
     /// <summary>This agent's working directory (session store key and command lane root).</summary>
     internal string Directory { get; }
 
-    /// <summary>P1 carries one stream per agent; P2 adds the per-stream ids here.</summary>
+    /// <summary>The stable identifier used to route this workspace's transcription stream.</summary>
     internal string StreamId => Id;
 
     internal AgentService? Agent { get; }

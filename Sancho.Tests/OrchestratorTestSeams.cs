@@ -58,7 +58,7 @@ internal static class OrchestratorTestSeams
         string? displayName = null,
         string? thread = null)
     {
-        return new AgentWorkspace(
+        var workspace = new AgentWorkspace(
             new AgentDescriptor(id ?? display.SelectedAgentId, number, displayName ?? id ?? display.SelectedAgentId),
             agentService,
             directory ?? ResolveDirectory(cliArgs),
@@ -72,6 +72,8 @@ internal static class OrchestratorTestSeams
             commandRunner ?? NoLocalCommands.Instance,
             factory.CreateLogger<AgentWorkspace>(),
             factory.CreateLogger<LocalLane>());
+        workspace.InitializeDisplay();
+        return workspace;
     }
 
     internal static Orchestrator CreateWithWorkspaces(

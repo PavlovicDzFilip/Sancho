@@ -161,6 +161,9 @@ async Task<int> Run()
 
     // ── Resolve configuration (defaults < ~/.sancho/config.json < flags) ──
     var stored = ConfigStore.Load();
+    var interactiveRun = !System.Console.IsInputRedirected
+        && !System.Console.IsOutputRedirected
+        && WorkspaceView.IsTerminalAnsiCapable();
 
     // The whisper model size: config key or --model flag; small is the default.
     var modelName = (cliArgs.Model ?? stored.Model ?? WhisperModels.DefaultSize).ToLowerInvariant();
@@ -172,7 +175,7 @@ async Task<int> Run()
         return 2;
     }
 
-    // ── Roster (multi-agent opt-in) ────────────────────────────────
+    // ── Roster ────────────────────────────────────────────────────
     AgentRosterLoadResult? roster;
     try
     {
@@ -205,7 +208,7 @@ async Task<int> Run()
     // auto-detect, resolved once for the whole process.
     var needsGlobalBackend = roster is null
         ? !cliArgs.Notes
-        : roster.Entries.Any(entry => !entry.Notes && entry.Backend is null);
+        : roster.Entries.Any(entry => !entry.Notes && entry.Backend is null) || interactiveRun;
     string? globalBackend = null;
     if (needsGlobalBackend)
     {
@@ -216,7 +219,7 @@ async Task<int> Run()
 
     // One planned entry per endpoint: the implicit agent or a roster entry.
     var planned = new List<PlannedAgent>();
-    if (roster is null)
+    if (roster is null && !interactiveRun)
     {
         var displayName = AgentRoster.DisplayNameFor(targetDir);
         planned.Add(new PlannedAgent(
@@ -231,7 +234,7 @@ async Task<int> Run()
             new AgentDescriptor(targetDir, 1, displayName),
             MissingDirectory: false));
     }
-    else
+    else if (roster is not null)
     {
         for (var index = 0; index < roster.Entries.Count; index++)
         {
@@ -269,7 +272,8 @@ async Task<int> Run()
         .Where(backend => backend is not null)
         .Distinct()
         .ToArray();
-    if (cliArgs.AgentArguments.Length > 0 && backendNames.Contains("dummy"))
+    if (cliArgs.AgentArguments.Length > 0
+        && (backendNames.Contains("dummy") || planned.Count == 0 && globalBackend == "dummy"))
     {
         AnsiConsole.MarkupLine("[red]The dummy assistant does not accept agent arguments.[/]");
         return 2;
@@ -323,7 +327,8 @@ async Task<int> Run()
     });
     services.AddSingleton(stored);
     services.AddSingleton(new Display(
-        planned.Select(agent => agent.Descriptor).ToArray(), showRoster: roster is not null));
+        planned.Select(agent => agent.Descriptor).ToArray(),
+        showRoster: roster is not null || interactiveRun));
     services.AddSingleton<IAudioStatusSink>(provider =>
         new DisplayAudioStatus(provider.GetRequiredService<Display>()));
     services.AddSingleton<AudioLevelMonitor>();
@@ -480,6 +485,7 @@ async Task<int> Run()
                 commandRunner,
                 loggerFactory.CreateLogger<AgentWorkspace>(),
                 loggerFactory.CreateLogger<LocalLane>());
+            workspace.InitializeDisplay();
             if (plannedAgent.ThreadNote is { } note)
             {
                 AnsiConsole.MarkupLine(
@@ -489,6 +495,64 @@ async Task<int> Run()
             if (failure is not null)
                 workspace.Fail(failure);
             workspaces.Add(workspace);
+        }
+
+        var runtimeEntries = planned.Select(agent => agent.Entry).ToList();
+        (AgentWorkspace Workspace, AgentRosterEntry Entry) CreateRuntimeWorkspace(int number)
+        {
+            var directory = targetDir;
+            var leaf = AgentRoster.DisplayNameFor(directory);
+            var names = runtimeEntries.Select(entry => entry.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var name = leaf;
+            for (var suffix = 2; names.Contains(name); suffix++)
+                name = $"{leaf}#{suffix}";
+
+            var backend = cliArgs.Notes ? null : globalBackend;
+            string? thread = null;
+            AgentService? agent = null;
+            if (backend is not null)
+            {
+                VerifyOnce(backend);
+                if (backend != "dummy")
+                    ClaudeCodeAgentService.EnsureSystemPrompt(directory);
+                // A runtime-created agent always starts a fresh session. The
+                // catalog only auto-claims existing sessions during startup;
+                // resolving here could accidentally claim another live agent's
+                // newly-created session before its id is in the startup claim set.
+                agent = catalog.Create(backend, directory, sessionId: null);
+            }
+            var entry = new AgentRosterEntry(
+                name,
+                directory,
+                backend,
+                cliArgs.Notes,
+                cliArgs.Meeting,
+                null,
+                thread);
+
+            var descriptor = new AgentDescriptor(name, number, name);
+            var workspace = new AgentWorkspace(
+                descriptor,
+                agent,
+                directory,
+                entry.Notes,
+                entry.Others,
+                thread,
+                new StreamMute(),
+                new StreamMute(),
+                display,
+                micMonitor,
+                commandRunner,
+                loggerFactory.CreateLogger<AgentWorkspace>(),
+                loggerFactory.CreateLogger<LocalLane>());
+            return (workspace, entry);
+        }
+
+        void PersistRuntimeRoster(IReadOnlyList<AgentRosterEntry> entries)
+        {
+            AgentRoster.Save(entries);
+            runtimeEntries.Clear();
+            runtimeEntries.AddRange(entries);
         }
 
         using var cts = new CancellationTokenSource();
@@ -520,7 +584,10 @@ async Task<int> Run()
             workspaces,
             display,
             micMonitor,
-            provider.GetRequiredService<ILogger<Orchestrator>>());
+            provider.GetRequiredService<ILogger<Orchestrator>>(),
+            runtimeEntries,
+            CreateRuntimeWorkspace,
+            PersistRuntimeRoster);
 
         await orchestrator.RunAsync(cts.Token);
 

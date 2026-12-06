@@ -25,6 +25,26 @@ public sealed class StreamFanOutTests
     }
 
     [Fact]
+    public async Task SubscriberAddedDuringCaptureReceivesSubsequentChunks()
+    {
+        var first = Channel.CreateUnbounded<byte[]>();
+        var added = Channel.CreateUnbounded<byte[]>();
+        var fanOut = new StreamFanOut();
+        fanOut.Subscribe("first", first.Writer);
+        var before = new byte[] { 1 };
+        fanOut.Publish(before);
+
+        fanOut.Subscribe("added", added.Writer);
+        var after = new byte[] { 2 };
+        fanOut.Publish(after);
+
+        Assert.Same(before, await first.Reader.ReadAsync(TestContext.Current.CancellationToken));
+        Assert.Same(after, await first.Reader.ReadAsync(TestContext.Current.CancellationToken));
+        Assert.Same(after, await added.Reader.ReadAsync(TestContext.Current.CancellationToken));
+        Assert.False(added.Reader.TryRead(out _));
+    }
+
+    [Fact]
     public async Task PhysicalMeterMovesForMutedSpeech()
     {
         var physical = Channel.CreateUnbounded<byte[]>();

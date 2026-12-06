@@ -6,7 +6,7 @@ namespace Sancho.Tests;
 
 /// <summary>
 /// The roster file's opt-in boundary and validation rules: absent/empty means
-/// one implicit agent, every other failure names the entry or the file, and a
+/// zero configured agents, every other failure names the entry or the file, and a
 /// directory missing on restore stays a runtime (errored-row) concern.
 /// </summary>
 public class AgentRosterTests
@@ -63,6 +63,37 @@ public class AgentRosterTests
     {
         using var temp = new TempDir();
         Assert.Null(AgentRoster.Load(temp.Path, temp.Write("""{"agents":[]}""")));
+    }
+
+    [Fact]
+    public void RuntimeSavePreservesOrderedEntriesAndAllRosterFields()
+    {
+        using var temp = new TempDir();
+        var path = Path.Combine(temp.Path, "agents.json");
+        var entries = new[]
+        {
+            new AgentRosterEntry("one", temp.Path, "codex", false, true, "base", "thread-1"),
+            new AgentRosterEntry("two", Path.Combine(temp.Path, "notes"), null, true, false, null, null),
+        };
+
+        AgentRoster.Save(entries, path);
+        var loaded = AgentRoster.Load(temp.Path, path)!;
+
+        Assert.Equal(entries, loaded.Entries);
+    }
+
+    [Fact]
+    public void RuntimeSaveRejectsDirectoryAsDestination()
+    {
+        using var temp = new TempDir();
+        var entries = new[]
+        {
+            new AgentRosterEntry("one", temp.Path, "codex", false, false, null, null),
+        };
+
+        var exception = Record.Exception(() => AgentRoster.Save(entries, temp.Path));
+
+        Assert.True(exception is IOException or UnauthorizedAccessException, exception?.ToString());
     }
 
     [Fact]

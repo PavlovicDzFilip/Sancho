@@ -6,37 +6,64 @@ namespace Sancho.Console.Orchestration;
 /// </summary>
 internal sealed class WorkspaceRoster
 {
-    private readonly IReadOnlyList<AgentWorkspace> _workspaces;
+    private readonly List<AgentWorkspace> _workspaces;
+    private readonly object _gate = new();
     private readonly Dictionary<string, AgentWorkspace> _byId = new(StringComparer.Ordinal);
     private readonly Dictionary<string, AgentWorkspace> _byStreamId = new(StringComparer.Ordinal);
 
     internal WorkspaceRoster(IReadOnlyList<AgentWorkspace> workspaces)
     {
-        if (workspaces.Count == 0)
-            throw new ArgumentException("At least one agent workspace is required.", nameof(workspaces));
-
-        _workspaces = workspaces;
+        _workspaces = [.. workspaces];
         foreach (var workspace in workspaces)
         {
-            // Display already enforces unique ids; Dictionary.Add keeps the
-            // invariant here without a second copy of the message.
             _byId.Add(workspace.Id, workspace);
-            // P1 has one stream per agent; P2 registers the mic/Others streams here.
-            _byStreamId[workspace.StreamId] = workspace;
+            _byStreamId.Add(workspace.StreamId, workspace);
         }
     }
 
     /// <summary>The workspaces in roster order.</summary>
-    internal IReadOnlyList<AgentWorkspace> All => _workspaces;
+    internal IReadOnlyList<AgentWorkspace> All
+    {
+        get { lock (_gate) return _workspaces.ToArray(); }
+    }
 
-    /// <summary>The first entry, always present.</summary>
-    internal AgentWorkspace First => _workspaces[0];
+    /// <summary>The first entry, or null while the interactive roster is empty.</summary>
+    internal AgentWorkspace? First
+    {
+        get { lock (_gate) return _workspaces.FirstOrDefault(); }
+    }
 
     /// <summary>The first entry that has not failed, else the first entry.</summary>
-    internal AgentWorkspace FirstHealthy
-        => _workspaces.FirstOrDefault(workspace => !workspace.IsFailed) ?? First;
+    internal AgentWorkspace? FirstHealthy
+    {
+        get
+        {
+            lock (_gate)
+                return _workspaces.FirstOrDefault(workspace => !workspace.IsFailed)
+                       ?? _workspaces.FirstOrDefault();
+        }
+    }
 
-    internal AgentWorkspace? ById(string id) => _byId.GetValueOrDefault(id);
+    internal void Add(AgentWorkspace workspace)
+    {
+        lock (_gate)
+        {
+            if (_byId.ContainsKey(workspace.Id) || _byStreamId.ContainsKey(workspace.StreamId))
+                throw new ArgumentException($"Duplicate workspace or stream id '{workspace.Id}'.", nameof(workspace));
 
-    internal AgentWorkspace? ByStreamId(string streamId) => _byStreamId.GetValueOrDefault(streamId);
+            _byId.Add(workspace.Id, workspace);
+            _byStreamId.Add(workspace.StreamId, workspace);
+            _workspaces.Add(workspace);
+        }
+    }
+
+    internal AgentWorkspace? ById(string id)
+    {
+        lock (_gate) return _byId.GetValueOrDefault(id);
+    }
+
+    internal AgentWorkspace? ByStreamId(string streamId)
+    {
+        lock (_gate) return _byStreamId.GetValueOrDefault(streamId);
+    }
 }

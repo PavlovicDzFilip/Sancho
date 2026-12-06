@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Diagnostics;
 using System.Threading.Channels;
+using System.Collections.Concurrent;
 using Microsoft.Extensions.Logging;
 using SherpaOnnx;
 
@@ -112,7 +113,7 @@ public sealed class LocalTranscriptionService(
         _lastStreamMetrics = metrics;
         var events = Channel.CreateUnbounded<TranscriptionEvent>(
             new UnboundedChannelOptions { SingleWriter = false, SingleReader = true });
-        var producer = ProduceStreamsAsync(streams, events.Writer, metrics, ct);
+        var producer = ProduceStreamsAsync(EnumerateStreams(streams), events.Writer, metrics, ct);
         try
         {
             await foreach (var evt in events.Reader.ReadAllAsync())
@@ -124,8 +125,37 @@ public sealed class LocalTranscriptionService(
         }
     }
 
+    /// <summary>Transcribes streams registered during the run through one shared recognizer.</summary>
+    internal async IAsyncEnumerable<TranscriptionEvent> TranscribeStreamsAsync(
+        ChannelReader<(string AgentId, bool FromMic, IAsyncEnumerable<byte[]> Audio)> streams,
+        ConcurrentDictionary<(string AgentId, bool FromMic), TranscriptionStreamMetrics> metrics,
+        [EnumeratorCancellation] CancellationToken ct = default)
+    {
+        _lastStreamMetrics = metrics;
+        var events = Channel.CreateUnbounded<TranscriptionEvent>(
+            new UnboundedChannelOptions { SingleWriter = false, SingleReader = true });
+        var producer = ProduceStreamsAsync(streams.ReadAllAsync(ct), events.Writer, metrics, ct);
+        try
+        {
+            await foreach (var evt in events.Reader.ReadAllAsync())
+                yield return evt;
+        }
+        finally
+        {
+            await producer;
+        }
+    }
+
+    private static async IAsyncEnumerable<(string AgentId, bool FromMic, IAsyncEnumerable<byte[]> Audio)>
+        EnumerateStreams(IReadOnlyList<(string AgentId, bool FromMic, IAsyncEnumerable<byte[]> Audio)> streams)
+    {
+        foreach (var stream in streams)
+            yield return stream;
+        await Task.CompletedTask;
+    }
+
     private async Task ProduceStreamsAsync(
-        IReadOnlyList<(string AgentId, bool FromMic, IAsyncEnumerable<byte[]> Audio)> streams,
+        IAsyncEnumerable<(string AgentId, bool FromMic, IAsyncEnumerable<byte[]> Audio)> streams,
         ChannelWriter<TranscriptionEvent> events,
         IReadOnlyDictionary<(string AgentId, bool FromMic), TranscriptionStreamMetrics>? metrics,
         CancellationToken ct)
@@ -142,10 +172,17 @@ public sealed class LocalTranscriptionService(
 
             using var recognizer = CreateRecognizer(modelDir);
             events.TryWrite(new TranscriptionEvent.Connected());
-            await Task.WhenAll(streams.Select(stream => RunStreamAsync(
-                stream.Audio, modelDir, recognizer, events, ct, stream.FromMic, stream.AgentId,
-                metrics is not null && metrics.TryGetValue((stream.AgentId, stream.FromMic), out var counters)
-                    ? counters : null)));
+            var streamTasks = new List<Task>();
+            await foreach (var stream in streams.WithCancellation(ct))
+            {
+                TranscriptionStreamMetrics? counters = null;
+                if (metrics is not null)
+                    metrics.TryGetValue((stream.AgentId, stream.FromMic), out counters);
+                streamTasks.Add(RunStreamAsync(
+                    stream.Audio, modelDir, recognizer, events, ct,
+                    stream.FromMic, stream.AgentId, counters));
+            }
+            await Task.WhenAll(streamTasks);
         }
         catch (OperationCanceledException)
         {

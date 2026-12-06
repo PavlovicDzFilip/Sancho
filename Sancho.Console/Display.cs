@@ -35,18 +35,22 @@ public sealed class Display : IDisposable
     private readonly Func<bool> _ansiSupported;
     private readonly PlainOutput _plain;
     private readonly List<AgentPane> _panes = [];
+    private readonly List<StyledLine> _emptyChat = [];
     private readonly Dictionary<string, AgentPane> _panesById = new(StringComparer.Ordinal);
     private readonly bool _showRoster;
 
     private OutputMode _mode;
     private IReadOnlyList<string> _help = [];
     private AgentPane _selectedPane = null!;
+    private int _selectedRowIndex;
     private bool _started;
     private bool _alternateScreen;
     private bool _cursorHidden;
     private bool _disposed;
     private readonly ScrollViewport _agentsViewport = new();
     private readonly ScrollViewport _helpViewport = new();
+    private readonly ScrollViewport _emptyChatViewport = new();
+    private readonly ScrollViewport _emptyQueueViewport = new();
     private int _lastWidth = -1;
     private int _lastHeight = -1;
     private string[]? _lastFrame;
@@ -129,10 +133,7 @@ public sealed class Display : IDisposable
             _panesById.Add(pane.Id, pane);
         }
 
-        if (_panes.Count == 0)
-            throw new ArgumentException("At least one agent pane is required.", nameof(agents));
-
-        _selectedPane = _panes[0];
+        _selectedPane = _panes.FirstOrDefault()!;
     }
 
     public HistoryPanel History => SelectedPane.History;
@@ -150,6 +151,10 @@ public sealed class Display : IDisposable
 
     /// <summary>True when a roster exists and the Agents panel can receive focus.</summary>
     internal bool ShowRoster => _showRoster;
+
+    internal bool HasAgents => _panes.Count > 0;
+
+    internal bool IsNewAgentSelected => _showRoster && _selectedRowIndex == _panes.Count;
 
     /// <summary>The last rendered frame (test seam; empty before the first frame).</summary>
     internal IReadOnlyList<string> LastFrame => _lastFrame ?? [];
@@ -179,7 +184,7 @@ public sealed class Display : IDisposable
         get
         {
             lock (_renderLock)
-                return _selectedPane.Id;
+                return _selectedPane?.Id ?? "";
         }
     }
 
@@ -242,6 +247,33 @@ public sealed class Display : IDisposable
         lock (_renderLock)
         {
             _selectedPane = PaneFor(id);
+            _selectedRowIndex = _panes.IndexOf(_selectedPane);
+            RepaintLocked();
+        }
+    }
+
+    internal void AddAgent(AgentDescriptor descriptor)
+    {
+        lock (_renderLock)
+        {
+            if (_panesById.ContainsKey(descriptor.Id))
+                throw new ArgumentException($"Duplicate agent id '{descriptor.Id}'.", nameof(descriptor));
+
+            var pane = new AgentPane(this, descriptor);
+            _panes.Add(pane);
+            _panesById.Add(pane.Id, pane);
+            _selectedPane = pane;
+            _selectedRowIndex = _panes.Count - 1;
+            if (_started)
+                RepaintLocked();
+        }
+    }
+
+    internal void AppendEmptyLine(string text, HistoryColor? color = null)
+    {
+        lock (_renderLock)
+        {
+            _emptyChat.Add(new StyledLine(text, color?.Ansi));
             RepaintLocked();
         }
     }
@@ -278,14 +310,15 @@ public sealed class Display : IDisposable
     {
         lock (_renderLock)
         {
-            var index = _panes.IndexOf(_selectedPane);
-            var next = Math.Clamp(index + delta, 0, _panes.Count - 1);
-            if (next == index)
+            var next = Math.Clamp(_selectedRowIndex + delta, 0, _panes.Count);
+            if (next == _selectedRowIndex)
                 return;
 
-            _selectedPane = _panes[next];
+            _selectedRowIndex = next;
+            if (next < _panes.Count)
+                _selectedPane = _panes[next];
             if (_showRoster)
-                _agentsViewport.Reveal(next * 2);
+                _agentsViewport.Reveal(next < _panes.Count ? next * 2 : _panes.Count * 2);
             RepaintLocked();
         }
     }
@@ -422,10 +455,10 @@ public sealed class Display : IDisposable
                 WriteRaw(Home);
             }
 
-            var pane = SelectedPane;
-            var state = BuildStateLocked(pane);
+            var pane = _selectedPane;
+            var state = pane is null ? BuildEmptyStateLocked() : BuildStateLocked(pane);
             var rows = WorkspaceView.Render(state, width, height, ansi: true, out var cachesRefreshed);
-            if (cachesRefreshed)
+            if (pane is not null && cachesRefreshed)
             {
                 pane.ChatAppended = 0;
                 pane.ChatTrimmed = 0;
@@ -435,7 +468,8 @@ public sealed class Display : IDisposable
 
             DiffWrite(rows);
             _lastFrame = rows.ToArray();
-            pane.LastRenderedChat = state.Chat;
+            if (pane is not null)
+                pane.LastRenderedChat = state.Chat;
         }
         catch (Exception ex) when (IsTerminalIo(ex))
         {
@@ -480,6 +514,20 @@ public sealed class Display : IDisposable
             pane.InputRow.Draft,
             pane.InputRow.Available,
             Roster: BuildRosterLinesLocked(),
+            ShowRoster: _showRoster,
+            NewAgentSelected: IsNewAgentSelected,
+            Focus: Focus,
+            AgentsViewport: _agentsViewport,
+            HelpViewport: _helpViewport);
+
+    private WorkspaceState BuildEmptyStateLocked()
+        => new(
+            _emptyChat, [], null, null, null, null, null, _help,
+            _emptyChatViewport,
+            _emptyQueueViewport,
+            Roster: BuildRosterLinesLocked(),
+            ShowRoster: _showRoster,
+            NewAgentSelected: IsNewAgentSelected,
             Focus: Focus,
             AgentsViewport: _agentsViewport,
             HelpViewport: _helpViewport);
@@ -492,9 +540,9 @@ public sealed class Display : IDisposable
         if (!_showRoster)
             return [];
 
-        return _panes.SelectMany(pane =>
+        return _panes.SelectMany((pane, index) =>
         {
-            var marker = ReferenceEquals(pane, _selectedPane) ? "▸" : " ";
+            var marker = _selectedRowIndex == index ? "▸" : " ";
             // CS8524 only guards unnamed enum values; every named case stays
             // exhaustive and a newly added case still fails CS8509.
 #pragma warning disable CS8524

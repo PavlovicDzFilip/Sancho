@@ -22,6 +22,8 @@ public static class KeyBindings
             return new InputCommand.ToggleMicMute();
         if (key.Key == ConsoleKey.F3)
             return new InputCommand.ToggleOthersMute();
+        if (key.Key == ConsoleKey.N && (key.Modifiers & ConsoleModifiers.Control) != 0)
+            return new InputCommand.OpenAgentCreationDialog();
 
         // Chat scrolls on the plain arrows; Shift moves the same keys to the
         // queue. Terminals commonly translate the wheel to Up/Down while the
@@ -42,13 +44,6 @@ public static class KeyBindings
         // not type (the app is English-only).
         if ((key.Modifiers & (ConsoleModifiers.Control | ConsoleModifiers.Alt)) != 0)
             return new InputCommand.Ignore();
-
-        // Tab moves focus between the workspace panels; the input row never
-        // consumes it. Shift+Tab walks the ring backwards.
-        if (key.Key == ConsoleKey.Tab)
-            return (key.Modifiers & ConsoleModifiers.Shift) != 0
-                ? new InputCommand.FocusPrevious()
-                : new InputCommand.FocusNext();
 
         // Enter, Escape and Backspace are identified by identity (with character
         // fallbacks for terminals that report only the char). Printable typing

@@ -28,14 +28,6 @@ internal readonly record struct AgentRowState(
     bool MicMuted,
     OthersSubscription Others);
 
-/// <summary>The focus ring's current panel; selection is separate, in Display.</summary>
-internal enum FocusPanel
-{
-    Normal,
-    Agents,
-    Help,
-}
-
 /// <summary>
 /// One agent's view state: its chat history, queue/hint/status snapshot, draft
 /// and availability, scroll viewports, fold caches, append counters and dynamic

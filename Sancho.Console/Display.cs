@@ -11,7 +11,7 @@ internal enum OutputMode
 }
 
 /// <summary>
-/// The run's display facade: it owns the panes, selection, focus, the output
+/// The run's display facade: it owns the panes, selection, the output
 /// mode, the alternate-screen lifecycle and the per-row diff writer. The
 /// orchestrator pushes per-agent state here; this type never calls back into
 /// orchestration. Panel geometry belongs to <see cref="WorkspaceView"/>.
@@ -150,7 +150,7 @@ public sealed class Display : IDisposable
     /// <summary>True when the run writes the plain line stream instead of the workspace.</summary>
     internal bool IsPlain => _mode == OutputMode.Plain;
 
-    /// <summary>True when a roster exists and the Agents panel can receive focus.</summary>
+    /// <summary>True when a roster exists and the Agents panel is visible.</summary>
     internal bool ShowRoster => _showRoster;
 
     internal bool HasAgents => _panes.Count > 0;
@@ -203,19 +203,6 @@ public sealed class Display : IDisposable
         {
             lock (_renderLock)
                 return _selectedPane?.Id ?? "";
-        }
-    }
-
-    /// <summary>The focus ring's current panel; selection is separate (P3 renders it).</summary>
-    internal FocusPanel Focus { get; private set; } = FocusPanel.Normal;
-
-    /// <summary>Moves focus and repaints; the panel is modal while focused.</summary>
-    internal void SetFocus(FocusPanel focus)
-    {
-        lock (_renderLock)
-        {
-            Focus = focus;
-            RepaintLocked();
         }
     }
 
@@ -323,28 +310,6 @@ public sealed class Display : IDisposable
 
     /// <summary>Moves the selection one row older; clamps at the start.</summary>
     internal void SelectPreviousAgent() => SelectRelative(-1);
-
-    internal void ScrollFocusedPanel(ScrollUnit unit, ScrollDirection direction)
-    {
-        lock (_renderLock)
-        {
-#pragma warning disable CS8524
-            var viewport = Focus switch
-            {
-                FocusPanel.Agents => _agentsViewport,
-                FocusPanel.Help => _helpViewport,
-                FocusPanel.Normal => null,
-            };
-#pragma warning restore CS8524
-            if (viewport is null)
-                return;
-            if (unit == ScrollUnit.Line)
-                viewport.ScrollLine(direction);
-            else
-                viewport.ScrollPage(direction);
-            RepaintLocked();
-        }
-    }
 
     private void SelectRelative(int delta)
     {
@@ -555,8 +520,6 @@ public sealed class Display : IDisposable
             pane.InputRow.Available,
             Roster: BuildRosterLinesLocked(),
             ShowRoster: _showRoster,
-            NewAgentSelected: IsNewAgentSelected,
-            Focus: Focus,
             AgentsViewport: _agentsViewport,
             HelpViewport: _helpViewport,
             CreationDialog: _creationDialog);
@@ -568,8 +531,6 @@ public sealed class Display : IDisposable
             _emptyQueueViewport,
             Roster: BuildRosterLinesLocked(),
             ShowRoster: _showRoster,
-            NewAgentSelected: IsNewAgentSelected,
-            Focus: Focus,
             AgentsViewport: _agentsViewport,
             HelpViewport: _helpViewport,
             CreationDialog: _creationDialog);

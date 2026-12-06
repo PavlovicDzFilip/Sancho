@@ -155,12 +155,11 @@ public class KeyboardInputTests
     }
 
     [Fact]
-    public async Task TabIsDispatchedAndOtherUnboundKeysAreNot()
+    public async Task TabAndOtherUnboundKeysAreNotDispatched()
     {
         var script = new Script(
             keys:
             [
-                new ConsoleKeyInfo('\0', ConsoleKey.LeftArrow, false, false, false),
                 new ConsoleKeyInfo('\t', ConsoleKey.Tab, false, false, false),
             ],
             ticks: []);
@@ -171,7 +170,7 @@ public class KeyboardInputTests
         await cts.CancelAsync();
         await run;
 
-        Assert.Collection(script.Dispatched, command => Assert.IsType<InputCommand.FocusNext>(command));
+        Assert.Empty(script.Dispatched);
     }
 
     [Fact]

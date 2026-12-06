@@ -37,7 +37,6 @@ public class WorkspaceViewTests
         string draft = "",
         bool inputAvailable = true,
         IReadOnlyList<StyledLine>? roster = null,
-        FocusPanel focus = FocusPanel.Normal,
         ScrollViewport? agentsViewport = null,
         ScrollViewport? helpViewport = null)
         => new(
@@ -58,7 +57,6 @@ public class WorkspaceViewTests
             Draft: draft,
             InputAvailable: inputAvailable,
             Roster: roster,
-            Focus: focus,
             AgentsViewport: agentsViewport,
             HelpViewport: helpViewport);
 
@@ -166,11 +164,10 @@ public class WorkspaceViewTests
     }
 
     [Fact]
-    public void FocusedAgentsPanelKeepsSelectedMarkerVisible()
+    public void RosterKeepsSelectedAgentMarkerVisible()
     {
         var rows = Render(State(
-            roster: [new StyledLine("▸1 api ●"), new StyledLine(" 🎤 –")],
-            focus: FocusPanel.Agents));
+            roster: [new StyledLine("▸1 api ●"), new StyledLine(" 🎤 –")]));
 
         Assert.Contains(rows.Take(16), row => row.Contains("▸1 api"));
         Assert.Contains(rows.Take(16), row => row.Contains("🎤"));
@@ -356,12 +353,11 @@ public class WorkspaceViewTests
     }
 
     [Fact]
-    public void FocusedAgentsPanelShowsTheRosterInPlaceOfHelp()
+    public void RosterLayoutShowsAgentsAndHelpPanels()
     {
         var rows = Render(State(
             help: ["Sancho", "Ctrl+C: interrupt/quit"],
-            roster: [new StyledLine("▸1 api ●"), new StyledLine(" 2 web …")],
-            focus: FocusPanel.Agents));
+            roster: [new StyledLine("▸1 api ●"), new StyledLine(" 2 web …")]));
 
         Assert.Contains(rows.Take(16), row => row.Contains("▸1 api ●"));
         Assert.Contains(rows.Skip(16), row => row.Contains("Help"));

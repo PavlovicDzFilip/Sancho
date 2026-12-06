@@ -30,8 +30,6 @@ internal sealed record WorkspaceState(
     bool InputAvailable = true,
     IReadOnlyList<StyledLine>? Roster = null,
     bool ShowRoster = false,
-    bool NewAgentSelected = false,
-    FocusPanel Focus = FocusPanel.Normal,
     ScrollViewport? AgentsViewport = null,
     ScrollViewport? HelpViewport = null,
     AgentCreationDialog? CreationDialog = null);
@@ -130,7 +128,7 @@ internal static class WorkspaceView
                 .SelectMany(line => TextFold.FoldLine(line, sidebarInterior))
                 .ToList();
             rosterRows.AddRange(TextFold.FoldLine(
-                new StyledLine(state.NewAgentSelected ? "▸ + New Agent" : "  + New Agent", DimAnsi),
+                new StyledLine("  + New Agent", DimAnsi),
                 sidebarInterior));
             var helpRows = TextFold.FoldLines(state.Help, sidebarInterior)
                 .Select(line => new StyledLine(line)).ToArray();
@@ -142,29 +140,11 @@ internal static class WorkspaceView
             if (selectedRow >= 0)
                 agentsViewport.Reveal(selectedRow);
             var visibleAgents = agentsViewport.Resolve(rosterRows, agentsContentRows, () => new StyledLine(""));
-            if (state.Focus == FocusPanel.Agents)
-            {
-                var visibleArray = visibleAgents.ToArray();
-                var selectedVisible = Array.FindIndex(
-                    visibleArray, row => row.Text.StartsWith("▸", StringComparison.Ordinal));
-                if (selectedVisible >= 0)
-                {
-                    var highlighted = visibleAgents.ToArray();
-                    highlighted[selectedVisible] = highlighted[selectedVisible] with { Ansi = "\e[7m" };
-                    if (selectedVisible + 1 < highlighted.Length)
-                        highlighted[selectedVisible + 1] = highlighted[selectedVisible + 1] with { Ansi = "\e[7m" };
-                    visibleAgents = highlighted;
-                }
-            }
             var visibleHelp = helpViewport.Resolve(helpRows, helpContentRows, () => new StyledLine(""));
             var agentsPanel = PanelFor(visibleAgents);
             agentsPanel.Header = new PanelHeader("Agents", Justify.Left);
             var helpPanel = PanelFor(visibleHelp);
             helpPanel.Header = new PanelHeader("Help", Justify.Left);
-            if (state.Focus == FocusPanel.Agents)
-                agentsPanel.BorderStyle = new Style(Color.Yellow);
-            if (state.Focus == FocusPanel.Help)
-                helpPanel.BorderStyle = new Style(Color.Yellow);
 
             sidebar = new Layout("roster-sidebar").Size(sidebarWidth).SplitRows(
                 new Layout("agents").Size(agentsHeight).Update(agentsPanel),

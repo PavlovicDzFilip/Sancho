@@ -49,10 +49,17 @@ public class KeyBindingsTests
     }
 
     [Fact]
-    public void TabMovesFocusForwardAndShiftTabBackward()
+    public void TabAndShiftTabAreIgnored()
     {
-        Assert.IsType<InputCommand.FocusNext>(KeyBindings.Map(Key(ConsoleKey.Tab)));
-        Assert.IsType<InputCommand.FocusPrevious>(KeyBindings.Map(Key(ConsoleKey.Tab, shift: true)));
+        Assert.IsType<InputCommand.Ignore>(KeyBindings.Map(Key(ConsoleKey.Tab)));
+        Assert.IsType<InputCommand.Ignore>(KeyBindings.Map(Key(ConsoleKey.Tab, shift: true)));
+    }
+
+    [Fact]
+    public void ControlNOpensTheAgentPicker()
+    {
+        Assert.IsType<InputCommand.OpenAgentCreationDialog>(
+            KeyBindings.Map(Key(ConsoleKey.N, 'n', control: true)));
     }
 
     [Theory]

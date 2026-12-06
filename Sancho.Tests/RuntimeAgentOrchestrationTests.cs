@@ -60,7 +60,7 @@ public sealed class RuntimeAgentOrchestrationTests
         Directory.CreateDirectory(secondDirectory);
         CreateFromNewAgentAction(orchestrator, directory: launchDirectory);
         await created[0].Started.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
-        CreateFromNewAgentAction(orchestrator, panelAlreadyFocused: true, directory: secondDirectory);
+        CreateFromNewAgentAction(orchestrator, directory: secondDirectory);
         await created[1].Started.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         orchestrator.HandleCommand(new InputCommand.CommitDraft());
 
@@ -318,7 +318,7 @@ public sealed class RuntimeAgentOrchestrationTests
             installedBackends: ["codex"], defaultBackend: "codex", launchDirectory: launchDirectory);
         orchestrator.PrepareRuntimeAgentTestSeam(runLifetime);
 
-        orchestrator.HandleCommand(new InputCommand.FocusNext());
+        orchestrator.HandleCommand(new InputCommand.OpenAgentCreationDialog());
         orchestrator.HandleCommand(new InputCommand.Scroll(
             ScrollTarget.Chat, ScrollUnit.Line, ScrollDirection.Newer));
         OpenDialogAndChoose(orchestrator, newDirectory);
@@ -373,8 +373,7 @@ public sealed class RuntimeAgentOrchestrationTests
         orchestrator.PrepareRuntimeAgentTestSeam(runLifetime);
 
         CreateFromNewAgentAction(orchestrator, directory: temp.Path);
-        CreateFromNewAgentAction(orchestrator, panelAlreadyFocused: true,
-            directory: otherDirectory, backend: "claude");
+        CreateFromNewAgentAction(orchestrator, directory: otherDirectory, backend: "claude");
 
         Assert.Equal([("codex", temp.Path), ("claude", otherDirectory)], requested);
         Assert.Equal("claude", Assert.Single(persisted[^1], entry => entry.Name == "picker-2").Backend);
@@ -433,14 +432,12 @@ public sealed class RuntimeAgentOrchestrationTests
         Assert.True(persisted[0][0].Notes);
         Assert.Null(persisted[0][0].Backend);
 
-        CreateFromNewAgentAction(orchestrator, panelAlreadyFocused: true, directory: secondDirectory);
+        CreateFromNewAgentAction(orchestrator, directory: secondDirectory);
         Assert.Equal([null, null], requests);
         Assert.Equal([firstDirectory, secondDirectory], persisted[^1].Select(entry => entry.Directory));
         Assert.All(orchestrator.Workspaces, workspace => Assert.True(workspace.NotesMode));
 
-        if (!orchestrator.IsNewAgentSelectedForTests)
-            orchestrator.HandleCommand(new InputCommand.Scroll(
-                ScrollTarget.Chat, ScrollUnit.Line, ScrollDirection.Newer));
+        orchestrator.HandleCommand(new InputCommand.OpenAgentCreationDialog());
         orchestrator.HandleCommand(new InputCommand.CommitDraft());
         Assert.Equal(AgentCreationStage.Directory, orchestrator.AgentCreationDialogForTests?.Stage);
         orchestrator.HandleCommand(new InputCommand.ClearDraft());
@@ -471,7 +468,7 @@ public sealed class RuntimeAgentOrchestrationTests
             installedBackends: ["codex"], defaultBackend: "codex", launchDirectory: temp.Path);
         orchestrator.PrepareRuntimeAgentTestSeam(runLifetime);
 
-        orchestrator.HandleCommand(new InputCommand.FocusNext());
+        orchestrator.HandleCommand(new InputCommand.OpenAgentCreationDialog());
         orchestrator.HandleCommand(new InputCommand.CommitDraft());
         orchestrator.HandleCommand(new InputCommand.ClearDraft());
 
@@ -486,22 +483,16 @@ public sealed class RuntimeAgentOrchestrationTests
 
     private static void CreateFromNewAgentAction(
         Orchestrator orchestrator,
-        bool panelAlreadyFocused = false,
         string? directory = null,
         string? backend = null)
     {
-        if (!panelAlreadyFocused)
-            orchestrator.HandleCommand(new InputCommand.FocusNext());
-        else if (!orchestrator.IsNewAgentSelectedForTests)
-            orchestrator.HandleCommand(new InputCommand.Scroll(
-                ScrollTarget.Chat, ScrollUnit.Line, ScrollDirection.Newer));
-
+        orchestrator.HandleCommand(new InputCommand.OpenAgentCreationDialog());
         OpenDialogAndChoose(orchestrator, directory, backend);
     }
 
     private static void OpenDialogAndChoose(Orchestrator orchestrator, string? directory, string? backend = null)
     {
-        orchestrator.HandleCommand(new InputCommand.CommitDraft());
+        orchestrator.HandleCommand(new InputCommand.OpenAgentCreationDialog());
         var dialog = orchestrator.AgentCreationDialogForTests
             ?? throw new InvalidOperationException("The New Agent picker did not open.");
         if (dialog.Stage == AgentCreationStage.Backend)

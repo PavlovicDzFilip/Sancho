@@ -424,78 +424,16 @@ public sealed class Orchestrator
     /// <summary>
     /// Handles one semantic input command. Ctrl+C interrupts the selected
     /// workspace's in-flight turn; a second one inside the quit window stops
-    /// the run and returns false. While the Agents panel is focused, typing
-    /// and page scrolling are modal: Up/Down change the selected agent,
-    /// Enter/Esc leave the panel, and every other editing key is dropped.
+    /// the run and returns false.
     /// </summary>
     internal bool HandleCommand(InputCommand command)
     {
         if (_agentCreationDialog is { } dialog)
             return HandleAgentCreationCommand(dialog, command);
 
-        if (_display.Focus != FocusPanel.Normal)
-        {
-            switch (command)
-            {
-                case InputCommand.InterruptOrQuit:
-                case InputCommand.ToggleMicMute:
-                case InputCommand.ToggleOthersMute:
-                case InputCommand.FocusNext:
-#pragma warning disable CS8524
-                    _display.SetFocus(_display.Focus switch
-                    {
-                        FocusPanel.Agents => FocusPanel.Help,
-                        FocusPanel.Help => FocusPanel.Normal,
-                        FocusPanel.Normal => FocusPanel.Agents,
-                    });
-#pragma warning restore CS8524
-                    return true;
-
-                case InputCommand.FocusPrevious:
-#pragma warning disable CS8524
-                    _display.SetFocus(_display.Focus switch
-                    {
-                        FocusPanel.Agents => FocusPanel.Normal,
-                        FocusPanel.Help => FocusPanel.Agents,
-                        FocusPanel.Normal => FocusPanel.Help,
-                    });
-#pragma warning restore CS8524
-                    return true;
-
-                case InputCommand.CommitDraft:
-                    if (_display.Focus == FocusPanel.Agents && _display.IsNewAgentSelected)
-                        OpenAgentCreationDialog();
-                    else
-                        _display.SetFocus(FocusPanel.Normal);
-                    return true;
-
-                case InputCommand.ClearDraft:
-                    _display.SetFocus(FocusPanel.Normal);
-                    return true;
-
-                case InputCommand.Scroll scroll when _display.Focus == FocusPanel.Agents
-                    && scroll.Unit == ScrollUnit.Line:
-                    if (scroll.Direction == ScrollDirection.Older)
-                        _display.SelectPreviousAgent();
-                    else
-                        _display.SelectNextAgent();
-                    return true;
-
-                case InputCommand.Scroll scroll:
-                    _display.ScrollFocusedPanel(scroll.Unit, scroll.Direction);
-                    return true;
-
-                default:
-                    return true; // modal: characters and page scrolling are dropped
-            }
-        }
-
-        if (!_display.HasAgents && command is not InputCommand.InterruptOrQuit)
-        {
-            if (command is InputCommand.FocusNext or InputCommand.FocusPrevious)
-                _display.SetFocus(command is InputCommand.FocusNext ? FocusPanel.Agents : FocusPanel.Help);
+        if (!_display.HasAgents
+            && command is not (InputCommand.InterruptOrQuit or InputCommand.OpenAgentCreationDialog))
             return true;
-        }
 
         switch (command)
         {
@@ -511,15 +449,9 @@ public sealed class Orchestrator
                 return HandleInterruptRequest(Clock(), InterruptSource.Key)
                     == InterruptOutcome.Continue;
 
-            case InputCommand.FocusNext:
-            case InputCommand.FocusPrevious:
-                // Without a roster there is no Agents panel: Tab keeps today's
-                // single-agent behaviour and must never hide the input row.
-                if (!_display.ShowRoster)
-                    return true;
-                _display.SetFocus(command is InputCommand.FocusNext
-                    ? FocusPanel.Agents
-                    : FocusPanel.Help);
+            case InputCommand.OpenAgentCreationDialog:
+                if (_display.ShowRoster)
+                    OpenAgentCreationDialog();
                 return true;
 
             case InputCommand.Scroll scroll:
@@ -590,12 +522,11 @@ public sealed class Orchestrator
                 _agentCreationDialog = null;
                 _display.SetCreationDialog(null);
                 return true;
-            case InputCommand.FocusNext:
-            case InputCommand.FocusPrevious:
             case InputCommand.ToggleMicMute:
             case InputCommand.ToggleOthersMute:
             case InputCommand.InsertCharacter:
             case InputCommand.RemoveLastCharacter:
+            case InputCommand.OpenAgentCreationDialog:
             case InputCommand.Ignore:
                 return true;
             default:
@@ -617,8 +548,6 @@ public sealed class Orchestrator
     }
 
     internal AgentCreationDialog? AgentCreationDialogForTests => _agentCreationDialog;
-    internal bool IsNewAgentSelectedForTests => _display.IsNewAgentSelected;
-
     private string? CreateAgent(AgentCreationChoice choice)
     {
         if (_createWorkspace is null || _persistRoster is null

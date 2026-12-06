@@ -14,7 +14,7 @@ If a request contradicts an existing entry, surface the conflict instead of dive
 **Why it is there:** Running one process per project duplicated capture/model memory and forced manual terminal switching; agents should be available on demand without editing a roster and restarting.
 
 ### agent-navigation — shipped
-**What it does now:** Tab is inert; Shift+Tab cycles backward through selected agents with wraparound. Ctrl+N opens the New Agent picker; Ctrl+Delete removes the selected agent and its persisted roster entry. Panel focus navigation is removed.
+**What it does now:** Tab is inert; Shift+Tab selects the next agent in roster order with wraparound. Ctrl+N opens the New Agent picker; Ctrl+Delete removes the selected agent and its persisted roster entry. Panel focus navigation is removed.
 **Why it is there:** Panel focus was modal and obscured the selected agent; direct agent cycling and removal make roster management available from the keyboard while Ctrl+N retains agent creation.
 
 ### whisper-hallucination-silence — shipped

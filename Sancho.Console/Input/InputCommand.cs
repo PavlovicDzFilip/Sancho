@@ -57,8 +57,8 @@ public abstract record InputCommand
     /// <summary>Open the New Agent picker.</summary>
     public sealed record OpenAgentCreationDialog : InputCommand;
 
-    /// <summary>Select the previous agent, wrapping at the start of the roster.</summary>
-    public sealed record SelectPreviousAgent : InputCommand;
+    /// <summary>Select the next agent in roster order, wrapping at the end.</summary>
+    public sealed record SelectNextAgent : InputCommand;
 
     /// <summary>Remove the selected agent from this run and its roster.</summary>
     public sealed record RemoveSelectedAgent : InputCommand;

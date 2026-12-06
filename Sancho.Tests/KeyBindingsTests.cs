@@ -55,9 +55,9 @@ public class KeyBindingsTests
     }
 
     [Fact]
-    public void ShiftTabSelectsPreviousAgent()
+    public void ShiftTabSelectsNextAgent()
     {
-        Assert.IsType<InputCommand.SelectPreviousAgent>(KeyBindings.Map(Key(ConsoleKey.Tab, shift: true)));
+        Assert.IsType<InputCommand.SelectNextAgent>(KeyBindings.Map(Key(ConsoleKey.Tab, shift: true)));
     }
 
     [Fact]

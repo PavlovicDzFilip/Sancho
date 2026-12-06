@@ -463,8 +463,8 @@ public sealed class Orchestrator
                 return HandleInterruptRequest(Clock(), InterruptSource.Key)
                     == InterruptOutcome.Continue;
 
-            case InputCommand.SelectPreviousAgent:
-                _display.SelectPreviousAgent();
+            case InputCommand.SelectNextAgent:
+                _display.SelectNextAgent();
                 return true;
 
             case InputCommand.RemoveSelectedAgent:
@@ -511,7 +511,7 @@ public sealed class Orchestrator
     {
         switch (command)
         {
-            case InputCommand.SelectPreviousAgent:
+            case InputCommand.SelectNextAgent:
             case InputCommand.RemoveSelectedAgent:
                 return true;
             case InputCommand.InterruptOrQuit:

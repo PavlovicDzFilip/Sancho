@@ -305,11 +305,8 @@ public sealed class Display : IDisposable
         }
     }
 
-    /// <summary>Moves the selection one row newer; clamps at the end.</summary>
-    internal void SelectNextAgent() => SelectRelative(1);
-
-    /// <summary>Selects the previous agent, wrapping at the first pane.</summary>
-    internal void SelectPreviousAgent()
+    /// <summary>Selects the next agent in roster order, wrapping at the end.</summary>
+    internal void SelectNextAgent()
     {
         lock (_renderLock)
         {
@@ -317,28 +314,11 @@ public sealed class Display : IDisposable
                 return;
 
             var current = _panes.IndexOf(_selectedPane);
-            var previous = current <= 0 ? _panes.Count - 1 : current - 1;
-            _selectedPane = _panes[previous];
-            _selectedRowIndex = previous;
-            if (_showRoster)
-                _agentsViewport.Reveal(previous * 2);
-            RepaintLocked();
-        }
-    }
-
-    private void SelectRelative(int delta)
-    {
-        lock (_renderLock)
-        {
-            var next = Math.Clamp(_selectedRowIndex + delta, 0, _panes.Count);
-            if (next == _selectedRowIndex)
-                return;
-
+            var next = current < 0 || current == _panes.Count - 1 ? 0 : current + 1;
+            _selectedPane = _panes[next];
             _selectedRowIndex = next;
-            if (next < _panes.Count)
-                _selectedPane = _panes[next];
             if (_showRoster)
-                _agentsViewport.Reveal(next < _panes.Count ? next * 2 : _panes.Count * 2);
+                _agentsViewport.Reveal(next * 2);
             RepaintLocked();
         }
     }

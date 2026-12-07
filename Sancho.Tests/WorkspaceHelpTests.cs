@@ -27,7 +27,6 @@ public class WorkspaceHelpTests
     }
 
     [Fact]
-    [Fact]
     public void DefaultHelpOmitsF3()
     {
         var text = string.Join('\n', WorkspaceHelp.Compose(

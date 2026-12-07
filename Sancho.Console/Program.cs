@@ -184,6 +184,13 @@ async Task<int> Run()
     if (roster is not null)
     {
         // With a roster, each entry owns its directory/mode/subscription.
+        if (cliArgs.AgentArguments.Length > 0)
+        {
+            AnsiConsole.MarkupLine(
+                "[red]Arguments after -- cannot be used with an agent roster. Configure backend options for each workspace in New Agent instead.[/]");
+            return 2;
+        }
+
         if (cliArgs.DirectoryPath is not null || cliArgs.Notes)
         {
             AnsiConsole.MarkupLine(
@@ -224,7 +231,10 @@ async Task<int> Run()
                 cliArgs.Notes,
                 false,
                 null,
-                Thread: null),
+                Thread: null)
+            {
+                AdditionalArguments = cliArgs.AgentArguments,
+            },
             new AgentDescriptor(targetDir, 1, displayName),
             MissingDirectory: false));
     }
@@ -348,8 +358,7 @@ async Task<int> Run()
         // unclaimed session in their directory in roster order.
         var catalog = new AgentCatalog(loggerFactory, new AgentLaunchOptions
         {
-            WorkingDirectory = targetDir,
-            AgentArguments = cliArgs.AgentArguments
+            WorkingDirectory = targetDir
         });
         var micMute = new StreamMute();
         var othersMute = new StreamMute();
@@ -527,8 +536,10 @@ async Task<int> Run()
                 ? backendChoice.PermissionMode
                 : null;
             var additionalArguments = choice is AgentCreationChoice.BackendChoice configuredChoice
-                ? configuredChoice.AdditionalArguments
+                ? configuredChoice.AdditionalArguments.ToArray()
                 : Array.Empty<string>();
+            if (roster is null && runtimeEntries.Count == 0)
+                additionalArguments = [.. cliArgs.AgentArguments, .. additionalArguments];
             var meetingMode = choice switch
             {
                 AgentCreationChoice.BackendChoice selected => selected.MeetingMode,

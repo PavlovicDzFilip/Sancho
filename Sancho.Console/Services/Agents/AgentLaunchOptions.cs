@@ -10,15 +10,12 @@ public sealed record AgentLaunchOptions
     public string? Executable { get; init; }
     /// <summary>Arguments inherited from the command line for every agent.</summary>
     public IReadOnlyList<string> PrefixArguments { get; init; } = Array.Empty<string>();
-    public IReadOnlyList<string> AgentArguments { get; init; } = Array.Empty<string>();
     public string? PermissionMode { get; init; }
     public IReadOnlyList<string> AdditionalAgentArguments { get; init; } = Array.Empty<string>();
 
-    /// <summary>Append global arguments, backend-native permission arguments, and per-agent arguments in order.</summary>
+    /// <summary>Append backend-native permission arguments and this agent's arguments in order.</summary>
     public void AppendAgentArguments(ProcessStartInfo info, IEnumerable<string>? permissionArguments = null)
     {
-        foreach (var argument in AgentArguments)
-            info.ArgumentList.Add(argument);
         if (permissionArguments is not null)
             foreach (var argument in permissionArguments)
                 info.ArgumentList.Add(argument);

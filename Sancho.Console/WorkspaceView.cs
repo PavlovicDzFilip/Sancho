@@ -233,11 +233,11 @@ internal static class WorkspaceView
                     dialog.SelectedIndex == index ? "\e[7m" : null));
             }
 
-            lines.Add(new StyledLine("Additional raw argv token: " + dialog.RawArgumentBuffer));
+            lines.Add(new StyledLine("Backend options: " + dialog.RawArgumentBuffer));
             if (dialog.AdditionalArguments.Count > 0)
-                lines.Add(new StyledLine("Added tokens: " + string.Join(" | ", dialog.AdditionalArguments)));
-            lines.Add(new StyledLine("Raw tokens are appended last and may override this permission choice."));
-            lines.Add(new StyledLine("One Enter adds the token; Backspace with an empty field removes the last token.", DimAnsi));
+                lines.Add(new StyledLine("Saved options: " + string.Join(" | ", dialog.AdditionalArguments)));
+            lines.Add(new StyledLine("Options follow permissions; quote values containing spaces."));
+            lines.Add(new StyledLine("Enter saves options; empty Enter continues; Backspace removes one character/token.", DimAnsi));
         }
         else
         {
@@ -246,10 +246,9 @@ internal static class WorkspaceView
             if (!dialog.NotesMode)
             {
                 lines.Add(new StyledLine("Permission: " + dialog.PermissionLabel));
-                lines.Add(new StyledLine("Additional argv: " + (dialog.AdditionalArguments.Count == 0
+                lines.Add(new StyledLine("Backend options: " + (dialog.AdditionalArguments.Count == 0
                     ? "(none)"
                     : string.Join(" | ", dialog.AdditionalArguments))));
-                lines.Add(new StyledLine("Raw argv is appended last and may override the permission choice."));
                 lines.Add(new StyledLine(dialog.MeetingModeAvailable
                     ? $"Meeting mode: [{(dialog.MeetingMode ? "x" : " ")}] (Space to toggle Others audio)"
                     : $"Meeting mode: [ ] ({dialog.MeetingModeUnavailableHint})"));
@@ -291,7 +290,7 @@ internal static class WorkspaceView
                 ? "Up/Down move | Right enter | Left back | Space toggle meeting | Enter select | Esc cancel"
                 : "Up/Down move | Right enter | Left back | Enter select | Esc cancel"
             : dialog.Stage == AgentCreationStage.Permission
-                ? "Type one argv token · Enter adds; empty Enter continues · Esc cancel"
+                ? "Type backend options · Enter saves; empty Enter continues · Esc cancel"
                 : "↑/↓ move · Enter select · Esc cancel", DimAnsi));
 
         var widest = lines.Max(line => line.Text.GetCellWidth());

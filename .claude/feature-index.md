@@ -22,7 +22,7 @@ If a request contradicts an existing entry, surface the conflict instead of dive
 **Why it is there:** Multiple agents can work in the same project directory without sharing session history or runtime state.
 
 ### agent-launch-settings — shipped
-**What it does now:** New Agent saves a backend-specific permission choice and ordered raw CLI tokens per agent. Launches append global arguments, native permission arguments, then per-agent tokens; tokens may override the selected choice.
+**What it does now:** New Agent provides a backend options textbox per workspace. Multi-agent launches use only saved per-agent options; legacy global `-- ...` remains single-agent only and is stored on the original workspace when a run transitions to a roster.
 **Why it is there:** Agents that share a process need independent launch permissions and backend flags that persist with their roster entry.
 
 ### codex-resume-error-routing — shipped

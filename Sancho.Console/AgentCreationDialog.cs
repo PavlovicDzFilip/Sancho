@@ -140,14 +140,19 @@ internal sealed class AgentCreationDialog
         {
             if (_rawArgumentBuffer.Length > 0)
             {
-                var argument = _rawArgumentBuffer.ToString();
-                if (string.IsNullOrWhiteSpace(argument))
+                if (!TryTokenizeOptions(_rawArgumentBuffer.ToString(), out var arguments, out var error))
                 {
-                    Error = "An additional argument cannot be empty.";
+                    Error = error;
                     return;
                 }
 
-                _additionalArguments.Add(argument);
+                if (arguments.Length == 0)
+                {
+                    Error = "Enter one or more backend options.";
+                    return;
+                }
+
+                _additionalArguments.AddRange(arguments);
                 _rawArgumentBuffer.Clear();
                 Error = null;
                 return;
@@ -318,6 +323,73 @@ internal sealed class AgentCreationDialog
 
     private AgentCreationChoice.BackendChoice CreateBackendChoice(string directory)
         => new(_backends[_backendIndex], directory, PermissionMode, _additionalArguments.ToArray(), _meetingMode);
+
+    private static bool TryTokenizeOptions(string text, out string[] arguments, out string? error)
+    {
+        var parsed = new List<string>();
+        var argument = new StringBuilder();
+        var quote = '\0';
+        var started = false;
+        for (var index = 0; index < text.Length; index++)
+        {
+            var character = text[index];
+            if (quote != '\0')
+            {
+                if (character == quote)
+                {
+                    quote = '\0';
+                    continue;
+                }
+
+                if (character == '\\' && index + 1 < text.Length
+                    && (text[index + 1] == quote || text[index + 1] == '\\'))
+                    character = text[++index];
+
+                argument.Append(character);
+                continue;
+            }
+
+            if (character is '\'' or '"')
+            {
+                quote = character;
+                started = true;
+            }
+            else if (char.IsWhiteSpace(character))
+            {
+                if (started)
+                {
+                    parsed.Add(argument.ToString());
+                    argument.Clear();
+                    started = false;
+                }
+            }
+            else
+            {
+                argument.Append(character);
+                started = true;
+            }
+        }
+
+        if (quote != '\0')
+        {
+            arguments = [];
+            error = "Close the quote in the backend options.";
+            return false;
+        }
+
+        if (started)
+            parsed.Add(argument.ToString());
+        if (parsed.Any(string.IsNullOrWhiteSpace))
+        {
+            arguments = [];
+            error = "Backend options cannot contain an empty argument.";
+            return false;
+        }
+
+        arguments = parsed.ToArray();
+        error = null;
+        return true;
+    }
 
     private void Navigate(string directory)
     {

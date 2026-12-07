@@ -10,7 +10,7 @@ public class AgentLaunchOptionsTests
     [Fact]
     public void CallerArgumentsAreNotAddedToProbes()
     {
-        var options = new AgentLaunchOptions { AgentArguments = ["--caller-only"] };
+        var options = new AgentLaunchOptions { AdditionalAgentArguments = ["--caller-only"] };
         Assert.Equal(new[] { "--version" }, options.CreateStartInfo("unused", ["--version"]).ArgumentList);
     }
 

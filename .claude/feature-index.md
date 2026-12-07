@@ -10,12 +10,16 @@ If a request contradicts an existing entry, surface the conflict instead of dive
 ## Features
 
 ### multi-agent — shipped
-**What it does now:** One process hosts independent agent workspaces with shared capture/recognition and per-agent sessions, queues, mutes, input, and UI state. New Agent guides the user to select an installed backend and a unique working directory. `--agent` remains the default; installed roster and interim same-directory entries remain supported.
+**What it does now:** One process hosts independent agent workspaces with shared capture/recognition and per-agent sessions, queues, mutes, input, and UI state. New Agent lets backend agents share working directories while keeping separate sessions and runtime state; Notes-mode workspaces retain unique-directory enforcement. `--agent` remains the default.
 **Why it is there:** Running one process per project duplicated capture/model memory and forced manual terminal switching; agents should be available on demand without editing a roster and restarting.
 
 ### agent-navigation — shipped
 **What it does now:** Tab is inert; Shift+Tab selects the next agent in roster order with wraparound. Ctrl+N opens the New Agent picker; Ctrl+Delete removes the selected agent and its persisted roster entry. Panel focus navigation is removed.
 **Why it is there:** Panel focus was modal and obscured the selected agent; direct agent cycling and removal make roster management available from the keyboard while Ctrl+N retains agent creation.
+
+### same-directory-agents — shipped
+**What it does now:** Backend-backed workspaces can use the same working directory while retaining distinct names, backend sessions, and runtime state. Notes-mode workspaces still require an unassigned directory.
+**Why it is there:** Multiple agents can work in the same project directory without sharing session history or runtime state.
 
 ### codex-resume-error-routing — shipped
 **What it does now:** Codex resume selection avoids sub-agent threads using only session data that identifies resumable root sessions; failures remain in agent history without duplicate terminal output.

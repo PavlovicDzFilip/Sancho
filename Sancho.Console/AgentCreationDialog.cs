@@ -197,7 +197,7 @@ internal sealed class AgentCreationDialog
     {
         try
         {
-            return !_occupiedDirectories.Contains(NormalizeDirectory(directory));
+            return !_notesMode || !_occupiedDirectories.Contains(NormalizeDirectory(directory));
         }
         catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException)
         {
@@ -259,7 +259,7 @@ internal sealed class AgentCreationDialog
                     AgentCreationDirectoryRowKind.UseCurrent,
                     "Use this directory",
                     CurrentDirectory,
-                    !_occupiedDirectories.Contains(CurrentDirectory)),
+                    IsDirectoryAvailable(CurrentDirectory)),
             };
 
             rows.AddRange(_getDirectories(CurrentDirectory)
@@ -268,7 +268,7 @@ internal sealed class AgentCreationDialog
                     AgentCreationDirectoryRowKind.Child,
                     Path.GetFileName(path),
                     path,
-                    !_occupiedDirectories.Contains(NormalizeDirectory(path)))));
+                    IsDirectoryAvailable(path))));
             Error = null;
             DirectoryRows = rows;
         }
@@ -279,7 +279,7 @@ internal sealed class AgentCreationDialog
                 AgentCreationDirectoryRowKind.UseCurrent,
                 "Use this directory",
                 CurrentDirectory,
-                !_occupiedDirectories.Contains(CurrentDirectory))];
+                IsDirectoryAvailable(CurrentDirectory))];
         }
     }
 

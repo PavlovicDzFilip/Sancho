@@ -707,7 +707,8 @@ public sealed class Orchestrator
         var rosterAdded = false;
         try
         {
-            if (_roster.All.Any(workspace => AgentCreationDialog.DirectoriesEqual(workspace.Directory, choice.Directory)))
+            if (choice is AgentCreationChoice.NotesChoice
+                && _roster.All.Any(workspace => AgentCreationDialog.DirectoriesEqual(workspace.Directory, choice.Directory)))
                 throw new InvalidOperationException("Choose a directory that is not already assigned to an agent.");
 
             var backend = choice switch

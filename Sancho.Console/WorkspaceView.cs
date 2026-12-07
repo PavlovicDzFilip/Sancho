@@ -308,14 +308,20 @@ internal static class WorkspaceView
             panelHeight = Math.Min(height - 4, Math.Max(8,
                 directoryFixedRows + 1 + directoryChildRowCount));
         }
+        if (!Enum.IsDefined(dialog.Stage))
+            throw new InvalidOperationException($"Unknown creation stage value: {(int)dialog.Stage}.");
+
+#pragma warning disable CS8524 // Undefined enum values are rejected above; CS8509 still catches new named stages.
+        var title = dialog.Stage switch
+        {
+            AgentCreationStage.Backend => "New Agent · Backend",
+            AgentCreationStage.Permission => "New Agent · Permissions",
+            AgentCreationStage.Directory => "New Agent · Directory",
+        };
+#pragma warning restore CS8524
+
         panel.Header = new PanelHeader(
-            dialog.Stage switch
-            {
-                AgentCreationStage.Backend => "New Agent · Backend",
-                AgentCreationStage.Permission => "New Agent · Permissions",
-                AgentCreationStage.Directory => "New Agent · Directory",
-                _ => throw new InvalidOperationException($"Unknown creation stage: {dialog.Stage}."),
-            },
+            title,
             Justify.Left);
         panel.BorderStyle = new Style(Color.Cyan);
         var panelRows = RenderToRows(panel, panelWidth, panelHeight, ansi);

@@ -95,13 +95,17 @@ internal sealed class AgentCreationDialog
     internal void MoveSelection(int delta)
     {
         Error = null;
+        if (!Enum.IsDefined(Stage))
+            throw new InvalidOperationException($"Unknown creation stage value: {(int)Stage}.");
+
+#pragma warning disable CS8524 // Undefined enum values are rejected above; CS8509 still catches new named stages.
         var count = Stage switch
         {
             AgentCreationStage.Backend => _backends.Length,
             AgentCreationStage.Permission => PermissionChoices.Count,
             AgentCreationStage.Directory => DirectoryRows.Count,
-            _ => throw new InvalidOperationException($"Unknown creation stage: {Stage}."),
         };
+#pragma warning restore CS8524
         if (count == 0)
             return;
 

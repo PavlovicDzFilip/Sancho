@@ -116,6 +116,8 @@ internal sealed class AgentWorkspace : IDisposable
 
     /// <summary>Raised on the consumer thread when a turn reaches its terminal event or Ready.</summary>
     internal event Action? TurnEnded;
+    /// <summary>Raised after a backend confirms a completed turn.</summary>
+    internal event Action? TurnCompleted;
     internal event Action? FailedEvent;
 
     // ── Presentation push ─────────────────────────────────────────
@@ -476,6 +478,7 @@ internal sealed class AgentWorkspace : IDisposable
 
                     case AgentEvent.TurnComplete:
                         EndTurnLifecycle();
+                        TurnCompleted?.Invoke();
                         break;
 
                     case AgentEvent.TurnInterrupted:

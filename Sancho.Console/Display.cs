@@ -288,10 +288,25 @@ public sealed class Display : IDisposable
                 throw new ArgumentException($"Duplicate agent id '{descriptor.Id}'.", nameof(descriptor));
 
             var pane = new AgentPane(this, descriptor);
-            _panes.Add(pane);
+            if (descriptor.ParentId is { } parentId)
+            {
+                var parent = PaneFor(parentId);
+                var parentIndex = _panes.IndexOf(parent);
+                var insertIndex = parentIndex + 1;
+                while (insertIndex < _panes.Count && _panes[insertIndex].ParentId == parentId)
+                    insertIndex++;
+
+                _panes.Insert(insertIndex, pane);
+                _selectedRowIndex = _panes.IndexOf(_selectedPane);
+            }
+            else
+            {
+                _panes.Add(pane);
+                _selectedPane = pane;
+                _selectedRowIndex = _panes.Count - 1;
+            }
+
             _panesById.Add(pane.Id, pane);
-            _selectedPane = pane;
-            _selectedRowIndex = _panes.Count - 1;
             if (_started)
                 RepaintLocked();
         }
@@ -571,7 +586,10 @@ public sealed class Display : IDisposable
                 OthersSubscription.Muted => " 🔇",
             };
 #pragma warning restore CS8524
-            return new StyledLine($"{marker}{pane.DisplayName} {mic}{others}");
+            var agentLabel = pane.ParentId is null
+                ? $"{pane.DisplayName} {mic}{others}"
+                : $"  - subagent {pane.DisplayName}";
+            return new StyledLine($"{marker}{agentLabel}");
         }).ToArray();
     }
 

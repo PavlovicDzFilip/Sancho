@@ -44,6 +44,9 @@ public sealed class CodexAgentService : AgentService
     public override bool ContinueSession => _resumeSessionId is not null;
 
     /// <inheritdoc />
+    public override string? ActiveSessionId => Volatile.Read(ref _sessionId);
+
+    /// <inheritdoc />
     public override bool Interrupt()
     {
         var turn = Volatile.Read(ref _activeTurn);
@@ -152,12 +155,15 @@ public sealed class CodexAgentService : AgentService
                     lastActivity = DateTime.MinValue;
                 }
 
+                var sessionMetadata = ReadSessionDetails(file, readMetadata ?? ReadSessionMetadata);
                 return new AgentService.SessionSummary(
                     id,
                     lastActivity,
                     null,
                     preview,
-                    ClassifyResume(file, readMetadata ?? ReadSessionMetadata));
+                    sessionMetadata.Resume,
+                    sessionMetadata.ParentThreadId,
+                    sessionMetadata.SubagentName);
             })
             .OrderByDescending(s => s.LastActivity)
             .ToList();
@@ -176,45 +182,62 @@ public sealed class CodexAgentService : AgentService
         return null;
     }
 
-    private static AgentService.ResumeClassification ClassifyResume(
+    private sealed record SessionDetails(
+        AgentService.ResumeClassification Resume,
+        string? ParentThreadId,
+        string? SubagentName);
+
+    private static SessionDetails ReadSessionDetails(
         string file, Func<string, string?> readMetadata)
     {
         try
         {
             var metadata = readMetadata(file);
             if (metadata is null)
-                return AgentService.ResumeClassification.Unknown;
+                return new SessionDetails(AgentService.ResumeClassification.Unknown, null, null);
 
             using var document = JsonDocument.Parse(metadata);
             var payload = document.RootElement;
             if (payload.ValueKind != JsonValueKind.Object)
-                return AgentService.ResumeClassification.Unknown;
+                return new SessionDetails(AgentService.ResumeClassification.Unknown, null, null);
+
+            var parentThreadId = String(payload, "parent_thread_id");
+            var subagentMetadata = default(JsonElement);
+            var sourceIsSubagent = payload.TryGetProperty("source", out var source)
+                && source.ValueKind == JsonValueKind.Object
+                && source.TryGetProperty("subagent", out subagentMetadata);
+            var subagentName = String(payload, "agent_nickname")
+                ?? String(payload, "agent_name")
+                ?? (sourceIsSubagent
+                    ? String(subagentMetadata, "name") ?? String(subagentMetadata, "agent_name")
+                    : null);
 
             if (payload.TryGetProperty("parent_thread_id", out var parent)
                 && parent.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined))
-                return AgentService.ResumeClassification.Subagent;
+                return new SessionDetails(AgentService.ResumeClassification.Subagent, parentThreadId, subagentName);
 
             // Codex SessionMeta's source is a tagged SessionSource. These four
             // serialized variants denote root-capable sources; subagent source
             // objects and non-null parents identify children. Unknown/custom/
             // missing values fail closed. A missing parent alone is not root evidence.
-            if (!payload.TryGetProperty("source", out var source))
-                return AgentService.ResumeClassification.Unknown;
+            if (!payload.TryGetProperty("source", out source))
+                return new SessionDetails(AgentService.ResumeClassification.Unknown, null, subagentName);
 
             if (source.ValueKind == JsonValueKind.Object && source.TryGetProperty("subagent", out _))
-                return AgentService.ResumeClassification.Subagent;
+                return new SessionDetails(AgentService.ResumeClassification.Subagent, parentThreadId, subagentName);
             if (source.ValueKind != JsonValueKind.String)
-                return AgentService.ResumeClassification.Unknown;
+                return new SessionDetails(AgentService.ResumeClassification.Unknown, null, subagentName);
 
-            return source.GetString() switch
+            var resume = source.GetString() switch
             {
                 "cli" or "vscode" or "exec" or "mcp" => AgentService.ResumeClassification.Root,
                 _ => AgentService.ResumeClassification.Unknown,
             };
+            return new SessionDetails(resume, parentThreadId, subagentName);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
         {
-            return AgentService.ResumeClassification.Unknown;
+            return new SessionDetails(AgentService.ResumeClassification.Unknown, null, null);
         }
     }
 

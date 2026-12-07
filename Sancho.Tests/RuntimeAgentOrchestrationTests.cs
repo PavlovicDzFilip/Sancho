@@ -752,12 +752,9 @@ public sealed class RuntimeAgentOrchestrationTests
     private static RenameHarness CreateRenameHarness(
         IReadOnlyList<AgentRosterEntry> entries,
         Action<IReadOnlyList<AgentRosterEntry>>? persist = null,
-        bool notesMode = false,
         bool showRoster = true)
     {
-        var cliArgs = notesMode
-            ? CliArgs.Parse(["--notes"])
-            : entries.Any(entry => entry.Others) ? CliArgs.Parse(["--meeting"]) : CliArgs.Parse([]);
+        var cliArgs = CliArgs.Parse([]);
         var display = new Display(
             entries.Select((entry, index) => new AgentDescriptor(
                 $"runtime-{index + 1}", index + 1, entry.Name)).ToArray(),
@@ -767,7 +764,8 @@ public sealed class RuntimeAgentOrchestrationTests
         var workspaces = entries.Select((entry, index) => OrchestratorTestSeams.CreateWorkspace(
             cliArgs, null, display, new AudioLevelMonitor(), null, factory,
             directory: entry.Directory, id: $"runtime-{index + 1}", number: index + 1,
-            displayName: entry.Name, thread: entry.Thread)).ToArray();
+            displayName: entry.Name, thread: entry.Thread,
+            subscribesToOthers: entry.Others)).ToArray();
         var persisted = new List<AgentRosterEntry[]>();
         var orchestrator = OrchestratorTestSeams.CreateWithWorkspaces(
             null!, null!, cliArgs, workspaces, display, new AudioLevelMonitor(),

@@ -64,6 +64,42 @@ public class MeetingSourceWiringTests
         }
     }
 
+    [Fact]
+    public async Task LoopbackFailureLeavesTheMicRunningAndDisablesOthers()
+    {
+        var factory = new RecordingAudioSourceFactory(throwOnLoopback: true);
+        var display = new Display(new StringWriter(), () => (80, 24), OutputMode.Plain, () => false);
+        var cliArgs = CliArgs.Parse([]);
+        var logger = NullLogger<Orchestrator>.Instance;
+        var loggerFactory = new DelegatingLoggerFactory(logger);
+        var workspace = OrchestratorTestSeams.CreateWorkspace(
+            cliArgs, new DummyAgentService(), display, new AudioLevelMonitor(), null,
+            loggerFactory, subscribesToOthers: true);
+        var orchestrator = OrchestratorTestSeams.CreateWithWorkspaces(
+            factory, null!, cliArgs, [workspace], display, new AudioLevelMonitor(), logger,
+            keyboard: new KeyboardInput(available: false));
+        using var lifetime = new CancellationTokenSource();
+        var run = orchestrator.RunAsync(lifetime.Token);
+
+        await factory.MicSource!.CaptureStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        Assert.False(factory.MicSource.Disposed);
+        Assert.False(workspace.SubscribesToOthers);
+        Assert.Contains(display.History.Snapshot(), line =>
+            line.Text.Contains("System audio capture unavailable", StringComparison.Ordinal));
+        Assert.Equal(1, factory.LoopbackCalls);
+
+        await lifetime.CancelAsync();
+        try
+        {
+            await run;
+        }
+        catch (NullReferenceException)
+        {
+            // This wiring test does not construct the heavyweight transcription service.
+        }
+    }
+
     private static Orchestrator Create(
         AudioSourceFactory factory,
         string[] args,
@@ -81,7 +117,7 @@ public class MeetingSourceWiringTests
             subscribesToOthers: subscribesToOthers);
 
     /// <summary>Records the mute handed to each creation seam; never opens a device.</summary>
-    private sealed class RecordingAudioSourceFactory()
+    private sealed class RecordingAudioSourceFactory(bool throwOnLoopback = false)
         : AudioSourceFactory(NullLoggerFactory.Instance, new DisplayAudioStatus(new Display()))
     {
         public RecordingSource? MicSource { get; private set; }
@@ -97,6 +133,8 @@ public class MeetingSourceWiringTests
         public override IAudioSource CreateLoopback()
         {
             LoopbackCalls++;
+            if (throwOnLoopback)
+                throw new InvalidOperationException("loopback unavailable");
             OthersSource = new RecordingSource();
             return OthersSource;
         }
@@ -106,8 +144,19 @@ public class MeetingSourceWiringTests
     {
         public bool Disposed { get; private set; }
 
-        public Task CaptureAsync(ChannelWriter<byte[]> writer, CancellationToken cancellationToken = default)
-            => Task.CompletedTask;
+        public TaskCompletionSource CaptureStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task CaptureAsync(ChannelWriter<byte[]> writer, CancellationToken cancellationToken = default)
+        {
+            CaptureStarted.TrySetResult();
+            try
+            {
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+            }
+        }
 
         public void Dispose() => Disposed = true;
     }

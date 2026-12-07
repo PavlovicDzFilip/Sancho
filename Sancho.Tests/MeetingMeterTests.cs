@@ -34,7 +34,8 @@ public class MeetingMeterTests
     }
 
     private static (Orchestrator Orchestrator, Display Display, AudioLevelMonitor Mic) Create(
-        string[] args)
+        string[] args,
+        bool subscribesToOthers = false)
     {
         var display = new Display();
         var mic = new AudioLevelMonitor();
@@ -45,14 +46,15 @@ public class MeetingMeterTests
             agentService: null,
             display: display,
             micMonitor: mic,
-            logger: NullLogger<Orchestrator>.Instance);
+            logger: NullLogger<Orchestrator>.Instance,
+            subscribesToOthers: subscribesToOthers);
         return (orchestrator, display, mic);
     }
 
     [Fact]
     public void OthersSignalHasItsOwnMeter()
     {
-        var (orchestrator, display, _) = Create(["--meeting"]);
+        var (orchestrator, display, _) = Create([], subscribesToOthers: true);
 
         Publish(orchestrator.OthersMonitor, SignalChunk());
         orchestrator.RenderStatus();
@@ -65,7 +67,7 @@ public class MeetingMeterTests
     [Fact]
     public void MicrophoneSignalLeavesOthersMeterEmpty()
     {
-        var (orchestrator, display, mic) = Create(["--meeting"]);
+        var (orchestrator, display, mic) = Create([], subscribesToOthers: true);
 
         Publish(mic, SignalChunk());
         orchestrator.RenderStatus();
@@ -78,7 +80,7 @@ public class MeetingMeterTests
     [Fact]
     public void MeetingStatusUsesMeAndOthersLabels()
     {
-        var (orchestrator, display, _) = Create(["--meeting"]);
+        var (orchestrator, display, _) = Create([], subscribesToOthers: true);
 
         orchestrator.RenderStatus();
 

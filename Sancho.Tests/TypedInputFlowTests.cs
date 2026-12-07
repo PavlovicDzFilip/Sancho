@@ -1,4 +1,4 @@
-﻿using System.Runtime.CompilerServices;
+using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Logging;
 using Sancho.Console;
 using Sancho.Console.Audio;
@@ -130,7 +130,7 @@ public class TypedInputFlowTests
     [Fact]
     public async Task MeetingModeTypedCommitIsLabelledMe()
     {
-        var session = new Session(args: new[] { "--meeting" });
+        var session = new Session(subscribesToOthers: true);
 
         session.Type("hi");
         Assert.True(session.Commit());
@@ -348,6 +348,7 @@ public class TypedInputFlowTests
 
         public Session(
             string[]? args = null,
+            bool subscribesToOthers = false,
             bool interactive = true,
             bool withAgent = true,
             RecordingAgent? agent = null,
@@ -367,7 +368,8 @@ public class TypedInputFlowTests
                 agentService: withAgent ? Agent : null,
                 display: Display,
                 micMonitor: new AudioLevelMonitor(),
-                logger: Logger);
+                logger: Logger,
+                subscribesToOthers: subscribesToOthers);
             Display.Start(WorkspaceHelp.Compose(cliArgs, keyboardAvailable: true));
         }
 

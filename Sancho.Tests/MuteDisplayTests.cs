@@ -33,7 +33,8 @@ public class MuteDisplayTests
 
     private static (Orchestrator Orchestrator, Display Display) Create(
         string[] args,
-        AudioLevelMonitor? micMonitor = null)
+        AudioLevelMonitor? micMonitor = null,
+        bool subscribesToOthers = false)
     {
         var display = new Display();
         var orchestrator = OrchestratorTestSeams.Create(
@@ -43,7 +44,8 @@ public class MuteDisplayTests
             agentService: null,
             display: display,
             micMonitor: micMonitor ?? new AudioLevelMonitor(),
-            logger: NullLogger<Orchestrator>.Instance);
+            logger: NullLogger<Orchestrator>.Instance,
+            subscribesToOthers: subscribesToOthers);
         return (orchestrator, display);
     }
 
@@ -171,7 +173,7 @@ public class MuteDisplayTests
     [Fact]
     public void MeetingMutedStatusKeepsTheOthersMeter()
     {
-        var (orchestrator, display) = Create(["--meeting"]);
+        var (orchestrator, display) = Create([], subscribesToOthers: true);
 
         orchestrator.HandleCommand(new InputCommand.ToggleMicMute());
 
@@ -183,7 +185,7 @@ public class MuteDisplayTests
     [Fact]
     public void ToggleOthersWritesExactlyOneHistoryLinePerPress()
     {
-        var (orchestrator, _) = Create(["--meeting"]);
+        var (orchestrator, _) = Create([], subscribesToOthers: true);
 
         var original = System.Console.Out;
         using var output = new StringWriter();
@@ -211,7 +213,7 @@ public class MuteDisplayTests
     public async Task MeetingMuteStatesComposeStatusAndHint(
         bool micMuted, bool othersMuted, string expectedHint)
     {
-        var (orchestrator, display) = Create(["--meeting"]);
+        var (orchestrator, display) = Create([], subscribesToOthers: true);
 
         // Render the live idle state first so the neither-muted row has a
         // status and hint to assert against.
@@ -233,7 +235,7 @@ public class MuteDisplayTests
     [Fact]
     public void MicMuteDoesNotChangeTheOthersStateAndViceVersa()
     {
-        var (orchestrator, display) = Create(["--meeting"]);
+        var (orchestrator, display) = Create([], subscribesToOthers: true);
 
         orchestrator.HandleCommand(new InputCommand.ToggleMicMute());
         Assert.Contains("others: [", display.Transcript.LastStatus!);
@@ -311,7 +313,7 @@ public class MuteDisplayTests
     [Fact]
     public async Task LateOthersActivityStillNamesOthersWhileMuted()
     {
-        var (orchestrator, display) = Create(["--meeting"]);
+        var (orchestrator, display) = Create([], subscribesToOthers: true);
         orchestrator.HandleCommand(new InputCommand.ToggleMicMute());
 
         await Drive(orchestrator, new TranscriptionEvent.SpeechDetected(false));

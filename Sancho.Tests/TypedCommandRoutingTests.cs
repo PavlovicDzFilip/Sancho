@@ -108,7 +108,7 @@ public class TypedCommandRoutingTests
     [Fact]
     public void MeetingSlashIsForwardedWithoutTheMeLabelWhileOrdinaryTextKeepsIt()
     {
-        var session = new Session(args: ["--meeting"]);
+        var session = new Session(subscribesToOthers: true);
         session.Orchestrator.InputQueue.MarkReady();
 
         session.Type("hi");
@@ -129,7 +129,7 @@ public class TypedCommandRoutingTests
     public async Task SpokenLinesBeginningWithAPrefixStayOrdinary()
     {
         var runner = new FakeLocalCommandRunner();
-        await using var session = new Session(args: ["--meeting"], runner: runner);
+        await using var session = new Session(subscribesToOthers: true, runner: runner);
         session.StartConsumer();
         session.Orchestrator.InputQueue.MarkReady();
         using var capture = new CancellationTokenSource();
@@ -318,6 +318,7 @@ public class TypedCommandRoutingTests
 
         public Session(
             string[]? args = null,
+            bool subscribesToOthers = false,
             ILocalCommandRunner? runner = null,
             bool withAgent = true,
             RecordingAgent? agent = null,
@@ -342,7 +343,8 @@ public class TypedCommandRoutingTests
                 display: Display,
                 micMonitor: new AudioLevelMonitor(),
                 commandRunner: Runner,
-                logger: Logger);
+                logger: Logger,
+                subscribesToOthers: subscribesToOthers);
             Display.Start(WorkspaceHelp.Compose(cliArgs, keyboardAvailable: true));
         }
 

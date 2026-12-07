@@ -187,13 +187,6 @@ public sealed class FfmpegAudioSource : IAudioSource, ICaptureReadiness, IDispos
         _stderrTask = LogStderrAsync(process);
 
         var started = Stopwatch.StartNew();
-        if (_confirmCaptureReadiness)
-        {
-            var startupDelay = Task.Delay(BackendStartupGraceMs, ct);
-            await Task.WhenAny(startupDelay, process.WaitForExitAsync(ct)).ConfigureAwait(false);
-            if (startupDelay.IsCompleted && !process.HasExited)
-                _captureReady.TrySetResult();
-        }
         var buffer = new byte[ChunkBytes];
         var stream = process.StandardOutput.BaseStream;
 
@@ -211,6 +204,9 @@ public sealed class FfmpegAudioSource : IAudioSource, ICaptureReadiness, IDispos
 
             if (read == 0)
                 break; // ffmpeg closed stdout
+
+            if (_confirmCaptureReadiness)
+                _captureReady.TrySetResult();
 
             var chunk = new byte[read];
             Buffer.BlockCopy(buffer, 0, chunk, 0, read);

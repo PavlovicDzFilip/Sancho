@@ -460,6 +460,7 @@ public class InterruptTurnTests
             [typeof(InputCommand.CommitDraft)] = new InputCommand.CommitDraft(),
             [typeof(InputCommand.ClearDraft)] = new InputCommand.ClearDraft(),
             [typeof(InputCommand.OpenAgentCreationDialog)] = new InputCommand.OpenAgentCreationDialog(),
+            [typeof(InputCommand.OpenSessionRenameDialog)] = new InputCommand.OpenSessionRenameDialog(),
             [typeof(InputCommand.SelectNextAgent)] = new InputCommand.SelectNextAgent(),
             [typeof(InputCommand.RemoveSelectedAgent)] = new InputCommand.RemoveSelectedAgent(),
             [typeof(InputCommand.NavigateForward)] = new InputCommand.NavigateForward(),

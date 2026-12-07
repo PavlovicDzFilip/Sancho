@@ -57,6 +57,9 @@ public abstract record InputCommand
     /// <summary>Open the New Agent picker.</summary>
     public sealed record OpenAgentCreationDialog : InputCommand;
 
+    /// <summary>Open the name editor for the selected roster-backed session.</summary>
+    public sealed record OpenSessionRenameDialog : InputCommand;
+
     /// <summary>Select the next agent in roster order, wrapping at the end.</summary>
     public sealed record SelectNextAgent : InputCommand;
 

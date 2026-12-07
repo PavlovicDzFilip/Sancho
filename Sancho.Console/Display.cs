@@ -55,6 +55,7 @@ public sealed class Display : IDisposable
     private int _lastHeight = -1;
     private string[]? _lastFrame;
     private AgentCreationDialog? _creationDialog;
+    private SessionRenameDialog? _renameDialog;
 
     // ── Value objects ─────────────────────────────────────────────
 
@@ -165,11 +166,31 @@ public sealed class Display : IDisposable
 
     internal AgentCreationDialog? CreationDialog => _creationDialog;
 
+    internal SessionRenameDialog? RenameDialog => _renameDialog;
+
     internal void SetCreationDialog(AgentCreationDialog? dialog)
     {
         lock (_renderLock)
         {
             _creationDialog = dialog;
+            RepaintLocked();
+        }
+    }
+
+    internal void SetRenameDialog(SessionRenameDialog? dialog)
+    {
+        lock (_renderLock)
+        {
+            _renameDialog = dialog;
+            RepaintLocked();
+        }
+    }
+
+    internal void RenameAgent(string agentId, string displayName)
+    {
+        lock (_renderLock)
+        {
+            PaneFor(agentId).Rename(displayName);
             RepaintLocked();
         }
     }
@@ -517,7 +538,8 @@ public sealed class Display : IDisposable
             ShowRoster: _showRoster,
             AgentsViewport: _agentsViewport,
             HelpViewport: _helpViewport,
-            CreationDialog: _creationDialog);
+            CreationDialog: _creationDialog,
+            RenameDialog: _renameDialog);
 
     private WorkspaceState BuildEmptyStateLocked()
         => new(
@@ -528,7 +550,8 @@ public sealed class Display : IDisposable
             ShowRoster: _showRoster,
             AgentsViewport: _agentsViewport,
             HelpViewport: _helpViewport,
-            CreationDialog: _creationDialog);
+            CreationDialog: _creationDialog,
+            RenameDialog: _renameDialog);
 
     /// <summary>Builds one audio-state roster row for each agent pane.</summary>
     private IReadOnlyList<StyledLine> BuildRosterLinesLocked()

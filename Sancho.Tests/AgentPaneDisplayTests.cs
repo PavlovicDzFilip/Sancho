@@ -77,6 +77,22 @@ public class AgentPaneDisplayTests
     }
 
     [Fact]
+    public void RenamingPaneUpdatesVisibleNameWithoutChangingRoutingId()
+    {
+        using var display = new Display(
+            [new AgentDescriptor("stable-id", 1, "Before")], new StringWriter(),
+            () => (80, 24), OutputMode.Interactive, () => true, showRoster: true);
+        display.Start(Help);
+
+        display.RenameAgent("stable-id", "After");
+
+        Assert.Equal(["stable-id"], display.AgentIds);
+        Assert.Equal("stable-id", display.SelectedAgentId);
+        Assert.Contains(display.LastFrame, row => row.Contains("After"));
+        Assert.DoesNotContain(display.LastFrame, row => row.Contains("Before"));
+    }
+
+    [Fact]
     public void SelectingAgentNearTheViewportBoundaryKeepsItsRowVisible()
     {
         var descriptors = Enumerable.Range(0, 20)

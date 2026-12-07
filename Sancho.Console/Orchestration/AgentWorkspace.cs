@@ -73,12 +73,19 @@ internal sealed class AgentWorkspace : IDisposable
 
     /// <summary>The stable routing key: the unique entry name.</summary>
     internal string Id { get; }
-    internal AgentDescriptor Descriptor { get; }
+    internal AgentDescriptor Descriptor { get; private set; }
 
     internal void InitializeDisplay() => UpdateRow(AgentStatus.Ready);
 
     /// <summary>The display name for this agent's pane.</summary>
-    internal string Name { get; }
+    internal string Name { get; private set; }
+
+    internal void Rename(string name)
+    {
+        Name = name;
+        Descriptor = Descriptor with { DisplayName = name };
+        _display.RenameAgent(Id, name);
+    }
 
     /// <summary>The pinned or claimed backend session id; resume-only, never a routing key.</summary>
     internal string? Thread { get; }

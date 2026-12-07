@@ -78,6 +78,24 @@ public class WorkspaceViewTests
         Assert.Contains("Esc cancel", string.Join('\n', directoryRows));
     }
 
+    [Fact]
+    public void SessionRenameDialogRendersNameValidationAndControls()
+    {
+        var dialog = new SessionRenameDialog("Current session");
+        Assert.False(dialog.TryValidate(["current SESSION"], out _));
+
+        var rows = Render(State() with { RenameDialog = dialog });
+        var frame = string.Join('\n', rows);
+
+        Assert.Equal(Height, rows.Count);
+        Assert.Contains("Rename Session", frame);
+        Assert.Contains("Current: Current session", frame);
+        Assert.Contains("New name: Current session", frame);
+        Assert.Contains("already exists", frame);
+        Assert.Contains("Enter save | Esc cancel", frame);
+        Assert.DoesNotContain("New Agent ·", frame);
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(12)]

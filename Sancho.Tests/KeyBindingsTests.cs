@@ -68,6 +68,15 @@ public class KeyBindingsTests
     }
 
     [Fact]
+    public void ControlROpensSessionRename()
+    {
+        Assert.IsType<InputCommand.OpenSessionRenameDialog>(
+            KeyBindings.Map(Key(ConsoleKey.R, 'r', control: true)));
+        Assert.Equal('r', Assert.IsType<InputCommand.InsertCharacter>(
+            KeyBindings.Map(Key(ConsoleKey.R, 'r'))).Character);
+    }
+
+    [Fact]
     public void ControlDeleteRemovesTheSelectedAgent()
     {
         Assert.IsType<InputCommand.RemoveSelectedAgent>(

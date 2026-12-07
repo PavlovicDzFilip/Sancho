@@ -15,6 +15,191 @@ namespace Sancho.Tests;
 public sealed class RuntimeAgentOrchestrationTests
 {
     [Fact]
+    public void CtrlRValidatesTrimsPersistsAndRenamesWithoutChangingSessionIdentity()
+    {
+        using var temp = new TempDir();
+        var entry = new AgentRosterEntry(
+            "Current", temp.Path, "codex", false, true, "base", "thread-7");
+        var rosterPath = Path.Combine(temp.Path, "agents.json");
+        using var harness = CreateRenameHarness([entry], persist: snapshot => AgentRoster.Save(snapshot, rosterPath));
+        var workspace = Assert.Single(harness.Workspaces);
+        var id = workspace.Id;
+        harness.Display.Start(WorkspaceHelp.Compose(CliArgs.Parse([]), keyboardAvailable: true));
+
+        Assert.True(harness.Orchestrator.HandleCommand(new InputCommand.OpenSessionRenameDialog()));
+        var dialog = Assert.IsType<SessionRenameDialog>(harness.Orchestrator.SessionRenameDialogForTests);
+        ReplaceRenameBuffer(harness.Orchestrator, dialog, "  Renamed Session  ");
+        Assert.True(harness.Orchestrator.HandleCommand(new InputCommand.CommitDraft()));
+
+        Assert.Null(harness.Orchestrator.SessionRenameDialogForTests);
+        Assert.Equal(id, workspace.Id);
+        Assert.Equal("Renamed Session", workspace.Name);
+        Assert.Equal("Renamed Session", workspace.Descriptor.DisplayName);
+        Assert.Equal("thread-7", workspace.Thread);
+        Assert.Equal(temp.Path, workspace.Directory);
+        Assert.False(workspace.NotesMode);
+        Assert.True(workspace.SubscribesToOthers);
+        Assert.Contains(harness.Display.LastFrame, row => row.Contains("▸Renamed Session"));
+        Assert.DoesNotContain(harness.Display.LastFrame, row => row.Contains("▸Current"));
+
+        var loaded = Assert.Single(AgentRoster.Load(temp.Path, rosterPath)!.Entries);
+        Assert.Equal(new AgentRosterEntry(
+            "Renamed Session", temp.Path, "codex", false, true, "base", "thread-7"), loaded);
+    }
+
+    [Fact]
+    public void CtrlREscapeLeavesCurrentAndPersistedNameUnchanged()
+    {
+        using var temp = new TempDir();
+        var entry = new AgentRosterEntry("Current", temp.Path, "codex", false, false, null, "thread-1");
+        using var harness = CreateRenameHarness([entry]);
+
+        harness.Orchestrator.HandleCommand(new InputCommand.OpenSessionRenameDialog());
+        ReplaceRenameBuffer(harness.Orchestrator, harness.Orchestrator.SessionRenameDialogForTests!, "Changed");
+        harness.Orchestrator.HandleCommand(new InputCommand.ClearDraft());
+
+        Assert.Equal("Current", harness.Workspaces[0].Name);
+        Assert.Null(harness.Orchestrator.SessionRenameDialogForTests);
+        Assert.Empty(harness.Persisted);
+    }
+
+    [Fact]
+    public void BlankAndDuplicateNamesStayEditableUntilAUniqueNameIsEntered()
+    {
+        using var temp = new TempDir();
+        var entries = new[]
+        {
+            new AgentRosterEntry("Current", temp.Path, "codex", false, false, null, null),
+            new AgentRosterEntry("Other", temp.Path, "claude", false, false, null, null),
+        };
+        using var harness = CreateRenameHarness(entries);
+        harness.Orchestrator.HandleCommand(new InputCommand.OpenSessionRenameDialog());
+        var dialog = harness.Orchestrator.SessionRenameDialogForTests!;
+
+        ReplaceRenameBuffer(harness.Orchestrator, dialog, "   ");
+        harness.Orchestrator.HandleCommand(new InputCommand.CommitDraft());
+        Assert.Contains("cannot be empty", dialog.Error);
+        Assert.Same(dialog, harness.Orchestrator.SessionRenameDialogForTests);
+
+        ReplaceRenameBuffer(harness.Orchestrator, dialog, "oThEr");
+        harness.Orchestrator.HandleCommand(new InputCommand.CommitDraft());
+        Assert.Contains("already exists", dialog.Error);
+        Assert.Same(dialog, harness.Orchestrator.SessionRenameDialogForTests);
+        Assert.Empty(harness.Persisted);
+
+        ReplaceRenameBuffer(harness.Orchestrator, dialog, "Unique");
+        harness.Orchestrator.HandleCommand(new InputCommand.CommitDraft());
+        Assert.Equal("Unique", harness.Workspaces[0].Name);
+        Assert.Single(harness.Persisted);
+    }
+
+    [Fact]
+    public void PersistenceFailureKeepsOldNameAndShowsDialogError()
+    {
+        using var temp = new TempDir();
+        var entry = new AgentRosterEntry("Current", temp.Path, "codex", false, false, null, null);
+        using var harness = CreateRenameHarness(
+            [entry], persist: _ => throw new IOException("agents file is read-only"));
+        harness.Display.Start(WorkspaceHelp.Compose(CliArgs.Parse([]), keyboardAvailable: true));
+        harness.Orchestrator.HandleCommand(new InputCommand.OpenSessionRenameDialog());
+        var dialog = harness.Orchestrator.SessionRenameDialogForTests!;
+        ReplaceRenameBuffer(harness.Orchestrator, dialog, "Renamed");
+
+        harness.Orchestrator.HandleCommand(new InputCommand.CommitDraft());
+
+        Assert.Equal("Current", harness.Workspaces[0].Name);
+        Assert.Equal("Current", harness.Workspaces[0].Descriptor.DisplayName);
+        Assert.Same(dialog, harness.Orchestrator.SessionRenameDialogForTests);
+        Assert.Contains("Could not save session name", dialog.Error);
+        Assert.Contains(harness.Display.LastFrame, row => row.Contains("Could not save session name"));
+        Assert.Empty(harness.Persisted);
+    }
+
+    [Fact]
+    public void CtrlRDoesNothingWithoutRosterSelectionOrWhileAnotherModalIsOpen()
+    {
+        using var temp = new TempDir();
+        using (var empty = CreateRenameHarness([]))
+        {
+            empty.Orchestrator.HandleCommand(new InputCommand.OpenSessionRenameDialog());
+            Assert.Null(empty.Orchestrator.SessionRenameDialogForTests);
+        }
+
+        var entry = new AgentRosterEntry("Current", temp.Path, "codex", false, false, null, null);
+        using (var harness = CreateRenameHarness([entry], showRoster: false))
+        {
+            harness.Orchestrator.HandleCommand(new InputCommand.OpenSessionRenameDialog());
+            Assert.Null(harness.Orchestrator.SessionRenameDialogForTests);
+        }
+        using (var harness = CreateRenameHarness([entry]))
+        {
+            harness.Display.SelectNextAgent();
+            harness.Orchestrator.HandleCommand(new InputCommand.OpenSessionRenameDialog());
+            Assert.Null(harness.Orchestrator.SessionRenameDialogForTests);
+        }
+        using (var harness = CreateRenameHarness(
+                   [entry, entry with { Name = "Other", Thread = "thread-2" }]))
+        {
+            harness.Display.SelectNextAgent();
+            harness.Orchestrator.HandleCommand(new InputCommand.OpenSessionRenameDialog());
+            Assert.Equal("Other", harness.Orchestrator.SessionRenameDialogForTests?.CurrentName);
+        }
+        using (var harness = CreateRenameHarness([entry]))
+        {
+            harness.Orchestrator.HandleCommand(new InputCommand.OpenAgentCreationDialog());
+            var picker = harness.Orchestrator.AgentCreationDialogForTests;
+            harness.Orchestrator.HandleCommand(new InputCommand.OpenSessionRenameDialog());
+            Assert.Same(picker, harness.Orchestrator.AgentCreationDialogForTests);
+            Assert.Null(harness.Orchestrator.SessionRenameDialogForTests);
+        }
+        using (var harness = CreateRenameHarness([entry]))
+        {
+            harness.Orchestrator.HandleCommand(new InputCommand.OpenSessionRenameDialog());
+            var rename = harness.Orchestrator.SessionRenameDialogForTests;
+            harness.Orchestrator.HandleCommand(new InputCommand.OpenSessionRenameDialog());
+            Assert.Same(rename, harness.Orchestrator.SessionRenameDialogForTests);
+        }
+    }
+
+    [Fact]
+    public void RenamingNotesSessionLeavesModeAndNotesFilePathUnchanged()
+    {
+        using var temp = new TempDir();
+        var entry = new AgentRosterEntry("Notes", temp.Path, null, true, false, null, null);
+        using var harness = CreateRenameHarness([entry], notesMode: true);
+        var workspace = Assert.Single(harness.Workspaces);
+        workspace.PrepareNotes();
+        var notesPath = Path.Combine(temp.Path, $"sancho-notes-{DateTime.Now:yyyy-MM-dd}.md");
+        harness.Orchestrator.HandleCommand(new InputCommand.OpenSessionRenameDialog());
+        ReplaceRenameBuffer(harness.Orchestrator, harness.Orchestrator.SessionRenameDialogForTests!, "Notes Renamed");
+        harness.Orchestrator.HandleCommand(new InputCommand.CommitDraft());
+        workspace.Notes.TryAppend("still the same file", out _);
+        workspace.Notes.Dispose();
+
+        Assert.True(workspace.NotesMode);
+        Assert.Equal(temp.Path, workspace.Directory);
+        Assert.Equal("Notes Renamed", workspace.Name);
+        Assert.Contains("still the same file", File.ReadAllText(notesPath));
+    }
+
+    [Fact]
+    public void RenamedWorkspaceCanStillBeRemovedByItsPersistedName()
+    {
+        using var temp = new TempDir();
+        var entry = new AgentRosterEntry("Current", temp.Path, "codex", false, false, null, "thread-3");
+        using var harness = CreateRenameHarness([entry]);
+        harness.Orchestrator.HandleCommand(new InputCommand.OpenSessionRenameDialog());
+        ReplaceRenameBuffer(harness.Orchestrator, harness.Orchestrator.SessionRenameDialogForTests!, "Renamed");
+        harness.Orchestrator.HandleCommand(new InputCommand.CommitDraft());
+
+        harness.Orchestrator.HandleCommand(new InputCommand.RemoveSelectedAgent());
+
+        Assert.Empty(harness.Orchestrator.Workspaces);
+        Assert.Empty(harness.Display.AgentIds);
+        Assert.Equal([], harness.Persisted[^1]);
+    }
+
+    [Fact]
     public void PinnedCodexSessionWithUnreadableMetadataConstructsFreshService()
     {
         const string unreadableThread = "unreadable-pin";
@@ -711,6 +896,67 @@ public sealed class RuntimeAgentOrchestrationTests
     {
         orchestrator.HandleCommand(new InputCommand.OpenAgentCreationDialog());
         OpenDialogAndChoose(orchestrator, directory, backend);
+    }
+
+    private static RenameHarness CreateRenameHarness(
+        IReadOnlyList<AgentRosterEntry> entries,
+        Action<IReadOnlyList<AgentRosterEntry>>? persist = null,
+        bool notesMode = false,
+        bool showRoster = true)
+    {
+        var cliArgs = notesMode
+            ? CliArgs.Parse(["--notes"])
+            : entries.Any(entry => entry.Others) ? CliArgs.Parse(["--meeting"]) : CliArgs.Parse([]);
+        var display = new Display(
+            entries.Select((entry, index) => new AgentDescriptor(
+                $"runtime-{index + 1}", index + 1, entry.Name)).ToArray(),
+            new StringWriter(), () => (80, 24), OutputMode.Interactive, () => true,
+            showRoster: showRoster);
+        var factory = new DelegatingLoggerFactory(NullLogger<Orchestrator>.Instance);
+        var workspaces = entries.Select((entry, index) => OrchestratorTestSeams.CreateWorkspace(
+            cliArgs, null, display, new AudioLevelMonitor(), null, factory,
+            directory: entry.Directory, id: $"runtime-{index + 1}", number: index + 1,
+            displayName: entry.Name, thread: entry.Thread)).ToArray();
+        var persisted = new List<AgentRosterEntry[]>();
+        var orchestrator = OrchestratorTestSeams.CreateWithWorkspaces(
+            null!, null!, cliArgs, workspaces, display, new AudioLevelMonitor(),
+            rosterEntries: entries,
+            persistRoster: snapshot =>
+            {
+                persist?.Invoke(snapshot);
+                persisted.Add(snapshot.ToArray());
+            },
+            installedBackends: ["codex"], defaultBackend: "codex",
+            launchDirectory: entries.FirstOrDefault()?.Directory ?? Directory.GetCurrentDirectory());
+        return new RenameHarness(orchestrator, display, workspaces, persisted);
+    }
+
+    private static void ReplaceRenameBuffer(
+        Orchestrator orchestrator, SessionRenameDialog dialog, string value)
+    {
+        while (dialog.Buffer.Length > 0)
+            orchestrator.HandleCommand(new InputCommand.RemoveLastCharacter());
+        foreach (var character in value)
+            orchestrator.HandleCommand(new InputCommand.InsertCharacter(character));
+    }
+
+    private sealed class RenameHarness(
+        Orchestrator orchestrator,
+        Display display,
+        IReadOnlyList<AgentWorkspace> workspaces,
+        List<AgentRosterEntry[]> persisted) : IDisposable
+    {
+        internal Orchestrator Orchestrator { get; } = orchestrator;
+        internal Display Display { get; } = display;
+        internal IReadOnlyList<AgentWorkspace> Workspaces { get; } = workspaces;
+        internal List<AgentRosterEntry[]> Persisted { get; } = persisted;
+
+        public void Dispose()
+        {
+            foreach (var workspace in Orchestrator.Workspaces)
+                workspace.Dispose();
+            Display.Dispose();
+        }
     }
 
     private static void OpenDialogAndChoose(Orchestrator orchestrator, string? directory, string? backend = null)

@@ -51,10 +51,11 @@ internal sealed class AgentPane
 
     internal string Id { get; }
     internal int Number { get; }
-    internal string DisplayName { get; }
+    internal string DisplayName { get; private set; }
     internal Display.HistoryPanel History { get; }
     internal Display.TranscriptPanel Transcript { get; }
     internal Display.InputPanel InputRow { get; }
+    internal void Rename(string displayName) => DisplayName = displayName;
     internal ScrollViewport ChatViewport { get; } = new();
     internal ScrollViewport QueueViewport { get; } = new();
     internal ChatFoldCache ChatFold { get; } = new();

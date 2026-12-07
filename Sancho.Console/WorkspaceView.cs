@@ -32,7 +32,8 @@ internal sealed record WorkspaceState(
     bool ShowRoster = false,
     ScrollViewport? AgentsViewport = null,
     ScrollViewport? HelpViewport = null,
-    AgentCreationDialog? CreationDialog = null);
+    AgentCreationDialog? CreationDialog = null,
+    SessionRenameDialog? RenameDialog = null);
 
 /// <summary>
 /// Composes the Spectre layout (help sidebar, chat, pinned status, queue),
@@ -96,6 +97,8 @@ internal static class WorkspaceView
 
         if (state.CreationDialog is { } dialog)
             return RenderCreationDialog(dialog, width, height, ansi);
+        if (state.RenameDialog is { } renameDialog)
+            return RenderRenameDialog(renameDialog, width, height, ansi);
 
         var sidebarWidth = width / 4;
         var rightWidth = width - sidebarWidth;
@@ -298,6 +301,34 @@ internal static class WorkspaceView
             }
             frame[top + index] = new string(' ', left) + row;
         }
+
+        return frame;
+    }
+
+    private static IReadOnlyList<string> RenderRenameDialog(
+        SessionRenameDialog dialog, int width, int height, bool ansi)
+    {
+        var lines = new List<StyledLine>
+        {
+            new("Rename the selected session"),
+            new("Current: " + dialog.CurrentName),
+            new("New name: " + dialog.Buffer),
+        };
+        if (dialog.Error is { Length: > 0 } error)
+            lines.Add(new StyledLine(error, "\e[33m"));
+        lines.Add(new StyledLine("Enter save | Esc cancel", DimAnsi));
+
+        var widest = lines.Max(line => line.Text.GetCellWidth());
+        var panelWidth = Math.Min(width - 4, Math.Clamp(widest + 4, 42, 72));
+        var panel = PanelFor(lines);
+        panel.Header = new PanelHeader("Rename Session", Justify.Left);
+        panel.BorderStyle = new Style(Color.Cyan);
+        var panelRows = RenderToRows(panel, panelWidth, Math.Min(height - 4, Math.Max(8, lines.Count + 4)), ansi);
+        var top = Math.Max(0, (height - panelRows.Count) / 2);
+        var left = Math.Max(0, (width - panelWidth) / 2);
+        var frame = Enumerable.Repeat(new string(' ', width), height).ToArray();
+        for (var index = 0; index < panelRows.Count && top + index < frame.Length; index++)
+            frame[top + index] = new string(' ', left) + panelRows[index];
 
         return frame;
     }

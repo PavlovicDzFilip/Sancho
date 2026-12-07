@@ -71,6 +71,7 @@ public sealed class Orchestrator
     private CancellationTokenSource? _captureCts;
     private bool _transcriptionConnected;
     private AgentCreationDialog? _agentCreationDialog;
+    private SessionRenameDialog? _sessionRenameDialog;
 
     // Owns the interactive key loop and the raw-mode setting it changes.
     private readonly KeyboardInput _keyboard;
@@ -444,6 +445,8 @@ public sealed class Orchestrator
     {
         if (_agentCreationDialog is { } dialog)
             return HandleAgentCreationCommand(dialog, command);
+        if (_sessionRenameDialog is { } renameDialog)
+            return HandleSessionRenameCommand(renameDialog, command);
 
         if (!_display.HasAgents
             && command is not (InputCommand.InterruptOrQuit or InputCommand.OpenAgentCreationDialog))
@@ -474,6 +477,10 @@ public sealed class Orchestrator
             case InputCommand.OpenAgentCreationDialog:
                 if (_display.ShowRoster)
                     OpenAgentCreationDialog();
+                return true;
+
+            case InputCommand.OpenSessionRenameDialog:
+                OpenSessionRenameDialog();
                 return true;
 
             case InputCommand.Scroll scroll:
@@ -562,6 +569,7 @@ public sealed class Orchestrator
             case InputCommand.InsertCharacter:
             case InputCommand.RemoveLastCharacter:
             case InputCommand.OpenAgentCreationDialog:
+            case InputCommand.OpenSessionRenameDialog:
             case InputCommand.Ignore:
                 return true;
             default:
@@ -583,6 +591,103 @@ public sealed class Orchestrator
     }
 
     internal AgentCreationDialog? AgentCreationDialogForTests => _agentCreationDialog;
+    internal SessionRenameDialog? SessionRenameDialogForTests => _sessionRenameDialog;
+
+    private bool HandleSessionRenameCommand(SessionRenameDialog dialog, InputCommand command)
+    {
+        switch (command)
+        {
+            case InputCommand.InterruptOrQuit:
+                return HandleInterruptRequest(Clock(), InterruptSource.Key)
+                    == InterruptOutcome.Continue;
+            case InputCommand.InsertCharacter insert:
+                dialog.Insert(insert.Character);
+                _display.SetRenameDialog(dialog);
+                return true;
+            case InputCommand.RemoveLastCharacter:
+                dialog.RemoveLastCharacter();
+                _display.SetRenameDialog(dialog);
+                return true;
+            case InputCommand.CommitDraft:
+                RenameSelectedWorkspace(dialog);
+                return true;
+            case InputCommand.ClearDraft:
+                _sessionRenameDialog = null;
+                _display.SetRenameDialog(null);
+                return true;
+            case InputCommand.ToggleMicMute:
+            case InputCommand.ToggleOthersMute:
+            case InputCommand.SelectNextAgent:
+            case InputCommand.RemoveSelectedAgent:
+            case InputCommand.OpenAgentCreationDialog:
+            case InputCommand.OpenSessionRenameDialog:
+            case InputCommand.Scroll:
+            case InputCommand.NavigateBack:
+            case InputCommand.NavigateForward:
+            case InputCommand.Ignore:
+                return true;
+            default:
+                throw new UnreachableException($"Unhandled rename dialog command: {command.GetType().Name}.");
+        }
+    }
+
+    private void OpenSessionRenameDialog()
+    {
+        if (!_display.ShowRoster || !_display.HasAgents || _display.IsNewAgentSelected
+            || _persistRoster is null || _agentCreationDialog is not null
+            || _sessionRenameDialog is not null)
+            return;
+
+        var workspace = _roster.ById(_display.SelectedAgentId);
+        if (workspace is null || !_rosterEntries.Any(entry =>
+                string.Equals(entry.Name, workspace.Name, StringComparison.OrdinalIgnoreCase)))
+            return;
+
+        _sessionRenameDialog = new SessionRenameDialog(workspace.Name);
+        _display.SetRenameDialog(_sessionRenameDialog);
+    }
+
+    private void RenameSelectedWorkspace(SessionRenameDialog dialog)
+    {
+        var workspace = WorkspaceFor(_display.SelectedAgentId);
+        if (workspace is null)
+            return;
+
+        var currentEntryIndex = _rosterEntries.FindIndex(entry =>
+            string.Equals(entry.Name, workspace.Name, StringComparison.OrdinalIgnoreCase));
+        if (currentEntryIndex < 0)
+            return;
+
+        var otherNames = _rosterEntries
+            .Where((_, index) => index != currentEntryIndex)
+            .Select(entry => entry.Name);
+        if (!dialog.TryValidate(otherNames, out var name))
+        {
+            _display.SetRenameDialog(dialog);
+            return;
+        }
+
+        var updatedEntries = _rosterEntries.ToArray();
+        updatedEntries[currentEntryIndex] = updatedEntries[currentEntryIndex] with { Name = name };
+        try
+        {
+            _persistRoster!(updatedEntries);
+        }
+        catch (Exception ex) when (
+            ex is InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            dialog.SetError($"Could not save session name: {ex.Message}");
+            _display.SetRenameDialog(dialog);
+            return;
+        }
+
+        _rosterEntries.Clear();
+        _rosterEntries.AddRange(updatedEntries);
+        workspace.Rename(name);
+        _sessionRenameDialog = null;
+        _display.SetRenameDialog(null);
+    }
+
     private string? CreateAgent(AgentCreationChoice choice)
     {
         if (_createWorkspace is null || _persistRoster is null
@@ -709,7 +814,7 @@ public sealed class Orchestrator
         if (workspace is null)
             return;
 
-        var remainingEntries = _rosterEntries.Where(entry => entry.Name != id).ToArray();
+        var remainingEntries = _rosterEntries.Where(entry => entry.Name != workspace.Name).ToArray();
         try
         {
             _persistRoster(remainingEntries);

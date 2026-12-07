@@ -24,6 +24,8 @@ public static class KeyBindings
             return new InputCommand.ToggleOthersMute();
         if (key.Key == ConsoleKey.N && (key.Modifiers & ConsoleModifiers.Control) != 0)
             return new InputCommand.OpenAgentCreationDialog();
+        if (key.Key == ConsoleKey.R && (key.Modifiers & ConsoleModifiers.Control) != 0)
+            return new InputCommand.OpenSessionRenameDialog();
         if (key.Key == ConsoleKey.Delete && (key.Modifiers & ConsoleModifiers.Control) != 0)
             return new InputCommand.RemoveSelectedAgent();
 

@@ -15,7 +15,11 @@ public abstract class AgentService
     /// </summary>
     /// <param name="Title">User-facing session name, when one was saved;
     /// <c>null</c> to fall back to <see cref="Preview"/>.</param>
-    public sealed record SessionSummary(string Id, DateTime LastActivity, string? Title, string Preview);
+    public enum ResumeClassification { Unknown, Root, Subagent }
+
+    public sealed record SessionSummary(
+        string Id, DateTime LastActivity, string? Title, string Preview,
+        ResumeClassification Resume = ResumeClassification.Unknown);
 
     /// <summary>Start the agent process and return a stream of events.</summary>
     public abstract IAsyncEnumerable<AgentEvent> RunAsync(CancellationToken ct = default);

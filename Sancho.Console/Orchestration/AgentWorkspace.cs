@@ -493,7 +493,6 @@ internal sealed class AgentWorkspace : IDisposable
                         // Always visible: a real failure must not be hidden by an
                         // interrupt. It does not clear suppression, so late output
                         // from the abandoned turn stays hidden.
-                        _logger.LogError("Agent error: {Msg}", msg);
                         UpdateRow(AgentStatus.Error);
                         AppendLine($"⚠ {msg}");
                         break;

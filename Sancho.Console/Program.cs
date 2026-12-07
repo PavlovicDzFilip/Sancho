@@ -394,12 +394,21 @@ async Task<int> Run()
                 VerifyOnce(started.Backend);
             var resolved = catalog.ResolveThread(
                 started.Backend, plannedAgent.Entry.Directory, plannedAgent.Entry.Thread);
-            planned[index] = plannedAgent with
+            planned[index] = resolved switch
             {
-                Session = resolved.SessionId,
-                ThreadNote = resolved.PinnedThreadMissing
-                    ? $"Pinned thread '{plannedAgent.Entry.Thread}' was not found — starting a fresh session."
-                    : null,
+                ThreadResolution.Resume resume => plannedAgent with { Session = resume.Value },
+                ThreadResolution.PinnedMissing => plannedAgent with
+                {
+                    Session = null,
+                    ThreadNote = $"Pinned thread '{plannedAgent.Entry.Thread}' was not found — starting a fresh session.",
+                },
+                ThreadResolution.PinnedUnavailable => plannedAgent with
+                {
+                    Session = null,
+                    ThreadNote = $"Pinned thread '{plannedAgent.Entry.Thread}' is unavailable for resume — starting a fresh session.",
+                },
+                ThreadResolution.Fresh => plannedAgent with { Session = null },
+                _ => throw new UnreachableException("Unhandled thread resolution."),
             };
         }
 
@@ -421,7 +430,14 @@ async Task<int> Run()
                 VerifyOnce(started.Backend);
             var resolved = catalog.ResolveThread(
                 started.Backend, plannedAgent.Entry.Directory, pinned: null);
-            planned[index] = plannedAgent with { Session = resolved.SessionId };
+            planned[index] = resolved switch
+            {
+                ThreadResolution.Resume resume => plannedAgent with { Session = resume.Value },
+                ThreadResolution.Fresh => plannedAgent with { Session = null },
+                ThreadResolution.PinnedMissing or ThreadResolution.PinnedUnavailable
+                    => throw new UnreachableException("Unpinned resolution returned a pinned result."),
+                _ => throw new UnreachableException("Unhandled thread resolution."),
+            };
         }
 
         // The planner owns the start/notes/errored-row decision; this only

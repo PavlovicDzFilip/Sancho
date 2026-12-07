@@ -21,6 +21,10 @@ public class AutoResumeTests
     private static AgentService.SessionSummary Session(string id)
         => new(id, DateTime.UtcNow, null, id);
 
+    private static AgentService.SessionSummary CodexSession(
+        string id, AgentService.ResumeClassification classification)
+        => new(id, DateTime.UtcNow, null, id, classification);
+
     [Fact]
     public void PinnedThreadResumesExactlyThatSession()
     {
@@ -29,7 +33,7 @@ public class AutoResumeTests
         var resolved = catalog.ResolveThread("claude", "/project", "pinned");
 
         Assert.Equal("pinned", resolved.SessionId);
-        Assert.False(resolved.PinnedThreadMissing);
+        Assert.IsType<ThreadResolution.Resume>(resolved);
     }
 
     [Fact]
@@ -40,7 +44,7 @@ public class AutoResumeTests
         var resolved = catalog.ResolveThread("claude", "/project", "gone");
 
         Assert.Null(resolved.SessionId);
-        Assert.True(resolved.PinnedThreadMissing);
+        Assert.IsType<ThreadResolution.PinnedMissing>(resolved);
     }
 
     [Fact]
@@ -97,11 +101,48 @@ public class AutoResumeTests
     [Fact]
     public void PinnedThreadsAreBackendScoped()
     {
-        var catalog = Catalog((_, _) => [Session("same-id")]);
+        var catalog = Catalog((backend, _) => [backend == "codex"
+            ? CodexSession("same-id", AgentService.ResumeClassification.Root)
+            : Session("same-id")]);
 
         // The same session id under two backends is two claims.
         Assert.Equal("same-id", catalog.ResolveThread("claude", "/one", "same-id").SessionId);
         Assert.Equal("same-id", catalog.ResolveThread("codex", "/two", "same-id").SessionId);
+    }
+
+    [Fact]
+    public void CodexAutoResumeSkipsChildAndUnknownCandidates()
+    {
+        var catalog = Catalog((_, _) =>
+        [
+            CodexSession("newest-child", AgentService.ResumeClassification.Subagent),
+            CodexSession("unknown", AgentService.ResumeClassification.Unknown),
+            CodexSession("root", AgentService.ResumeClassification.Root),
+        ]);
+
+        Assert.Equal("root", catalog.ResolveThread("codex", "/project", null).SessionId);
+        Assert.IsType<ThreadResolution.Fresh>(catalog.ResolveThread("codex", "/project", null));
+    }
+
+    [Theory]
+    [InlineData(AgentService.ResumeClassification.Subagent)]
+    [InlineData(AgentService.ResumeClassification.Unknown)]
+    public void CodexPinnedChildOrUnknownStartsFreshUnavailable(AgentService.ResumeClassification classification)
+    {
+        var catalog = Catalog((_, _) => [CodexSession("pinned", classification)]);
+
+        var resolved = catalog.ResolveThread("codex", "/project", "pinned");
+
+        Assert.Null(resolved.SessionId);
+        Assert.IsType<ThreadResolution.PinnedUnavailable>(resolved);
+    }
+
+    [Fact]
+    public void CodexPinnedRootResumesExactly()
+    {
+        var catalog = Catalog((_, _) => [CodexSession("pinned", AgentService.ResumeClassification.Root)]);
+
+        Assert.Equal("pinned", catalog.ResolveThread("codex", "/project", "pinned").SessionId);
     }
 
     [Theory]

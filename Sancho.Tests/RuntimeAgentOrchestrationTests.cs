@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Reflection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Sancho.Console;
 using Sancho.Console.Agents;
@@ -13,6 +14,26 @@ namespace Sancho.Tests;
 
 public sealed class RuntimeAgentOrchestrationTests
 {
+    [Fact]
+    public void PinnedCodexSessionWithUnreadableMetadataConstructsFreshService()
+    {
+        const string unreadableThread = "unreadable-pin";
+        var catalog = new AgentCatalog(
+            NullLoggerFactory.Instance,
+            new AgentLaunchOptions { WorkingDirectory = Directory.GetCurrentDirectory() },
+            (_, _) => [new AgentService.SessionSummary(
+                unreadableThread, DateTime.UtcNow, null, "preview", AgentService.ResumeClassification.Unknown)]);
+        var resolution = catalog.ResolveThread("codex", Directory.GetCurrentDirectory(), unreadableThread);
+
+        var service = catalog.Create("codex", Directory.GetCurrentDirectory(), resolution.SessionId);
+        var resumeId = typeof(CodexAgentService)
+            .GetField("_resumeSessionId", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(service);
+
+        Assert.Null(resumeId);
+        Assert.IsType<ThreadResolution.PinnedUnavailable>(resolution);
+    }
+
     [Fact]
     public async Task NewAgentAddsAndStartsMultipleWorkspacesAndRestoresTheirRoster()
     {
@@ -100,8 +121,8 @@ public sealed class RuntimeAgentOrchestrationTests
 
         var sessions = new[]
         {
-            new AgentService.SessionSummary("session-2", DateTime.UtcNow, null, "second"),
-            new AgentService.SessionSummary("session-1", DateTime.UtcNow, null, "first"),
+            new AgentService.SessionSummary("session-2", DateTime.UtcNow, null, "second", AgentService.ResumeClassification.Root),
+            new AgentService.SessionSummary("session-1", DateTime.UtcNow, null, "first", AgentService.ResumeClassification.Root),
         };
         var catalog = new AgentCatalog(
             NullLoggerFactory.Instance,

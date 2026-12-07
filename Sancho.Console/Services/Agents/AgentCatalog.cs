@@ -75,8 +75,8 @@ internal sealed class AgentCatalog
 
     /// <summary>
     /// Resolves one entry's resume thread. A pinned id is claimed first and
-    /// resumed exactly; when it is absent from the directory's store the entry
-    /// starts fresh and reports <see cref="ThreadResolution.PinnedThreadMissing"/>.
+    /// resumed exactly; when absent or not positively resumable the entry starts
+    /// fresh with the corresponding pinned outcome.
     /// Otherwise the newest unclaimed session in that directory is claimed, or
     /// the entry starts fresh when none is left.
     /// </summary>
@@ -87,18 +87,23 @@ internal sealed class AgentCatalog
             // Claim the pin even if the store no longer has it, so no unpinned
             // entry can claim that identity later.
             _claimed.Add((backend, pinned));
-            return _listSessions(backend, directory).Any(session => session.Id == pinned)
-                ? new ThreadResolution(pinned, PinnedThreadMissing: false)
-                : new ThreadResolution(null, PinnedThreadMissing: true);
+            var match = _listSessions(backend, directory).FirstOrDefault(session => session.Id == pinned);
+            if (match is null)
+                return new ThreadResolution.PinnedMissing();
+            if (backend == "codex" && match.Resume != AgentService.ResumeClassification.Root)
+                return new ThreadResolution.PinnedUnavailable();
+            return new ThreadResolution.Resume(pinned);
         }
 
         foreach (var session in _listSessions(backend, directory))
         {
+            if (backend == "codex" && session.Resume != AgentService.ResumeClassification.Root)
+                continue;
             if (_claimed.Add((backend, session.Id)))
-                return new ThreadResolution(session.Id, PinnedThreadMissing: false);
+                return new ThreadResolution.Resume(session.Id);
         }
 
-        return new ThreadResolution(null, PinnedThreadMissing: false);
+        return new ThreadResolution.Fresh();
     }
 
     /// <summary>Constructs one backend for one agent directory; never starts a process.</summary>
@@ -153,4 +158,16 @@ internal sealed class AgentCatalog
 }
 
 /// <summary>One entry's resolved resume session; a missing pin starts fresh with a note.</summary>
-internal readonly record struct ThreadResolution(string? SessionId, bool PinnedThreadMissing);
+internal abstract record ThreadResolution
+{
+    private ThreadResolution() { }
+
+    internal virtual string? SessionId => null;
+    internal sealed record Resume(string Value) : ThreadResolution
+    {
+        internal override string? SessionId => Value;
+    }
+    internal sealed record Fresh : ThreadResolution;
+    internal sealed record PinnedMissing : ThreadResolution;
+    internal sealed record PinnedUnavailable : ThreadResolution;
+}

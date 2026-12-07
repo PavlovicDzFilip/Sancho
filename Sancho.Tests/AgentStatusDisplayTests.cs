@@ -15,6 +15,70 @@ public sealed class ConsoleCaptureCollection;
 [Collection("Console capture")]
 public class AgentStatusDisplayTests
 {
+    [Fact]
+    public async Task AgentErrorIsKeptInHistoryAndPrintedOnceInPlainMode()
+    {
+        const string message = "codex exited with code 1";
+        var original = System.Console.Out;
+        using var output = new StringWriter();
+        using var lifetime = new CancellationTokenSource();
+        using var display = new Display(output, () => (80, 24), OutputMode.Plain);
+        var logger = new ListLogger<Orchestrator>();
+        var orchestrator = OrchestratorTestSeams.Create(
+            audioSourceFactory: null!, transcriptionService: null!, cliArgs: CliArgs.Parse([]),
+            agentService: null, display: display, micMonitor: null!, logger: logger);
+        try
+        {
+            System.Console.SetOut(output);
+            var consume = typeof(Orchestrator).GetMethod("ConsumeAgentEventsAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            await (Task)consume.Invoke(orchestrator, [Events(lifetime, TestContext.Current.CancellationToken), lifetime])!;
+        }
+        finally { System.Console.SetOut(original); }
+
+        Assert.Contains(message, OrchestratorTestSeams.History(display));
+        Assert.Equal(1, Count(output.ToString(), message));
+        Assert.DoesNotContain(logger.Entries, entry => entry.Level == Microsoft.Extensions.Logging.LogLevel.Error);
+
+        static async IAsyncEnumerable<AgentEvent> Events(
+            CancellationTokenSource source, [EnumeratorCancellation] CancellationToken ct = default)
+        {
+            yield return new AgentEvent.Error(message);
+            await source.CancelAsync();
+        }
+    }
+
+    [Fact]
+    public async Task InteractiveAgentErrorStaysInHistoryWithoutRawConsoleLine()
+    {
+        const string message = "codex exited with code 1";
+        var original = System.Console.Out;
+        using var output = new StringWriter();
+        using var lifetime = new CancellationTokenSource();
+        using var display = new Display(output, () => (80, 24), OutputMode.Interactive);
+        var logger = new ListLogger<Orchestrator>();
+        var orchestrator = OrchestratorTestSeams.Create(
+            audioSourceFactory: null!, transcriptionService: null!, cliArgs: CliArgs.Parse([]),
+            agentService: null, display: display, micMonitor: null!, logger: logger);
+        try
+        {
+            System.Console.SetOut(output);
+            var consume = typeof(Orchestrator).GetMethod("ConsumeAgentEventsAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            await (Task)consume.Invoke(orchestrator, [Events(lifetime, TestContext.Current.CancellationToken), lifetime])!;
+        }
+        finally { System.Console.SetOut(original); }
+
+        Assert.Contains(message, OrchestratorTestSeams.History(display));
+        Assert.DoesNotContain(message, output.ToString());
+        Assert.DoesNotContain(logger.Entries, entry => entry.Level == Microsoft.Extensions.Logging.LogLevel.Error);
+
+        static async IAsyncEnumerable<AgentEvent> Events(
+            CancellationTokenSource source, [EnumeratorCancellation] CancellationToken ct = default)
+        {
+            yield return new AgentEvent.Error(message);
+            await source.CancelAsync();
+        }
+    }
+
     [Theory]
     [InlineData(AgentStatusKind.Stderr)]
     [InlineData(AgentStatusKind.Info)]

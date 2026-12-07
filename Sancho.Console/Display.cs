@@ -239,7 +239,9 @@ public sealed class Display : IDisposable
         var pane = PaneFor(agentId);
         lock (_renderLock)
         {
-            var statusChanged = pane.RowState.Status != state.Status;
+            if (pane.RowState == state)
+                return;
+
             pane.RowState = state;
             if (_showRoster)
                 RepaintLocked();
@@ -317,8 +319,6 @@ public sealed class Display : IDisposable
             var next = current < 0 || current == _panes.Count - 1 ? 0 : current + 1;
             _selectedPane = _panes[next];
             _selectedRowIndex = next;
-            if (_showRoster)
-                _agentsViewport.Reveal(next * 2);
             RepaintLocked();
         }
     }
@@ -530,51 +530,25 @@ public sealed class Display : IDisposable
             HelpViewport: _helpViewport,
             CreationDialog: _creationDialog);
 
-    /// <summary>
-    /// Two lines per agent: identity/status, then independent mic/Others gates.
-    /// </summary>
+    /// <summary>Builds one audio-state roster row for each agent pane.</summary>
     private IReadOnlyList<StyledLine> BuildRosterLinesLocked()
     {
         if (!_showRoster)
             return [];
 
-        return _panes.SelectMany((pane, index) =>
+        return _panes.Select((pane, index) =>
         {
             var marker = _selectedRowIndex == index ? "▸" : " ";
-            // CS8524 only guards unnamed enum values; every named case stays
-            // exhaustive and a newly added case still fails CS8509.
-#pragma warning disable CS8524
-            var glyph = pane.RowState.Status switch
-            {
-                AgentStatus.Ready => "●",
-                AgentStatus.Working => "…",
-                AgentStatus.Error => "!",
-                AgentStatus.Stopped => "■",
-            };
-#pragma warning restore CS8524
             var mic = pane.RowState.MicMuted ? "🔇" : "🎤";
 #pragma warning disable CS8524
             var others = pane.RowState.Others switch
             {
-                OthersSubscription.NotSubscribed => "–",
-                OthersSubscription.Live => "🔊",
-                OthersSubscription.Muted => "🔇",
+                OthersSubscription.NotSubscribed => "",
+                OthersSubscription.Live => " 🔊",
+                OthersSubscription.Muted => " 🔇",
             };
 #pragma warning restore CS8524
-#pragma warning disable CS8524
-            var statusWord = pane.RowState.Status switch
-            {
-                AgentStatus.Ready => "Ready",
-                AgentStatus.Working => "Working",
-                AgentStatus.Error => "Error",
-                AgentStatus.Stopped => "Stopped",
-            };
-#pragma warning restore CS8524
-            return new[]
-            {
-                new StyledLine($"{marker}{pane.Number} {pane.DisplayName} {glyph}"),
-                new StyledLine($" {mic} {others} {statusWord}", "\e[2m"),
-            };
+            return new StyledLine($"{marker}{pane.DisplayName} {mic}{others}");
         }).ToArray();
     }
 

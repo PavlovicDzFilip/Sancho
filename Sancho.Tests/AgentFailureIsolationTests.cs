@@ -52,9 +52,9 @@ public class AgentFailureIsolationTests
         display.SelectAgent("ok");
         Assert.True(display.InputRow.Available);
 
-        // The errored row carries the error glyph; the healthy row stays ready.
-        Assert.Contains(display.LastFrame, row => row.Contains("1 fail !"));
-        Assert.Contains(display.LastFrame, row => row.Contains("2 ok ●"));
+        // Failure remains available in workspace state, while roster rows show audio state only.
+        Assert.Contains(display.LastFrame, row => row.Contains("fail 🎤"));
+        Assert.Contains(display.LastFrame, row => row.Contains("ok 🎤"));
 
         // Another agent still completes a turn through its own backend.
         var okAgent = (RecordingAgent)healthy.Agent!;

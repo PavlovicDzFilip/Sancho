@@ -5,15 +5,6 @@ namespace Sancho.Console;
 /// <summary>Identity and static labels for one agent's pane.</summary>
 internal sealed record AgentDescriptor(string Id, int Number, string DisplayName);
 
-/// <summary>The status glyph source for one agent's roster row.</summary>
-internal enum AgentStatus
-{
-    Ready,
-    Working,
-    Error,
-    Stopped,
-}
-
 /// <summary>Whether the agent subscribes to the Others stream, and if so its gate.</summary>
 internal enum OthersSubscription
 {
@@ -24,7 +15,6 @@ internal enum OthersSubscription
 
 /// <summary>The dynamic half of an agent's roster row; Display composes the static half.</summary>
 internal readonly record struct AgentRowState(
-    AgentStatus Status,
     bool MicMuted,
     OthersSubscription Others);
 
@@ -47,7 +37,7 @@ internal sealed class AgentPane
     internal bool Available = true;
     internal IReadOnlyList<StyledLine>? LastRenderedChat;
     internal AgentRowState RowState =
-        new(Status: AgentStatus.Ready, MicMuted: false, Others: OthersSubscription.NotSubscribed);
+        new(MicMuted: false, Others: OthersSubscription.NotSubscribed);
 
     internal AgentPane(Display display, AgentDescriptor descriptor)
     {

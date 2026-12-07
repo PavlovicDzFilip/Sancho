@@ -31,6 +31,69 @@ public class AgentPaneDisplayTests
         display.SelectNextAgent();
         Assert.Equal("first", display.SelectedAgentId);
     }
+
+    [Fact]
+    public void RosterRowsShowOnlyNameAndSubscribedAudioStates()
+    {
+        var descriptors = new[]
+        {
+            new AgentDescriptor("api", 1, "api"),
+            new AgentDescriptor("web", 2, "web"),
+            new AgentDescriptor("third", 3, "third"),
+        };
+        using var display = new Display(
+            descriptors, new StringWriter(), () => (80, 24), OutputMode.Interactive,
+            () => true, showRoster: true);
+        display.SetAgentRow("api", new AgentRowState(false, OthersSubscription.NotSubscribed));
+        display.SetAgentRow("web", new AgentRowState(true, OthersSubscription.Live));
+        display.SetAgentRow("third", new AgentRowState(false, OthersSubscription.Muted));
+
+        display.Start(Help);
+
+        var api = Assert.Single(display.LastFrame, row => row.Contains("api"));
+        var web = Assert.Single(display.LastFrame, row => row.Contains("web"));
+        var third = Assert.Single(display.LastFrame, row => row.Contains("third"));
+        Assert.Contains("▸api", api);
+        Assert.Contains("🎤", api);
+        Assert.DoesNotContain("🔊", api);
+        Assert.DoesNotContain("🔇", api);
+        Assert.DoesNotContain("–", api);
+        Assert.Contains("web 🔇 🔊", web);
+        Assert.Contains("third 🎤 🔇", third);
+        foreach (var row in new[] { api, web, third })
+        {
+            Assert.DoesNotContain("Ready", row);
+            Assert.DoesNotContain("Working", row);
+            Assert.DoesNotContain("Error", row);
+            Assert.DoesNotContain("Stopped", row);
+            Assert.DoesNotContain("●", row);
+            Assert.DoesNotContain("…", row);
+            Assert.DoesNotContain("!", row);
+            Assert.DoesNotContain("■", row);
+        }
+        Assert.DoesNotContain("1 api", api);
+        Assert.DoesNotContain("2 web", web);
+        Assert.DoesNotContain("3 third", third);
+    }
+
+    [Fact]
+    public void SelectingAgentNearTheViewportBoundaryKeepsItsRowVisible()
+    {
+        var descriptors = Enumerable.Range(0, 20)
+            .Select(index => new AgentDescriptor($"agent-{index}", index + 1, $"agent-{index}"))
+            .ToArray();
+        using var display = new Display(
+            descriptors, new StringWriter(), () => (80, 24), OutputMode.Interactive,
+            () => true, showRoster: true);
+        display.Start(Help);
+
+        for (var index = 0; index < 15; index++)
+            display.SelectNextAgent();
+
+        Assert.Equal("agent-15", display.SelectedAgentId);
+        Assert.Contains(display.LastFrame, row => row.Contains("▸agent-15"));
+    }
+
     [Fact]
     public void EmptyRosterShowsTheNewAgentRow()
     {

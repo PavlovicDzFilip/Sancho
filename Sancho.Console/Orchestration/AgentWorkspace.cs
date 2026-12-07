@@ -16,6 +16,14 @@ namespace Sancho.Console.Orchestration;
 /// </summary>
 internal sealed class AgentWorkspace : IDisposable
 {
+    private enum AgentStatus
+    {
+        Ready,
+        Working,
+        Error,
+        Stopped,
+    }
+
     private const string MutedIndicator = "🔇 muted";
 
     private readonly Display _display;
@@ -781,7 +789,7 @@ internal sealed class AgentWorkspace : IDisposable
         var others = SubscribesToOthers
             ? (OthersMute.IsMuted ? OthersSubscription.Muted : OthersSubscription.Live)
             : OthersSubscription.NotSubscribed;
-        _display.SetAgentRow(Id, new AgentRowState(status, MicMute.IsMuted, others));
+        _display.SetAgentRow(Id, new AgentRowState(MicMute.IsMuted, others));
     }
 
     // ── Transcript panel ──────────────────────────────────────────

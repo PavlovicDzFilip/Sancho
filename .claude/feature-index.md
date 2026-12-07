@@ -17,6 +17,10 @@ If a request contradicts an existing entry, surface the conflict instead of dive
 **What it does now:** Tab is inert; Shift+Tab selects the next agent in roster order with wraparound. Ctrl+N opens the New Agent picker; Ctrl+Delete removes the selected agent and its persisted roster entry. Panel focus navigation is removed.
 **Why it is there:** Panel focus was modal and obscured the selected agent; direct agent cycling and removal make roster management available from the keyboard while Ctrl+N retains agent creation.
 
+### agent-panel-single-line — shipped
+**What it does now:** Each Agents panel row shows the agent name and mic state, plus the Others state for agents subscribed to Others audio. Selection is marked decoratively; row numbers and agent activity labels are omitted.
+**Why it is there:** The two-line roster consumed space and showed agent activity details beyond the identity and audio states the user wants at a glance.
+
 ### whisper-hallucination-silence — shipped
 **What it does now:** Silence, room tone and steady low-level noise produce no
 transcript line, agent turn or notes entry in any mode; real speech still passes.

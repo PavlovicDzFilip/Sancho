@@ -43,7 +43,7 @@ public class MultiAgentProcessTests
     }
 
     [Fact]
-    public void RosterUnavailableBackendBecomesAnErroredRow()
+    public void RosterUnavailableBackendKeepsItsPaneWithoutAnActivityLabel()
     {
         using var writer = new StringWriter();
         var display = new Display(
@@ -69,7 +69,7 @@ public class MultiAgentProcessTests
         Assert.False(workspace.InputQueue.Add("refused"));
         display.SelectAgent("api");
         Assert.False(display.InputRow.Available);
-        Assert.Contains(display.LastFrame, row => row.Contains("api !"));
+        Assert.Contains(display.LastFrame, row => row.Contains("api 🎤"));
         Assert.NotNull(orchestrator); // the run keeps its other workspaces
     }
 

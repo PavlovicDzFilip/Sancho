@@ -1,22 +1,22 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Console;
+using System.Diagnostics;
 using System.Text;
 using Sancho.Console;
 using Sancho.Console.Audio;
 using Sancho.Console.Cli;
 using Sancho.Console.Config;
-using Sancho.Console.Logging;
 using Sancho.Console.LocalCommands;
 using Sancho.Console.Orchestration;
 using Sancho.Console.Agents;
 using Sancho.Console.Transcription;
+using Serilog;
 using Spectre.Console;
 // Display is in the root namespace
 
 // Unicode output: Windows consoles default to a legacy codepage and render
 // sancho's emoji/box-drawing UI as '?'. UTF-8 also keeps redirected output
-// (e.g. the --log pipe) decodable.
+// decodable.
 try
 {
     Console.OutputEncoding = Encoding.UTF8;
@@ -71,45 +71,21 @@ if (cliArgs.Command is "config")
     }
 }
 
-static string? ChooseSession(IReadOnlyList<AgentService.SessionSummary> sessions)
-{
-    if (sessions.Count == 0)
-    {
-        AnsiConsole.MarkupLine("[yellow]No previous sessions found — starting fresh.[/]");
-        return null;
-    }
-
-    var choices = new List<AgentService.SessionSummary>
-    {
-        new(string.Empty, DateTime.MinValue, null, "Start a fresh session")
-    };
-    choices.AddRange(sessions);
-
-    var chosen = AnsiConsole.Prompt(
-        new SelectionPrompt<AgentService.SessionSummary>()
-            .Title("Choose a session to continue")
-            .UseConverter(s => s.Id.Length == 0
-                ? s.Preview
-                : $"{(s.LastActivity == DateTime.MinValue ? "unknown time" : s.LastActivity.ToString("yyyy-MM-dd HH:mm"))}  {Markup.Escape(s.Title ?? s.Preview)}")
-            .AddChoices(choices));
-
-    return chosen.Id.Length == 0 ? null : chosen.Id;
-}
-
 /// <summary>
-/// Resolves which agent CLI to use, with precedence
+/// Resolves the global default agent CLI, with precedence
 /// <c>--agent</c> flag &gt; config file &gt; first-run PATH discovery.
 /// Discovery: exactly one installed CLI is picked and persisted to the
 /// config; several prompt the user with a selector (like the microphone
-/// picker); none fails with install hints. Notes mode needs no agent, so
-/// discovery is skipped there entirely. Returns <c>null</c> on fatal failure.
+/// picker); none fails with install hints. A roster with no backend inherits
+/// this one value, so detection runs once for the process. Returns
+/// <c>null</c> on fatal failure.
 /// </summary>
 static string? ResolveAgent(CliArgs cliArgs, SanchoConfig stored)
 {
     var explicitName = (cliArgs.Agent ?? stored.Agent)?.ToLowerInvariant();
     if (explicitName is not null)
     {
-        if (explicitName is not ("claude" or "cursor" or "hermes" or "codex" or "dummy"))
+        if (!AgentCatalog.IsKnownBackend(explicitName))
         {
             AnsiConsole.MarkupLine($"[red]Agent '{explicitName}' is not supported yet. Use 'claude', 'cursor', 'hermes', 'codex' or 'dummy'.[/]");
             return null;
@@ -162,61 +138,9 @@ static string? ResolveAgent(CliArgs cliArgs, SanchoConfig stored)
     }
 }
 
-/// <summary>
-/// Creates the agent backend. Real backends require a usable executable:
-/// not installed or not logged in fails here, before the orchestrator starts.
-/// </summary>
-static AgentService CreateAgent(string agentName, string? resumeSessionId, IServiceProvider sp) => agentName switch
-{
-    "dummy" => new DummyAgentService(),
-    "claude" => CreateClaudeAgent(resumeSessionId, sp),
-    "cursor" => CreateCursorAgent(resumeSessionId, sp),
-    "hermes" => CreateHermesAgent(resumeSessionId, sp),
-    "codex" => CreateCodexAgent(resumeSessionId, sp),
-    _ => throw new InvalidOperationException($"Agent '{agentName}' is not supported yet."),
-};
-
-static AgentService CreateClaudeAgent(string? resumeSessionId, IServiceProvider sp)
-{
-    ClaudeCodeAgentService.VerifyAvailable("claude");
-    return new ClaudeCodeAgentService(
-        "claude", null, resumeSessionId,
-        sp.GetRequiredService<ILogger<ClaudeCodeAgentService>>(), sp.GetRequiredService<AgentLaunchOptions>());
-}
-
-static AgentService CreateCursorAgent(string? resumeSessionId, IServiceProvider sp)
-{
-    CursorAgentService.VerifyAvailable();
-    return new CursorAgentService(
-        resumeSessionId, sp.GetRequiredService<ILogger<CursorAgentService>>(), sp.GetRequiredService<AgentLaunchOptions>());
-}
-
-static AgentService CreateHermesAgent(string? resumeSessionId, IServiceProvider sp)
-{
-    HermesAgentService.VerifyAvailable();
-    return new HermesAgentService(
-        resumeSessionId, sp.GetRequiredService<ILogger<HermesAgentService>>(), sp.GetRequiredService<AgentLaunchOptions>());
-}
-
-static AgentService CreateCodexAgent(string? resumeSessionId, IServiceProvider sp)
-{
-    CodexAgentService.VerifyAvailable();
-    return new CodexAgentService(
-        resumeSessionId, sp.GetRequiredService<ILogger<CodexAgentService>>(), sp.GetRequiredService<AgentLaunchOptions>());
-}
-
-/// <summary>Session list for the selected agent, for the --continue picker.</summary>
-static IReadOnlyList<AgentService.SessionSummary> ListAgentSessions(string agentName, string targetDirectory) => agentName switch
-{
-    "cursor" => CursorAgentService.ListSessions(CursorAgentService.DefaultSessionRoot(), targetDirectory),
-    "hermes" => new HermesAgentService(null, Microsoft.Extensions.Logging.Abstractions.NullLogger<HermesAgentService>.Instance).ListSessions(targetDirectory),
-    "codex" => CodexAgentService.ListAllSessions(CodexAgentService.DefaultSessionRoot(), targetDirectory),
-    _ => ClaudeCodeAgentService.ListSessions(ClaudeCodeAgentService.DefaultSessionRoot(), targetDirectory),
-};
-
 // ── Run path ───────────────────────────────────────────────────────
 
-async Task<int> Run(LogFileWriter? logFile)
+async Task<int> Run()
 {
     string targetDir;
     try
@@ -237,33 +161,121 @@ async Task<int> Run(LogFileWriter? logFile)
 
     // ── Resolve configuration (defaults < ~/.sancho/config.json < flags) ──
     var stored = ConfigStore.Load();
-
-    // The agent backend: config key or --agent flag. When neither is set,
-    // first-run discovery probes the PATH (see ResolveAgent below) — claude
-    // is no longer silently assumed. Null here is fatal, except in notes
-    // mode, which never involves an agent.
-    var agentName = ResolveAgent(cliArgs, stored);
-    if (agentName is null && !cliArgs.Notes)
-        return 2;
-
-    if (agentName == "dummy" && cliArgs.AgentArguments.Length > 0)
-    {
-        AnsiConsole.MarkupLine("[red]The dummy assistant does not accept agent arguments.[/]");
-        return 2;
-    }
-
-    if (!cliArgs.Notes && agentName == "dummy" && cliArgs.Continue)
-    {
-        AnsiConsole.MarkupLine("[red]The dummy assistant has no saved sessions. Run without --continue.[/]");
-        return 2;
-    }
+    var interactiveRun = !System.Console.IsInputRedirected
+        && !System.Console.IsOutputRedirected
+        && WorkspaceView.IsTerminalAnsiCapable();
 
     // The whisper model size: config key or --model flag; small is the default.
     var modelName = (cliArgs.Model ?? stored.Model ?? WhisperModels.DefaultSize).ToLowerInvariant();
     var whisperSpec = WhisperModels.TryGet(modelName);
     if (whisperSpec is null)
     {
-        AnsiConsole.MarkupLine($"[red]Model '{modelName}' is not supported. Use 'tiny', 'base', 'small' or 'medium'.[/]");
+        AnsiConsole.MarkupLine(
+            $"[red]Model '{modelName}' is not supported. Use {string.Join(", ", WhisperModels.SupportedSizes)}.[/]");
+        return 2;
+    }
+
+    // ── Roster ────────────────────────────────────────────────────
+    AgentRosterLoadResult? roster;
+    try
+    {
+        roster = AgentRoster.Load(targetDir);
+    }
+    catch (RosterException ex)
+    {
+        AnsiConsole.MarkupLine($"[red]{Markup.Escape(ex.Message)}[/]");
+        return 2;
+    }
+
+    if (roster is not null)
+    {
+        // With a roster, each entry owns its directory/mode/subscription.
+        if (cliArgs.DirectoryPath is not null || cliArgs.Notes || cliArgs.Meeting)
+        {
+            AnsiConsole.MarkupLine(
+                $"[red]--dir, --notes and --meeting cannot be used with an agent roster ('{Markup.Escape(SanchoPaths.AgentsFile)}'). Configure each agent in the roster file instead.[/]");
+            return 2;
+        }
+
+        // Roster and model warnings print before the alternate screen.
+        foreach (var warning in roster.Warnings)
+            AnsiConsole.MarkupLine($"[grey]{Markup.Escape(warning)}[/]");
+        foreach (var warning in AgentRoster.ModelWarnings(roster.Entries, modelName))
+            AnsiConsole.MarkupLine($"[grey]{Markup.Escape(warning)}[/]");
+    }
+
+    // A roster entry with no explicit backend inherits --agent > config >
+    // auto-detect, resolved once for the whole process.
+    var needsGlobalBackend = roster is null
+        ? !cliArgs.Notes
+        : roster.Entries.Any(entry => !entry.Notes && entry.Backend is null) || interactiveRun;
+    string? globalBackend = null;
+    if (needsGlobalBackend)
+    {
+        globalBackend = ResolveAgent(cliArgs, stored);
+        if (globalBackend is null)
+            return 2;
+    }
+
+    // One planned entry per endpoint: the implicit agent or a roster entry.
+    var planned = new List<PlannedAgent>();
+    if (roster is null && !interactiveRun)
+    {
+        var displayName = AgentRoster.DisplayNameFor(targetDir);
+        planned.Add(new PlannedAgent(
+            new AgentRosterEntry(
+                displayName,
+                targetDir,
+                cliArgs.Notes ? null : globalBackend,
+                cliArgs.Notes,
+                cliArgs.Meeting,
+                null,
+                Thread: null),
+            new AgentDescriptor(targetDir, 1, displayName),
+            MissingDirectory: false));
+    }
+    else if (roster is not null)
+    {
+        for (var index = 0; index < roster.Entries.Count; index++)
+        {
+            var entry = roster.Entries[index];
+            var missingDirectory = !Directory.Exists(entry.Directory);
+            planned.Add(new PlannedAgent(
+                entry,
+                new AgentDescriptor(entry.Name, index + 1, entry.Name),
+                MissingDirectory: missingDirectory));
+
+            // A directory missing on restore is an errored row, never an
+            // exit-2 validation failure: the other entries must still start.
+            if (missingDirectory)
+                AnsiConsole.MarkupLine(
+                    $"[grey]Agent '{Markup.Escape(entry.Name)}': directory '{Markup.Escape(entry.Directory)}' does not exist — this agent is unavailable.[/]");
+        }
+    }
+
+    // Thread identity is validated across entries before any session lookup:
+    // two entries may share a directory, but not a (backend, thread) pair.
+    try
+    {
+        AgentRoster.ValidateThreads(
+            planned.Select(agent => agent.Entry).ToArray(), globalBackend);
+    }
+    catch (RosterException ex)
+    {
+        AnsiConsole.MarkupLine($"[red]{Markup.Escape(ex.Message)}[/]");
+        return 2;
+    }
+
+    var backendNames = planned
+        .Where(agent => !agent.Entry.Notes)
+        .Select(agent => agent.Entry.Backend ?? globalBackend)
+        .Where(backend => backend is not null)
+        .Distinct()
+        .ToArray();
+    if (cliArgs.AgentArguments.Length > 0
+        && (backendNames.Contains("dummy") || planned.Count == 0 && globalBackend == "dummy"))
+    {
+        AnsiConsole.MarkupLine("[red]The dummy assistant does not accept agent arguments.[/]");
         return 2;
     }
 
@@ -282,16 +294,20 @@ async Task<int> Run(LogFileWriter? logFile)
         }
     }
 
-    // Notes mode only transcribes — no system prompt file, no agent session.
-    // Real agent factories verify CLI availability. Dummy needs no prompt or CLI.
-    if (!cliArgs.Notes && agentName != "dummy")
+    // Notes entries and dummy need no system prompt; every agent-mode
+    // directory owns its .sancho.md.
+    foreach (var agent in planned)
     {
+        var backend = agent.Entry.Notes ? null : agent.Entry.Backend ?? globalBackend;
+        if (agent.MissingDirectory || agent.Entry.Notes || backend is null || backend == "dummy")
+            continue;
+
         try
         {
-            var (promptPath, promptCreated) = ClaudeCodeAgentService.EnsureSystemPrompt(targetDir);
+            var (promptPath, promptCreated) = ClaudeCodeAgentService.EnsureSystemPrompt(agent.Entry.Directory);
             if (promptCreated)
                 AnsiConsole.MarkupLine(
-                    $"[grey]Created {Path.GetFileName(promptPath)} with the default system prompt — edit it to customize.[/]");
+                    $"[grey]Created {Path.GetFileName(promptPath)} in {Markup.Escape(agent.Entry.Directory)} with the default system prompt — edit it to customize.[/]");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -305,68 +321,254 @@ async Task<int> Run(LogFileWriter? logFile)
     services.AddLogging(builder =>
     {
         builder.ClearProviders();
-        builder.AddConsole(options => options.FormatterName = "raw");
-        if (logFile is not null)
-        {
-            // The file logger carries the Debug/Trace diagnostics the console
-            // hides; the console mirror already carries Information and above.
-            builder.SetMinimumLevel(LogLevel.Trace);
-            builder.AddFilter<ConsoleLoggerProvider>(null, LogLevel.Information);
-        }
-        else
-        {
-            builder.SetMinimumLevel(LogLevel.Information);
-        }
+        // Message-only console output: ANSI styling in messages renders raw,
+        // with no level, category, or timestamp prefix.
+        builder.AddSerilog(ConsoleLogging.CreateLogger(), dispose: true);
     });
-    if (logFile is not null)
-        services.AddSingleton<ILoggerProvider>(new FileLogProvider(logFile));
-    services.AddSingleton<ConsoleFormatter, RawConsoleFormatter>();
     services.AddSingleton(stored);
-    services.AddSingleton<Display>();
+    services.AddSingleton(new Display(
+        planned.Select(agent => agent.Descriptor).ToArray(),
+        showRoster: roster is not null || interactiveRun));
+    services.AddSingleton<IAudioStatusSink>(provider =>
+        new DisplayAudioStatus(provider.GetRequiredService<Display>()));
     services.AddSingleton<AudioLevelMonitor>();
     services.AddSingleton<AudioSourceFactory>();
     services.AddSingleton<ILocalCommandRunner, ShellCommandRunner>();
     services.AddSingleton<WhisperModelSpec>(whisperSpec); // resolved above: defaults < config < flags
     services.AddSingleton<LocalSttModels>();
     services.AddSingleton<LocalTranscriptionService>();
-
     services.AddSingleton(cliArgs);
-    services.AddSingleton(new AgentLaunchOptions
-    {
-        WorkingDirectory = targetDir,
-        AgentArguments = cliArgs.AgentArguments
-    });
-
-    if (cliArgs.Notes)
-    {
-        // Notes mode never involves an assistant — no CLI check, no session, no
-        // .sancho.md side effects. The orchestrator gets a null AgentService.
-        services.AddSingleton<Orchestrator>(sp => new Orchestrator(
-            sp.GetRequiredService<AudioSourceFactory>(),
-            sp.GetRequiredService<LocalTranscriptionService>(),
-            sp.GetRequiredService<CliArgs>(),
-            null,
-            sp.GetRequiredService<Display>(),
-            sp.GetRequiredService<AudioLevelMonitor>(),
-            sp.GetRequiredService<ILocalCommandRunner>(),
-            sp.GetRequiredService<ILogger<Orchestrator>>()));
-    }
-    else
-    {
-        // agentName is non-null here: ResolveAgent returned null and !Notes
-        // returned from Run above.
-        var resumeSessionId = cliArgs.Continue
-            ? ChooseSession(ListAgentSessions(agentName!, targetDir))
-            : null;
-
-        services.AddSingleton<AgentService>(sp =>
-            CreateAgent(agentName!, resumeSessionId, sp));
-        services.AddSingleton<Orchestrator>();
-    }
 
     try
     {
         using var provider = services.BuildServiceProvider();
+
+        var display = provider.GetRequiredService<Display>();
+        var loggerFactory = provider.GetRequiredService<ILoggerFactory>();
+        var micMonitor = provider.GetRequiredService<AudioLevelMonitor>();
+        var commandRunner = provider.GetRequiredService<ILocalCommandRunner>();
+
+        // The one backend-name mapping. P1 keeps mutes shared across agents
+        // (per-agent gates are P2). Session identity is the thread: pinned
+        // threads claim first, then unpinned entries claim the newest
+        // unclaimed session in their directory in roster order.
+        var catalog = new AgentCatalog(loggerFactory, new AgentLaunchOptions
+        {
+            WorkingDirectory = targetDir,
+            AgentArguments = cliArgs.AgentArguments
+        });
+        var micMute = new StreamMute();
+        var othersMute = new StreamMute();
+
+        // Verification spawns the backend CLI; do it once per distinct name.
+        var availability = new Dictionary<string, bool>(StringComparer.Ordinal);
+        bool IsAvailable(string backend)
+        {
+            if (!availability.TryGetValue(backend, out var available))
+                availability[backend] = available = catalog.IsAvailable(backend);
+            return available;
+        }
+
+        var verified = new HashSet<string>(StringComparer.Ordinal);
+        void VerifyOnce(string backend)
+        {
+            if (verified.Add(backend))
+                catalog.Verify(backend);
+        }
+
+        // Pinned threads claim before any unpinned entry.
+        for (var index = 0; index < planned.Count; index++)
+        {
+            var plannedAgent = planned[index];
+            if (plannedAgent.Entry.Notes || plannedAgent.Entry.Thread is null
+                || plannedAgent.MissingDirectory)
+                continue;
+
+            var plan = AgentStartPlanner.Plan(
+                plannedAgent.Entry, globalBackend, roster is not null,
+                directoryExists: !plannedAgent.MissingDirectory, IsAvailable);
+            if (plan is not AgentStartPlan.Started started)
+                continue;
+
+            if (roster is null)
+                VerifyOnce(started.Backend);
+            var resolved = catalog.ResolveThread(
+                started.Backend, plannedAgent.Entry.Directory, plannedAgent.Entry.Thread);
+            planned[index] = resolved switch
+            {
+                ThreadResolution.Resume resume => plannedAgent with { Session = resume.Value },
+                ThreadResolution.PinnedMissing => plannedAgent with
+                {
+                    Session = null,
+                    ThreadNote = $"Pinned thread '{plannedAgent.Entry.Thread}' was not found — starting a fresh session.",
+                },
+                ThreadResolution.PinnedUnavailable => plannedAgent with
+                {
+                    Session = null,
+                    ThreadNote = $"Pinned thread '{plannedAgent.Entry.Thread}' is unavailable for resume — starting a fresh session.",
+                },
+                ThreadResolution.Fresh => plannedAgent with { Session = null },
+                _ => throw new UnreachableException("Unhandled thread resolution."),
+            };
+        }
+
+        // Unpinned entries claim the newest unclaimed session, in roster order.
+        for (var index = 0; index < planned.Count; index++)
+        {
+            var plannedAgent = planned[index];
+            if (plannedAgent.Entry.Notes || plannedAgent.Entry.Thread is not null
+                || plannedAgent.MissingDirectory)
+                continue;
+
+            var plan = AgentStartPlanner.Plan(
+                plannedAgent.Entry, globalBackend, roster is not null,
+                directoryExists: !plannedAgent.MissingDirectory, IsAvailable);
+            if (plan is not AgentStartPlan.Started started)
+                continue;
+
+            if (roster is null)
+                VerifyOnce(started.Backend);
+            var resolved = catalog.ResolveThread(
+                started.Backend, plannedAgent.Entry.Directory, pinned: null);
+            planned[index] = resolved switch
+            {
+                ThreadResolution.Resume resume => plannedAgent with { Session = resume.Value },
+                ThreadResolution.Fresh => plannedAgent with { Session = null },
+                ThreadResolution.PinnedMissing or ThreadResolution.PinnedUnavailable
+                    => throw new UnreachableException("Unpinned resolution returned a pinned result."),
+                _ => throw new UnreachableException("Unhandled thread resolution."),
+            };
+        }
+
+        // The planner owns the start/notes/errored-row decision; this only
+        // constructs the service once the decision is Start. No roster keeps
+        // today's exit-2 on an unavailable explicit backend.
+        (AgentService? Agent, string? Failure) CreateAgentFor(
+            AgentRosterEntry entry, string backend, string? session)
+        {
+            try
+            {
+                if (roster is null)
+                    VerifyOnce(backend);
+                return (catalog.Create(backend, entry.Directory, session), null);
+            }
+            catch (InvalidOperationException ex) when (roster is not null)
+            {
+                return (null, $"Assistant unavailable — {ex.Message}");
+            }
+        }
+
+        var workspaces = new List<AgentWorkspace>();
+        foreach (var plannedAgent in planned)
+        {
+            var entry = plannedAgent.Entry;
+            var plan = AgentStartPlanner.Plan(
+                entry,
+                globalBackend,
+                roster is not null,
+                directoryExists: !plannedAgent.MissingDirectory,
+                IsAvailable);
+            AgentService? agent = null;
+            string? failure;
+            switch (plan)
+            {
+                case AgentStartPlan.Started started:
+                    (agent, failure) = CreateAgentFor(
+                        entry, started.Backend, plannedAgent.Session);
+                    break;
+                case AgentStartPlan.Notes:
+                    failure = null;
+                    break;
+                case AgentStartPlan.NotStarted notStarted:
+                    failure = notStarted.Failure;
+                    break;
+                default:
+                    throw new UnreachableException(
+                        $"Unhandled agent start plan: {plan.GetType().Name}");
+            }
+
+            var workspace = new AgentWorkspace(
+                plannedAgent.Descriptor,
+                agent,
+                entry.Directory,
+                entry.Notes,
+                subscribesToOthers: roster is null ? cliArgs.Meeting : entry.Others,
+                plannedAgent.Session,
+                micMute,
+                othersMute,
+                display,
+                micMonitor,
+                commandRunner,
+                loggerFactory.CreateLogger<AgentWorkspace>(),
+                loggerFactory.CreateLogger<LocalLane>());
+            workspace.InitializeDisplay();
+            if (plannedAgent.ThreadNote is { } note)
+            {
+                AnsiConsole.MarkupLine(
+                    $"[yellow]Agent '{Markup.Escape(entry.Name)}': {Markup.Escape(note)}[/]");
+                workspace.AppendLine($"⚠ {note}", Display.HistoryColor.Warn);
+            }
+            if (failure is not null)
+                workspace.Fail(failure);
+            workspaces.Add(workspace);
+        }
+
+        var runtimeEntries = planned.Select(agent => agent.Entry).ToList();
+        (AgentWorkspace Workspace, AgentRosterEntry Entry) CreateRuntimeWorkspace(
+            int number, string? backend, string directory)
+        {
+            var leaf = AgentRoster.DisplayNameFor(directory);
+            var names = runtimeEntries.Select(entry => entry.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var name = leaf;
+            for (var suffix = 2; names.Contains(name); suffix++)
+                name = $"{leaf}#{suffix}";
+
+            string? thread = null;
+            AgentService? agent = null;
+            if (backend is not null)
+            {
+                VerifyOnce(backend);
+                if (backend != "dummy")
+                    ClaudeCodeAgentService.EnsureSystemPrompt(directory);
+                // A runtime-created agent always starts a fresh session. The
+                // catalog only auto-claims existing sessions during startup;
+                // resolving here could accidentally claim another live agent's
+                // newly-created session before its id is in the startup claim set.
+                agent = catalog.Create(backend, directory, sessionId: null);
+            }
+            var entry = new AgentRosterEntry(
+                name,
+                directory,
+                backend,
+                cliArgs.Notes,
+                cliArgs.Meeting,
+                null,
+                thread);
+
+            var descriptor = new AgentDescriptor(name, number, name);
+            var workspace = new AgentWorkspace(
+                descriptor,
+                agent,
+                directory,
+                entry.Notes,
+                entry.Others,
+                thread,
+                new StreamMute(),
+                new StreamMute(),
+                display,
+                micMonitor,
+                commandRunner,
+                loggerFactory.CreateLogger<AgentWorkspace>(),
+                loggerFactory.CreateLogger<LocalLane>());
+            return (workspace, entry);
+        }
+
+        void PersistRuntimeRoster(IReadOnlyList<AgentRosterEntry> entries)
+        {
+            AgentRoster.Save(entries);
+            runtimeEntries.Clear();
+            runtimeEntries.AddRange(entries);
+        }
 
         using var cts = new CancellationTokenSource();
 
@@ -390,7 +592,22 @@ async Task<int> Run(LogFileWriter? logFile)
             return 0; // cancelled before the run began (Ctrl+C)
         }
 
-        var orchestrator = provider.GetRequiredService<Orchestrator>();
+        var orchestrator = new Orchestrator(
+            provider.GetRequiredService<AudioSourceFactory>(),
+            provider.GetRequiredService<LocalTranscriptionService>(),
+            cliArgs,
+            workspaces,
+            display,
+            micMonitor,
+            provider.GetRequiredService<ILogger<Orchestrator>>(),
+            runtimeEntries,
+            CreateRuntimeWorkspace,
+            PersistRuntimeRoster,
+            installedBackends: cliArgs.Notes
+                ? []
+                : AgentDetector.InstalledBackends(),
+            defaultBackend: globalBackend,
+            launchDirectory: targetDir);
 
         await orchestrator.RunAsync(cts.Token);
 
@@ -404,21 +621,26 @@ async Task<int> Run(LogFileWriter? logFile)
     }
 }
 
-LogFileWriter? logFile = null;
-if (cliArgs.Log)
-{
-    logFile = new LogFileWriter(SanchoPaths.LogFile);
-    var previousOut = Console.Out;
-    Console.SetOut(new TeeTextWriter(previousOut, logFile));
-    try
-    {
-        return await Run(logFile);
-    }
-    finally
-    {
-        Console.SetOut(previousOut);
-        logFile.Dispose();
-    }
-}
+return await Run();
 
-return await Run(null);
+/// <summary>One planned endpoint: validated roster data, display identity and restore state.</summary>
+internal sealed record PlannedAgent(
+    AgentRosterEntry Entry,
+    AgentDescriptor Descriptor,
+    bool MissingDirectory,
+    string? Session = null,
+    string? ThreadNote = null);
+
+/// <summary>Console logging in Sancho's raw display style.</summary>
+internal static class ConsoleLogging
+{
+    /// <summary>
+    /// Message-only console sink (no level, category, or timestamp prefix), so
+    /// ANSI escape codes in messages render as colour rather than literal text.
+    /// </summary>
+    internal static Serilog.Core.Logger CreateLogger() =>
+        new LoggerConfiguration()
+            .MinimumLevel.Information()
+            .WriteTo.Console(outputTemplate: "{Message:lj}{NewLine}{Exception}")
+            .CreateLogger();
+}

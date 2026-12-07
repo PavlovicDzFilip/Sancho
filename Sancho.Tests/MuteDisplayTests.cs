@@ -128,6 +128,35 @@ public class MuteDisplayTests
     }
 
     [Fact]
+    public void ControlCOnSelectedOnlyArmsSelected()
+    {
+        var descriptors = new[]
+        {
+            new AgentDescriptor("one", 1, "one"),
+            new AgentDescriptor("two", 2, "two"),
+        };
+        var display = new Display(descriptors, new StringWriter(), () => (80, 24), OutputMode.Plain, () => false);
+        var factory = new DelegatingLoggerFactory(NullLogger<Orchestrator>.Instance);
+        var workspaces = descriptors
+            .Select((descriptor, index) => OrchestratorTestSeams.CreateWorkspace(
+                CliArgs.Parse([]), null, display, new AudioLevelMonitor(), null, factory,
+                id: descriptor.Id, number: index + 1, displayName: descriptor.DisplayName))
+            .ToArray();
+        var orchestrator = OrchestratorTestSeams.CreateWithWorkspaces(
+            null!, null!, CliArgs.Parse([]), workspaces, display, new AudioLevelMonitor(),
+            NullLogger<Orchestrator>.Instance);
+        display.SelectAgent("two");
+        var clock = 0L;
+        orchestrator.Clock = () => clock;
+
+        Assert.True(orchestrator.HandleCommand(new InputCommand.InterruptOrQuit()));
+        Assert.Contains("Nothing to interrupt", OrchestratorTestSeams.History(display));
+
+        display.SelectAgent("one");
+        Assert.DoesNotContain("Nothing to interrupt", OrchestratorTestSeams.History(display));
+    }
+
+    [Fact]
     public void MutedStatusReplacesTheMicMeter()
     {
         var (orchestrator, display) = Create([]);
@@ -265,7 +294,7 @@ public class MuteDisplayTests
 
         Assert.Equal("🔇 Microphone muted — press F2 to unmute", display.Transcript.LastHint);
         Assert.Equal(
-            $"{Display.HistoryColor.Default.Ansi}   mic: 🔇 muted",
+            $"{Display.HistoryColor.Default.Ansi}   mic: 🔇 muted {Orchestrator.LevelMeter(0)}",
             display.Transcript.LastStatus);
     }
 
@@ -308,7 +337,7 @@ public class MuteDisplayTests
     }
 
     [Fact]
-    public void LoudMicSignalWhileMutedDoesNotWarnButResumesOnUnmute()
+    public void LoudMicSignalWhileMutedKeepsMeterAndWarnsForPhysicalClipping()
     {
         var monitorClock = 0L;
         var mic = new AudioLevelMonitor(() => monitorClock);
@@ -327,9 +356,9 @@ public class MuteDisplayTests
             System.Console.SetOut(output);
 
             orchestrator.HandleCommand(new InputCommand.ToggleMicMute());
-            Assert.DoesNotContain("full scale", output.ToString());
+            Assert.Contains("full scale", output.ToString());
             Assert.Contains("🔇 muted", display.Transcript.LastStatus);
-            Assert.DoesNotContain("mic: [", display.Transcript.LastStatus);
+            Assert.Contains("mic: 🔇 muted [", display.Transcript.LastStatus);
 
             orchestrator.HandleCommand(new InputCommand.ToggleMicMute());
         }

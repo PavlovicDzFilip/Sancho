@@ -27,7 +27,13 @@ internal sealed record WorkspaceState(
     ChatFoldCache? ChatFold = null,
     QueueFoldCache? QueueFold = null,
     string Draft = "",
-    bool InputAvailable = true);
+    bool InputAvailable = true,
+    IReadOnlyList<StyledLine>? Roster = null,
+    bool ShowRoster = false,
+    ScrollViewport? AgentsViewport = null,
+    ScrollViewport? HelpViewport = null,
+    AgentCreationDialog? CreationDialog = null,
+    SessionRenameDialog? RenameDialog = null);
 
 /// <summary>
 /// Composes the Spectre layout (help sidebar, chat, pinned status, queue),
@@ -89,13 +95,64 @@ internal static class WorkspaceView
         if (width < MinimumWidth || height < MinimumHeight)
             return TooSmallNotice(width, height);
 
+        if (state.CreationDialog is { } dialog)
+            return RenderCreationDialog(dialog, width, height, ansi);
+        if (state.RenameDialog is { } renameDialog)
+            return RenderRenameDialog(renameDialog, width, height, ansi);
+
         var sidebarWidth = width / 4;
         var rightWidth = width - sidebarWidth;
         var contentWidth = Math.Max(0, rightWidth - 2);
 
-        var helpRows = TextFold.FoldLines(state.Help, Math.Max(0, sidebarWidth - 2));
-        if (helpRows.Count + 2 > height)
-            return TooSmallNotice(width, height);
+        var sidebarInterior = Math.Max(0, sidebarWidth - 2);
+        var roster = state.Roster ?? [];
+        var showRoster = state.ShowRoster || roster.Count > 0;
+        IReadOnlyList<StyledLine> sidebarRows;
+        IRenderable sidebar;
+        if (!showRoster)
+        {
+            // No roster: today's full-height Help, with its fit gate.
+            var helpRows = TextFold.FoldLines(state.Help, sidebarInterior);
+            if (helpRows.Count + 2 > height)
+                return TooSmallNotice(width, height);
+            sidebarRows = helpRows.Select(line => new StyledLine(line)).ToArray();
+            sidebar = PanelFor(sidebarRows);
+        }
+        else
+        {
+            var agentsHeight = height - height / 3;
+            var helpHeight = height / 3;
+            var agentsContentRows = agentsHeight - 2;
+            var helpContentRows = helpHeight - 2;
+            if (agentsContentRows < 1 || helpContentRows < 1)
+                return TooSmallNotice(width, height);
+
+            var rosterRows = roster
+                .SelectMany(line => TextFold.FoldLine(line, sidebarInterior))
+                .ToList();
+            rosterRows.AddRange(TextFold.FoldLine(
+                new StyledLine("  + New Agent", DimAnsi),
+                sidebarInterior));
+            var helpRows = TextFold.FoldLines(state.Help, sidebarInterior)
+                .Select(line => new StyledLine(line)).ToArray();
+            var agentsViewport = state.AgentsViewport ?? new ScrollViewport();
+            var helpViewport = state.HelpViewport ?? new ScrollViewport();
+            agentsViewport.Sync(rosterRows.Count, agentsContentRows, appended: 0, trimmed: 0);
+            helpViewport.Sync(helpRows.Length, helpContentRows, appended: 0, trimmed: 0);
+            var selectedRow = rosterRows.FindIndex(row => row.Text.StartsWith("▸", StringComparison.Ordinal));
+            if (selectedRow >= 0)
+                agentsViewport.Reveal(selectedRow);
+            var visibleAgents = agentsViewport.Resolve(rosterRows, agentsContentRows, () => new StyledLine(""));
+            var visibleHelp = helpViewport.Resolve(helpRows, helpContentRows, () => new StyledLine(""));
+            var agentsPanel = PanelFor(visibleAgents);
+            agentsPanel.Header = new PanelHeader("Agents", Justify.Left);
+            var helpPanel = PanelFor(visibleHelp);
+            helpPanel.Header = new PanelHeader("Help", Justify.Left);
+
+            sidebar = new Layout("roster-sidebar").Size(sidebarWidth).SplitRows(
+                new Layout("agents").Size(agentsHeight).Update(agentsPanel),
+                new Layout("help").Size(helpHeight).Update(helpPanel));
+        }
 
         var queueFold = state.QueueFold is not null
             ? state.QueueFold.Refresh(
@@ -127,7 +184,6 @@ internal static class WorkspaceView
         var chatWindow = state.ChatViewport.Resolve(chatFold.Rows, chatContentRows, () => new StyledLine(""));
         var queueWindow = state.QueueViewport.Resolve(queueFold.Rows, queueContentRows, () => new StyledLine(""));
 
-        var sidebar = PanelFor(helpRows.Select(line => new StyledLine(line)));
         var chat = PanelFor(chatWindow);
         var status = StatusRowFor(state, rightWidth);
         var queue = PanelFor(queueWindow);
@@ -142,6 +198,195 @@ internal static class WorkspaceView
         var root = new Layout("root").SplitColumns(left, right);
 
         return RenderToRows(root, width, height, ansi);
+    }
+
+    private static IReadOnlyList<string> RenderCreationDialog(
+        AgentCreationDialog dialog, int width, int height, bool ansi)
+    {
+        var lines = new List<StyledLine>();
+        IRenderable? directoryTree = null;
+        var directoryChildRowCount = 0;
+        var directoryFixedRows = 0;
+        if (dialog.Stage == AgentCreationStage.Backend)
+        {
+            lines.Add(new StyledLine("Choose an installed backend"));
+            for (var index = 0; index < dialog.Backends.Count; index++)
+            {
+                var marker = dialog.SelectedIndex == index ? "▸ " : "  ";
+                lines.Add(new StyledLine(marker + dialog.Backends[index],
+                    dialog.SelectedIndex == index ? "\e[7m" : null));
+            }
+        }
+        else
+        {
+            lines.Add(new StyledLine(dialog.NotesMode ? "Mode: notes" : "Backend: " + dialog.SelectedBackend));
+            lines.Add(new StyledLine("Directory: " + dialog.CurrentDirectory));
+            var rootLabel = dialog.DirectoryRows[0].Available
+                ? "Use this directory"
+                : "Use this directory (already assigned)";
+            var root = new Tree(SelectedDirectoryLabel(rootLabel, dialog.SelectedIndex == 0));
+            var panelHeightLimit = Math.Max(0, height - 4);
+            var contentWidth = Math.Max(1, Math.Min(width - 8, 68));
+            var instructionRows = TextRowHeight(
+                "Up/Down move | Right enter | Left back | Enter select | Esc cancel", contentWidth);
+            var errorRows = dialog.Error is { Length: > 0 } directoryError
+                ? TextRowHeight(directoryError, contentWidth)
+                : 0;
+            directoryFixedRows = lines.Sum(line => TextRowHeight(line.Text, contentWidth))
+                + instructionRows + errorRows + 2;
+            var childRowBudget = Math.Max(0, panelHeightLimit - directoryFixedRows - 1);
+            var childCount = dialog.DirectoryRows.Count - 1;
+            var visibleChildren = VisibleDirectoryChildren(
+                dialog.DirectoryRows, dialog.SelectedIndex - 1, childRowBudget, contentWidth);
+            foreach (var childIndex in visibleChildren)
+            {
+                var index = childIndex + 1;
+                var row = dialog.DirectoryRows[index];
+                root.AddNode(SelectedDirectoryLabel(row.Label, dialog.SelectedIndex == index));
+                directoryChildRowCount += DirectoryRowHeight(row.Label, contentWidth);
+            }
+            directoryTree = root;
+        }
+
+        if (dialog.Error is { Length: > 0 } error)
+            lines.Add(new StyledLine(error, "\e[33m"));
+        lines.Add(new StyledLine(dialog.Stage == AgentCreationStage.Directory
+            ? "Up/Down move | Right enter | Left back | Enter select | Esc cancel"
+            : "↑/↓ move · Enter select · Esc cancel", DimAnsi));
+
+        var widest = lines.Max(line => line.Text.GetCellWidth());
+        if (dialog.Stage == AgentCreationStage.Directory)
+            widest = Math.Max(widest, dialog.DirectoryRows.Max(row => row.Label.GetCellWidth() + 5));
+        var panelWidth = Math.Min(width - 4, Math.Clamp(widest + 4, 42, 72));
+        Panel panel;
+        int panelHeight;
+        if (directoryTree is null)
+        {
+            panel = PanelFor(lines);
+            panelHeight = Math.Min(height - 4, Math.Max(8, lines.Count + 4));
+        }
+        else
+        {
+            var contentRows = new List<IRenderable>
+            {
+                new Markup(Markup.Escape(lines[0].Text)),
+                new Markup(Markup.Escape(lines[1].Text)),
+                directoryTree,
+            };
+            if (dialog.Error is { Length: > 0 } directoryError)
+                contentRows.Add(new Markup("[yellow]" + Markup.Escape(directoryError) + "[/]"));
+            contentRows.Add(new Markup("[dim]" + Markup.Escape(lines[^1].Text) + "[/]"));
+            panel = new Panel(new Rows(contentRows));
+            panelHeight = Math.Min(height - 4, Math.Max(8,
+                directoryFixedRows + 1 + directoryChildRowCount));
+        }
+        panel.Header = new PanelHeader(
+            dialog.Stage == AgentCreationStage.Backend ? "New Agent · Backend" : "New Agent · Directory",
+            Justify.Left);
+        panel.BorderStyle = new Style(Color.Cyan);
+        var panelRows = RenderToRows(panel, panelWidth, panelHeight, ansi);
+        var top = Math.Max(0, (height - panelRows.Count) / 2);
+        var left = Math.Max(0, (width - panelWidth) / 2);
+        var frame = Enumerable.Repeat(new string(' ', width), height).ToArray();
+        for (var index = 0; index < panelRows.Count && top + index < frame.Length; index++)
+        {
+            var row = panelRows[index];
+            var plain = StyledText.ToPlain(row);
+            var cells = plain.GetCellWidth();
+            if (cells > panelWidth)
+            {
+                var highlighted = row.Contains("\e[7m", StringComparison.Ordinal);
+                var folded = TextFold.FoldLine(new StyledLine(plain), panelWidth)[0].Text;
+                row = highlighted ? "\e[7m" + folded + "\e[0m" : folded;
+            }
+            frame[top + index] = new string(' ', left) + row;
+        }
+
+        return frame;
+    }
+
+    private static IReadOnlyList<string> RenderRenameDialog(
+        SessionRenameDialog dialog, int width, int height, bool ansi)
+    {
+        var lines = new List<StyledLine>
+        {
+            new("Rename the selected session"),
+            new("Current: " + dialog.CurrentName),
+            new("New name: " + dialog.Buffer),
+        };
+        if (dialog.Error is { Length: > 0 } error)
+            lines.Add(new StyledLine(error, "\e[33m"));
+        lines.Add(new StyledLine("Enter save | Esc cancel", DimAnsi));
+
+        var widest = lines.Max(line => line.Text.GetCellWidth());
+        var panelWidth = Math.Min(width - 4, Math.Clamp(widest + 4, 42, 72));
+        var panel = PanelFor(lines);
+        panel.Header = new PanelHeader("Rename Session", Justify.Left);
+        panel.BorderStyle = new Style(Color.Cyan);
+        var panelRows = RenderToRows(panel, panelWidth, Math.Min(height - 4, Math.Max(8, lines.Count + 4)), ansi);
+        var top = Math.Max(0, (height - panelRows.Count) / 2);
+        var left = Math.Max(0, (width - panelWidth) / 2);
+        var frame = Enumerable.Repeat(new string(' ', width), height).ToArray();
+        for (var index = 0; index < panelRows.Count && top + index < frame.Length; index++)
+            frame[top + index] = new string(' ', left) + panelRows[index];
+
+        return frame;
+    }
+
+    private static string SelectedDirectoryLabel(string label, bool selected)
+    {
+        var escaped = Markup.Escape((selected ? "▸ " : "  ") + label);
+        return selected ? "[reverse]" + escaped + "[/]" : escaped;
+    }
+
+    private static int DirectoryRowHeight(string label, int contentWidth)
+        => Math.Max(1, (label.GetCellWidth() + 5 + contentWidth - 1) / contentWidth);
+
+    private static int TextRowHeight(string text, int contentWidth)
+        => Math.Max(1, (text.GetCellWidth() + contentWidth - 1) / contentWidth);
+
+    private static IReadOnlyList<int> VisibleDirectoryChildren(
+        IReadOnlyList<AgentCreationDirectoryRow> rows,
+        int selectedChildIndex,
+        int rowBudget,
+        int contentWidth)
+    {
+        var childCount = rows.Count - 1;
+        if (childCount <= 0 || rowBudget <= 0)
+            return [];
+
+        var selected = Math.Clamp(selectedChildIndex, 0, childCount - 1);
+        var start = selected;
+        var end = selected + 1;
+        var usedRows = DirectoryRowHeight(rows[selected + 1].Label, contentWidth);
+        while (usedRows <= rowBudget)
+        {
+            var added = false;
+            if (end < childCount)
+            {
+                var nextRows = DirectoryRowHeight(rows[end + 1].Label, contentWidth);
+                if (usedRows + nextRows <= rowBudget)
+                {
+                    usedRows += nextRows;
+                    end++;
+                    added = true;
+                }
+            }
+            if (start > 0)
+            {
+                var previousRows = DirectoryRowHeight(rows[start].Label, contentWidth);
+                if (usedRows + previousRows <= rowBudget)
+                {
+                    usedRows += previousRows;
+                    start--;
+                    added = true;
+                }
+            }
+            if (!added)
+                break;
+        }
+
+        return Enumerable.Range(start, end - start).ToArray();
     }
 
     /// <summary>

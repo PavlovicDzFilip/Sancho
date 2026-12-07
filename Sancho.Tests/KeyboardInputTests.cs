@@ -155,12 +155,11 @@ public class KeyboardInputTests
     }
 
     [Fact]
-    public async Task IgnoredKeysAreNotDispatched()
+    public async Task TabAndOtherUnboundKeysAreNotDispatched()
     {
         var script = new Script(
             keys:
             [
-                new ConsoleKeyInfo('\0', ConsoleKey.LeftArrow, false, false, false),
                 new ConsoleKeyInfo('\t', ConsoleKey.Tab, false, false, false),
             ],
             ticks: []);

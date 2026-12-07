@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Logging.Abstractions;
 using Sancho.Console;
@@ -31,18 +30,21 @@ public class CandidateDroppedDisplayTests
             new TranscriptionEvent.CandidateDropped(true));
 
         Assert.Equal(IdleHint, display.Transcript.LastHint);
-        var queue = (AgentInputQueue)typeof(Orchestrator)
-            .GetField("_inputQueue", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(orchestrator)!;
-        Assert.Empty(queue.Snapshot());
+        Assert.Empty(orchestrator.InputQueue.Snapshot());
     }
+
+    [Fact]
+    public void TranscriptionEventCasesAreExactlyTheHandledSet()
+        => ClosedUnionAssertions.AssertCases<TranscriptionEvent>(
+            "CandidateDropped", "Completed", "Connected", "Decoding",
+            "Delta", "Failed", "Reconnecting", "SpeechDetected");
 
     [Fact]
     public async Task NotesMode_DroppedCandidate_WritesNoNotesLine()
     {
         var path = Path.Combine(Path.GetTempPath(), "sancho-notes-" + Guid.NewGuid() + ".md");
         var display = new Display();
-        var orchestrator = CreateOrchestrator(display, agentService: null);
+        var orchestrator = CreateOrchestrator(display, agentService: null, notes: true);
         var writer = new StreamWriter(path, append: false) { AutoFlush = true };
         try
         {
@@ -68,10 +70,11 @@ public class CandidateDroppedDisplayTests
         }
     }
 
-    private static Orchestrator CreateOrchestrator(Display display, AgentService? agentService) => OrchestratorTestSeams.Create(
+    private static Orchestrator CreateOrchestrator(
+        Display display, AgentService? agentService, bool notes = false) => OrchestratorTestSeams.Create(
         audioSourceFactory: null!,
         transcriptionService: null!,
-        cliArgs: CliArgs.Parse([]),
+        cliArgs: CliArgs.Parse(notes ? ["--notes"] : []),
         agentService: agentService,
         display: display,
         micMonitor: new AudioLevelMonitor(),
@@ -79,10 +82,8 @@ public class CandidateDroppedDisplayTests
 
     private static async Task DriveAsync(Orchestrator orchestrator, params TranscriptionEvent[] events)
     {
-        var method = typeof(Orchestrator).GetMethod(
-            "ConsumeTranscriptionEvents", BindingFlags.Instance | BindingFlags.NonPublic)!;
         using var lifetime = new CancellationTokenSource();
-        await (Task)method.Invoke(orchestrator, [Scripted(events), lifetime, lifetime.Token])!;
+        await orchestrator.ConsumeTranscriptionEvents(Scripted(events), lifetime, lifetime.Token);
     }
 
     private static async IAsyncEnumerable<TranscriptionEvent> Scripted(

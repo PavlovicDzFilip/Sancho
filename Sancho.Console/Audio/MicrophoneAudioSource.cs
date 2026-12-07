@@ -15,16 +15,16 @@ public sealed class MicrophoneAudioSource : IAudioSource, IDisposable
     private readonly string _deviceName;
     private const int SampleRate = 24000;
     private readonly ILogger<MicrophoneAudioSource> _logger;
-    private readonly Display _display;
+    private readonly IAudioStatusSink _status;
     private WaveInEvent? _waveIn;
 
     public MicrophoneAudioSource(int deviceNumber, string deviceName,
-        ILogger<MicrophoneAudioSource> logger, Display display)
+        ILogger<MicrophoneAudioSource> logger, IAudioStatusSink status)
     {
         _deviceNumber = deviceNumber;
         _deviceName = deviceName;
         _logger = logger;
-        _display = display;
+        _status = status;
     }
 
     /// <inheritdoc />
@@ -45,7 +45,7 @@ public sealed class MicrophoneAudioSource : IAudioSource, IDisposable
         _logger.LogDebug("Starting capture: {SampleRate} Hz, {Bits}-bit, {Channels} ch, buffer {BufferMs} ms",
             format.SampleRate, format.BitsPerSample, format.Channels, _waveIn.BufferMilliseconds);
 
-        _display.History.AppendLine($"🎤 Using device [{_deviceNumber}]: {_deviceName}", Display.HistoryColor.Default);
+        _status.Write($"🎤 Using device [{_deviceNumber}]: {_deviceName}");
 
         // NAudio fires DataAvailable on a background thread. The buffer
         // is reused between callbacks, so we copy before writing.

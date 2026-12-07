@@ -12,14 +12,16 @@ namespace Sancho.Console.Audio;
 /// </summary>
 public class AudioSourceFactory(
     ILoggerFactory loggerFactory,
-    Display display)
+    IAudioStatusSink status)
 {
     /// <summary>
     /// Creates the microphone source for this platform, wrapped in the mute
     /// decorator so every captured chunk is gated before it is published.
     /// </summary>
-    public virtual IAudioSource Create(StreamMute mute)
-        => new MutedAudioSource(CreatePlatformSource(), mute);
+    public virtual IAudioSource Create()
+        => CreatePlatformSource();
+
+    internal virtual IAudioSource CreateCapture() => Create();
 
     private IAudioSource CreatePlatformSource()
     {
@@ -38,21 +40,23 @@ public class AudioSourceFactory(
     /// meeting participants), using WASAPI on Windows or the default output's
     /// PulseAudio/PipeWire monitor on Linux, wrapped in that stream's mute.
     /// </summary>
-    public virtual IAudioSource CreateLoopback(StreamMute mute)
-        => new MutedAudioSource(CreatePlatformLoopback(), mute);
+    public virtual IAudioSource CreateLoopback()
+        => CreatePlatformLoopback();
+
+    internal virtual IAudioSource CreateLoopbackCapture() => CreateLoopback();
 
     private IAudioSource CreatePlatformLoopback()
     {
         if (OperatingSystem.IsWindows())
             return new LoopbackAudioSource(
-                loggerFactory.CreateLogger<LoopbackAudioSource>(), display);
+                loggerFactory.CreateLogger<LoopbackAudioSource>(), status);
 
         if (OperatingSystem.IsLinux())
         {
             var monitor = LinuxLoopbackDevices.ResolveDefaultSinkMonitor();
             return new FfmpegAudioSource($"🔊 System output: {monitor}",
                 ["-f", "pulse", "-i", monitor], fallbackInputArgs: null,
-                loggerFactory.CreateLogger<FfmpegAudioSource>(), display);
+                loggerFactory.CreateLogger<FfmpegAudioSource>(), status);
         }
 
         throw new PlatformNotSupportedException(
@@ -92,7 +96,7 @@ public class AudioSourceFactory(
 
         return new MicrophoneAudioSource(selected, deviceName,
             loggerFactory.CreateLogger<MicrophoneAudioSource>(),
-            display);
+            status);
     }
 
     private IAudioSource CreateMacOsSource()
@@ -104,7 +108,7 @@ public class AudioSourceFactory(
             ["-f", "avfoundation", "-i", $":{device.Index}"],
             fallbackInputArgs: null,
             loggerFactory.CreateLogger<FfmpegAudioSource>(),
-            display);
+            status);
     }
 
     private IAudioSource CreateLinuxSource()
@@ -120,7 +124,7 @@ public class AudioSourceFactory(
         return new FfmpegAudioSource(
             $"🎤 {choice.Description}", choice.InputArguments, choice.FallbackArguments,
             loggerFactory.CreateLogger<FfmpegAudioSource>(),
-            display);
+            status);
     }
 
     private static FfmpegDevices.Device PickDevice(IReadOnlyList<FfmpegDevices.Device> devices)

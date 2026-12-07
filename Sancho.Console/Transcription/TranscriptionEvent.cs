@@ -4,6 +4,11 @@ namespace Sancho.Console.Transcription;
 /// Events yielded by <see cref="ITranscriptionService"/>:
 /// transcription output and connection status.
 /// </summary>
+internal interface IAgentTranscriptionEvent
+{
+    string? AgentId { get; }
+}
+
 public abstract record TranscriptionEvent
 {
     /// <summary>A partial transcription delta — display inline as the user speaks.</summary>
@@ -13,7 +18,7 @@ public abstract record TranscriptionEvent
     /// A finalized utterance — the sentence to forward to Claude. In meeting
     /// mode, <see cref="FromMic"/> tags which stream it came from.
     /// </summary>
-    public sealed record Completed(string Transcript, bool FromMic = false) : TranscriptionEvent;
+    public sealed record Completed(string Transcript, bool FromMic = false, string? AgentId = null) : TranscriptionEvent, IAgentTranscriptionEvent;
 
     /// <summary>
     /// Speech detected via silero VAD — drives the "hearing…" hint while that
@@ -21,7 +26,7 @@ public abstract record TranscriptionEvent
     /// microphone stream (<c>Me</c>), <c>false</c> for the system output
     /// (<c>Others</c>).
     /// </summary>
-    public sealed record SpeechDetected(bool FromMic) : TranscriptionEvent;
+    public sealed record SpeechDetected(bool FromMic, string? AgentId = null) : TranscriptionEvent, IAgentTranscriptionEvent;
 
     /// <summary>
     /// An utterance ended and its whisper decode has started — drives the
@@ -30,7 +35,7 @@ public abstract record TranscriptionEvent
     /// <c>true</c> for the microphone stream (<c>Me</c>), <c>false</c> for the
     /// system output (<c>Others</c>).
     /// </summary>
-    public sealed record Decoding(bool FromMic) : TranscriptionEvent;
+    public sealed record Decoding(bool FromMic, string? AgentId = null) : TranscriptionEvent, IAgentTranscriptionEvent;
 
     /// <summary>
     /// A decoded candidate was rejected (non-speech audio, empty, or
@@ -39,7 +44,7 @@ public abstract record TranscriptionEvent
     /// <see cref="FromMic"/> is <c>true</c> for the microphone stream
     /// (<c>Me</c>), <c>false</c> for the system output (<c>Others</c>).
     /// </summary>
-    public sealed record CandidateDropped(bool FromMic) : TranscriptionEvent;
+    public sealed record CandidateDropped(bool FromMic, string? AgentId = null) : TranscriptionEvent, IAgentTranscriptionEvent;
 
     /// <summary>The connection is up — transcription is live.</summary>
     public sealed record Connected : TranscriptionEvent;

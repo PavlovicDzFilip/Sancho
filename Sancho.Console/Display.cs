@@ -11,10 +11,10 @@ internal enum OutputMode
 }
 
 /// <summary>
-/// The run's display facade: it holds workspace state and one output mode,
-/// owns the alternate-screen lifecycle and the per-row diff writer, and is the
-/// only display type the orchestrator and capture adapters name. Panel geometry
-/// belongs to <see cref="WorkspaceView"/>.
+/// The run's display facade: it owns the panes, selection, the output
+/// mode, the alternate-screen lifecycle and the per-row diff writer. The
+/// orchestrator pushes per-agent state here; this type never calls back into
+/// orchestration. Panel geometry belongs to <see cref="WorkspaceView"/>.
 /// </summary>
 public sealed class Display : IDisposable
 {
@@ -27,30 +27,35 @@ public sealed class Display : IDisposable
     private const string ClearScreen = "\e[2J";
     private const string Home = "\e[H";
 
+    private static readonly AgentDescriptor ImplicitAgent = new("agent", 1, "agent");
+
     private readonly object _renderLock = new();
     private readonly TextWriter _output;
     private readonly Func<(int Width, int Height)> _size;
     private readonly Func<bool> _ansiSupported;
     private readonly PlainOutput _plain;
-    private readonly ScrollViewport _chatViewport = new();
-    private readonly ScrollViewport _queueViewport = new();
-    private readonly ChatFoldCache _chatFold = new();
-    private readonly QueueFoldCache _queueFold = new();
+    private readonly List<AgentPane> _panes = [];
+    private readonly List<StyledLine> _emptyChat = [];
+    private readonly Dictionary<string, AgentPane> _panesById = new(StringComparer.Ordinal);
+    private readonly bool _showRoster;
 
     private OutputMode _mode;
     private IReadOnlyList<string> _help = [];
+    private AgentPane _selectedPane = null!;
+    private int _selectedRowIndex;
     private bool _started;
     private bool _alternateScreen;
     private bool _cursorHidden;
     private bool _disposed;
+    private readonly ScrollViewport _agentsViewport = new();
+    private readonly ScrollViewport _helpViewport = new();
+    private readonly ScrollViewport _emptyChatViewport = new();
+    private readonly ScrollViewport _emptyQueueViewport = new();
     private int _lastWidth = -1;
     private int _lastHeight = -1;
     private string[]? _lastFrame;
-    private IReadOnlyList<StyledLine>? _lastRenderedChat;
-    private int _chatAppended;
-    private int _chatTrimmed;
-    private int _queueAppended;
-    private int _queueTrimmed;
+    private AgentCreationDialog? _creationDialog;
+    private SessionRenameDialog? _renameDialog;
 
     // ── Value objects ─────────────────────────────────────────────
 
@@ -76,6 +81,7 @@ public sealed class Display : IDisposable
     public readonly record struct TranscriptLine(string Text, HistoryColor? Color = null);
 
     public Display() : this(
+        [ImplicitAgent],
         new ResolvingTextWriter(() => System.Console.Out),
         ProductionSize,
         System.Console.IsOutputRedirected ? OutputMode.Plain : OutputMode.Interactive)
@@ -87,47 +93,256 @@ public sealed class Display : IDisposable
         Func<(int Width, int Height)> size,
         OutputMode mode,
         Func<bool>? ansiSupported = null)
+        : this([ImplicitAgent], output, size, mode, ansiSupported)
+    {
+    }
+
+    /// <summary>
+    /// The descriptor overload used by Program to build the panes.
+    /// <paramref name="showRoster"/> renders their rows in the left panel.
+    /// </summary>
+    internal Display(IReadOnlyList<AgentDescriptor> agents, bool showRoster = false) : this(
+        agents,
+        new ResolvingTextWriter(() => System.Console.Out),
+        ProductionSize,
+        System.Console.IsOutputRedirected ? OutputMode.Plain : OutputMode.Interactive,
+        showRoster: showRoster)
+    {
+    }
+
+    internal Display(
+        IReadOnlyList<AgentDescriptor> agents,
+        TextWriter output,
+        Func<(int Width, int Height)> size,
+        OutputMode mode,
+        Func<bool>? ansiSupported = null,
+        bool showRoster = false)
     {
         _output = output;
         _size = size;
         _mode = mode;
+        _showRoster = showRoster;
         _ansiSupported = ansiSupported ?? WorkspaceView.IsTerminalAnsiCapable;
         _plain = new PlainOutput(output);
-        History = new HistoryPanel(this);
-        Transcript = new TranscriptPanel(this);
-        InputRow = new InputPanel(this);
+
+        foreach (var descriptor in agents)
+        {
+            if (_panesById.ContainsKey(descriptor.Id))
+                throw new ArgumentException($"Duplicate agent id '{descriptor.Id}'.", nameof(agents));
+
+            var pane = new AgentPane(this, descriptor);
+            _panes.Add(pane);
+            _panesById.Add(pane.Id, pane);
+        }
+
+        _selectedPane = _panes.FirstOrDefault()!;
     }
 
-    public HistoryPanel History { get; }
-    public TranscriptPanel Transcript { get; }
+    public HistoryPanel History => SelectedPane.History;
+    public TranscriptPanel Transcript => SelectedPane.Transcript;
 
     /// <summary>
-    /// The single draft and its availability. Named <c>InputRow</c> rather than
-    /// <c>Input</c> so it does not shadow the <c>Sancho.Console.Input</c>
-    /// namespace the facade already imports.
+    /// The selected pane's single draft and its availability. Named
+    /// <c>InputRow</c> rather than <c>Input</c> so it does not shadow the
+    /// <c>Sancho.Console.Input</c> namespace the facade already imports.
     /// </summary>
-    public InputPanel InputRow { get; }
+    public InputPanel InputRow => SelectedPane.InputRow;
 
     /// <summary>True when the run writes the plain line stream instead of the workspace.</summary>
     internal bool IsPlain => _mode == OutputMode.Plain;
 
+    /// <summary>True when a roster exists and the Agents panel is visible.</summary>
+    internal bool ShowRoster => _showRoster;
+
+    internal bool HasAgents => _panes.Count > 0;
+
+    internal bool CanAddAgent(string id)
+    {
+        lock (_renderLock)
+            return !_panesById.ContainsKey(id);
+    }
+
+    internal bool IsNewAgentSelected => _showRoster && _selectedRowIndex == _panes.Count;
+
+    internal AgentCreationDialog? CreationDialog => _creationDialog;
+
+    internal SessionRenameDialog? RenameDialog => _renameDialog;
+
+    internal void SetCreationDialog(AgentCreationDialog? dialog)
+    {
+        lock (_renderLock)
+        {
+            _creationDialog = dialog;
+            RepaintLocked();
+        }
+    }
+
+    internal void SetRenameDialog(SessionRenameDialog? dialog)
+    {
+        lock (_renderLock)
+        {
+            _renameDialog = dialog;
+            RepaintLocked();
+        }
+    }
+
+    internal void RenameAgent(string agentId, string displayName)
+    {
+        lock (_renderLock)
+        {
+            PaneFor(agentId).Rename(displayName);
+            RepaintLocked();
+        }
+    }
+
     /// <summary>The last rendered frame (test seam; empty before the first frame).</summary>
     internal IReadOnlyList<string> LastFrame => _lastFrame ?? [];
 
-    /// <summary>The chat pane's scroll state (test seam).</summary>
-    internal ScrollViewport ChatViewport => _chatViewport;
+    /// <summary>The selected pane's chat scroll state (test seam).</summary>
+    internal ScrollViewport ChatViewport => SelectedPane.ChatViewport;
 
-    /// <summary>The queue pane's scroll state (test seam).</summary>
-    internal ScrollViewport QueueViewport => _queueViewport;
+    /// <summary>The selected pane's queue scroll state (test seam).</summary>
+    internal ScrollViewport QueueViewport => SelectedPane.QueueViewport;
 
-    /// <summary>Raw chat lines folded so far (test seam; zero on a scroll repaint).</summary>
-    internal int ChatLinesFolded => _chatFold.LinesFolded;
+    /// <summary>Raw chat lines folded so far in the selected pane (test seam).</summary>
+    internal int ChatLinesFolded => SelectedPane.ChatFold.LinesFolded;
 
     /// <summary>The chat list handed to the last render (test seam; the retained list itself).</summary>
-    internal IReadOnlyList<StyledLine> LastRenderedChat => _lastRenderedChat ?? [];
+    internal IReadOnlyList<StyledLine> LastRenderedChat => SelectedPane.LastRenderedChat ?? [];
+
+    /// <summary>The ordered pane ids (test seam and future roster surface).</summary>
+    internal IReadOnlyList<string> AgentIds => _panes.Select(pane => pane.Id).ToArray();
+
+    /// <summary>
+    /// The one selected pane's id; the orchestrator targets this agent. Takes
+    /// the render lock so P1's quit-arm path can read it without inverting the
+    /// documented lock order.
+    /// </summary>
+    internal string SelectedAgentId
+    {
+        get
+        {
+            lock (_renderLock)
+                return _selectedPane?.Id ?? "";
+        }
+    }
 
     internal static string FormatLine(string text, HistoryColor color)
         => $"{color.Ansi}{text}{HistoryColor.Default.Ansi}";
+
+    // ── Push API (orchestration → display) ───────────────────────
+
+    internal void AppendLine(string agentId, string text, HistoryColor? color = null)
+        => PaneFor(agentId).History.AppendLine(text, color);
+
+    internal void AppendToolCall(string agentId, ToolCallSummary summary)
+        => PaneFor(agentId).History.AppendToolCall(summary);
+
+    internal void SetTranscript(
+        string agentId,
+        IReadOnlyList<TranscriptLine> queued,
+        string? currentDelta,
+        string? hint,
+        HistoryColor? hintColor)
+        => PaneFor(agentId).Transcript.Set(queued, currentDelta, hint, hintColor);
+
+    internal void ClearTranscript(string agentId)
+        => PaneFor(agentId).Transcript.Clear();
+
+    internal void SetStatus(string agentId, string text, string plainText, HistoryColor color)
+        => PaneFor(agentId).Transcript.SetStatus(text, plainText, color);
+
+    internal void SetInputAvailable(string agentId, bool available)
+        => PaneFor(agentId).InputRow.SetAvailable(available);
+
+    internal void SetAgentRow(string agentId, AgentRowState state)
+    {
+        var pane = PaneFor(agentId);
+        lock (_renderLock)
+        {
+            if (pane.RowState == state)
+                return;
+
+            pane.RowState = state;
+            if (_showRoster)
+                RepaintLocked();
+        }
+    }
+
+    /// <summary>The one selection mutation; the next frame reads the selected pane.</summary>
+    internal void SelectAgent(string id)
+    {
+        lock (_renderLock)
+        {
+            _selectedPane = PaneFor(id);
+            _selectedRowIndex = _panes.IndexOf(_selectedPane);
+            RepaintLocked();
+        }
+    }
+
+    internal void AddAgent(AgentDescriptor descriptor)
+    {
+        lock (_renderLock)
+        {
+            if (_panesById.ContainsKey(descriptor.Id))
+                throw new ArgumentException($"Duplicate agent id '{descriptor.Id}'.", nameof(descriptor));
+
+            var pane = new AgentPane(this, descriptor);
+            _panes.Add(pane);
+            _panesById.Add(pane.Id, pane);
+            _selectedPane = pane;
+            _selectedRowIndex = _panes.Count - 1;
+            if (_started)
+                RepaintLocked();
+        }
+    }
+
+    internal void RemoveAgent(string id, string fallbackSelectedId)
+    {
+        lock (_renderLock)
+        {
+            if (!_panesById.Remove(id, out var pane))
+                return;
+
+            _panes.Remove(pane);
+            if (ReferenceEquals(_selectedPane, pane))
+            {
+                _selectedPane = _panesById.GetValueOrDefault(fallbackSelectedId)
+                    ?? _panes.FirstOrDefault()!;
+            }
+
+            _selectedRowIndex = _selectedPane is null
+                ? _panes.Count
+                : _panes.IndexOf(_selectedPane);
+            if (_started)
+                RepaintLocked();
+        }
+    }
+
+    internal void AppendEmptyLine(string text, HistoryColor? color = null)
+    {
+        lock (_renderLock)
+        {
+            _emptyChat.Add(new StyledLine(text, color?.Ansi));
+            RepaintLocked();
+        }
+    }
+
+    /// <summary>Selects the next agent in roster order, wrapping at the end.</summary>
+    internal void SelectNextAgent()
+    {
+        lock (_renderLock)
+        {
+            if (_panes.Count < 2)
+                return;
+
+            var current = _panes.IndexOf(_selectedPane);
+            var next = current < 0 || current == _panes.Count - 1 ? 0 : current + 1;
+            _selectedPane = _panes[next];
+            _selectedRowIndex = next;
+            RepaintLocked();
+        }
+    }
 
     // ── Lifecycle ────────────────────────────────────────────────
 
@@ -204,18 +419,20 @@ public sealed class Display : IDisposable
 
     // ── Scrolling ────────────────────────────────────────────────
 
-    /// <summary>Moves the target pane's view, then repaints; mute and turn state are untouched.</summary>
+    /// <summary>Moves the selected pane's view, then repaints; mute and turn state are untouched.</summary>
     internal void Scroll(ScrollTarget target, ScrollUnit unit, ScrollDirection direction)
     {
         lock (_renderLock)
         {
+            var pane = SelectedPane;
+
             // CS8524 only guards unnamed enum values; every named case stays
             // exhaustive and CS8509 remains an error.
 #pragma warning disable CS8524
             var viewport = target switch
             {
-                ScrollTarget.Chat => _chatViewport,
-                ScrollTarget.Queue => _queueViewport,
+                ScrollTarget.Chat => pane.ChatViewport,
+                ScrollTarget.Queue => pane.QueueViewport,
             };
             Action scroll = unit switch
             {
@@ -229,6 +446,15 @@ public sealed class Display : IDisposable
     }
 
     // ── Rendering ────────────────────────────────────────────────
+
+    private AgentPane SelectedPane => _selectedPane;
+
+    private AgentPane PaneFor(string agentId)
+        => _panesById.TryGetValue(agentId, out var pane)
+            ? pane
+            : throw new ArgumentOutOfRangeException(nameof(agentId), agentId, "Unknown agent id.");
+
+    private bool IsSelected(AgentPane pane) => ReferenceEquals(_selectedPane, pane);
 
     private void RepaintLocked()
     {
@@ -250,19 +476,21 @@ public sealed class Display : IDisposable
                 WriteRaw(Home);
             }
 
-            var state = BuildStateLocked();
+            var pane = _selectedPane;
+            var state = pane is null ? BuildEmptyStateLocked() : BuildStateLocked(pane);
             var rows = WorkspaceView.Render(state, width, height, ansi: true, out var cachesRefreshed);
-            if (cachesRefreshed)
+            if (pane is not null && cachesRefreshed)
             {
-                _chatAppended = 0;
-                _chatTrimmed = 0;
-                _queueAppended = 0;
-                _queueTrimmed = 0;
+                pane.ChatAppended = 0;
+                pane.ChatTrimmed = 0;
+                pane.QueueAppended = 0;
+                pane.QueueTrimmed = 0;
             }
 
             DiffWrite(rows);
             _lastFrame = rows.ToArray();
-            _lastRenderedChat = state.Chat;
+            if (pane is not null)
+                pane.LastRenderedChat = state.Chat;
         }
         catch (Exception ex) when (IsTerminalIo(ex))
         {
@@ -286,33 +514,74 @@ public sealed class Display : IDisposable
         }
     }
 
-    private WorkspaceState BuildStateLocked()
+    private WorkspaceState BuildStateLocked(AgentPane pane)
         => new(
-            History.Lines,
-            Transcript.QueueSnapshot(),
-            Transcript.CurrentDelta,
-            Transcript.HintText,
-            Transcript.HintAnsi,
-            Transcript.StatusText,
-            Transcript.StatusAnsi,
+            pane.History.Lines,
+            pane.Transcript.QueueSnapshot(),
+            pane.Transcript.CurrentDelta,
+            pane.Transcript.HintText,
+            pane.Transcript.HintAnsi,
+            pane.Transcript.StatusText,
+            pane.Transcript.StatusAnsi,
             _help,
-            _chatViewport,
-            _queueViewport,
-            _chatAppended,
-            _chatTrimmed,
-            _queueAppended,
-            _queueTrimmed,
-            _chatFold,
-            _queueFold,
-            InputRow.Draft,
-            InputRow.Available);
+            pane.ChatViewport,
+            pane.QueueViewport,
+            pane.ChatAppended,
+            pane.ChatTrimmed,
+            pane.QueueAppended,
+            pane.QueueTrimmed,
+            pane.ChatFold,
+            pane.QueueFold,
+            pane.InputRow.Draft,
+            pane.InputRow.Available,
+            Roster: BuildRosterLinesLocked(),
+            ShowRoster: _showRoster,
+            AgentsViewport: _agentsViewport,
+            HelpViewport: _helpViewport,
+            CreationDialog: _creationDialog,
+            RenameDialog: _renameDialog);
+
+    private WorkspaceState BuildEmptyStateLocked()
+        => new(
+            _emptyChat, [], null, null, null, null, null, _help,
+            _emptyChatViewport,
+            _emptyQueueViewport,
+            Roster: BuildRosterLinesLocked(),
+            ShowRoster: _showRoster,
+            AgentsViewport: _agentsViewport,
+            HelpViewport: _helpViewport,
+            CreationDialog: _creationDialog,
+            RenameDialog: _renameDialog);
+
+    /// <summary>Builds one audio-state roster row for each agent pane.</summary>
+    private IReadOnlyList<StyledLine> BuildRosterLinesLocked()
+    {
+        if (!_showRoster)
+            return [];
+
+        return _panes.Select((pane, index) =>
+        {
+            var marker = _selectedRowIndex == index ? "▸" : " ";
+            var mic = pane.RowState.MicMuted ? "🔇" : "🎤";
+#pragma warning disable CS8524
+            var others = pane.RowState.Others switch
+            {
+                OthersSubscription.NotSubscribed => "",
+                OthersSubscription.Live => " 🔊",
+                OthersSubscription.Muted => " 🔇",
+            };
+#pragma warning restore CS8524
+            return new StyledLine($"{marker}{pane.DisplayName} {mic}{others}");
+        }).ToArray();
+    }
 
     private void DegradeBeforeFrames()
     {
         _mode = OutputMode.Plain;
         _plain.Help(_help);
-        foreach (var line in History.Snapshot())
-            _plain.Line(line.Text);
+        foreach (var pane in _panes)
+            foreach (var line in pane.History.Snapshot())
+                _plain.Line(line.Text);
     }
 
     private void TryRestoreScreen()
@@ -366,17 +635,17 @@ public sealed class Display : IDisposable
         private const string ToolCallLabel = "🔧 Tool Call";
 
         private readonly Display _display;
-        private readonly List<StyledLine> _lines = [];
+        private readonly AgentPane _pane;
 
-        internal HistoryPanel(Display display) => _display = display;
+        internal HistoryPanel(Display display, AgentPane pane) => (_display, _pane) = (display, pane);
 
         /// <summary>The retained raw chat lines themselves, no copy (render input).</summary>
-        internal IReadOnlyList<StyledLine> Lines => _lines;
+        internal IReadOnlyList<StyledLine> Lines => _pane.ChatLines;
 
         internal IReadOnlyList<StyledLine> Snapshot()
         {
             lock (_display._renderLock)
-                return _lines.ToArray();
+                return _pane.ChatLines.ToArray();
         }
 
         /// <summary>Append one complete line to the chat pane.</summary>
@@ -413,18 +682,22 @@ public sealed class Display : IDisposable
         {
             lock (_display._renderLock)
             {
-                _lines.Add(styled);
-                _display._chatAppended++;
-                while (_lines.Count > ChatCapacity)
+                _pane.ChatLines.Add(styled);
+                _pane.ChatAppended++;
+                while (_pane.ChatLines.Count > ChatCapacity)
                 {
-                    _lines.RemoveAt(0);
-                    _display._chatTrimmed++;
-                    _display._chatFold.NoteTrimmed();
+                    _pane.ChatLines.RemoveAt(0);
+                    _pane.ChatTrimmed++;
+                    _pane.ChatFold.NoteTrimmed();
                 }
 
                 if (_display.IsPlain)
-                    _display._plain.Line(styled.Text);
-                else
+                    _display._plain.Line(
+                        _pane.Id,
+                        _pane.DisplayName,
+                        styled.Text,
+                        labelAgents: _display._showRoster && _display._panes.Count > 1);
+                else if (_display.IsSelected(_pane))
                     _display.RepaintLocked();
             }
         }
@@ -434,28 +707,23 @@ public sealed class Display : IDisposable
     public sealed class TranscriptPanel
     {
         private readonly Display _display;
-        private IReadOnlyList<StyledLine> _queueSnapshot = [];
-        private string? _currentDelta;
-        private string? _hintText;
-        private HistoryColor? _hintColor;
-        private string? _statusText;
-        private HistoryColor? _statusColor;
+        private readonly AgentPane _pane;
 
-        internal TranscriptPanel(Display display) => _display = display;
+        internal TranscriptPanel(Display display, AgentPane pane) => (_display, _pane) = (display, pane);
 
         /// <summary>The hint last passed to <see cref="Set"/> (test seam; no rendering side effects).</summary>
-        internal string? LastHint => _hintText;
+        internal string? LastHint => _pane.HintText;
 
         /// <summary>The full status text last passed to <see cref="SetStatus"/> (test seam).</summary>
-        internal string? LastStatus => _statusText;
+        internal string? LastStatus => _pane.StatusText;
 
-        internal string? CurrentDelta => _currentDelta;
-        internal string? HintText => _hintText;
-        internal string? HintAnsi => _hintColor?.Ansi;
-        internal string? StatusText => _statusText;
-        internal string? StatusAnsi => _statusColor?.Ansi;
+        internal string? CurrentDelta => _pane.CurrentDelta;
+        internal string? HintText => _pane.HintText;
+        internal string? HintAnsi => _pane.HintColor?.Ansi;
+        internal string? StatusText => _pane.StatusText;
+        internal string? StatusAnsi => _pane.StatusColor?.Ansi;
 
-        internal IReadOnlyList<StyledLine> QueueSnapshot() => _queueSnapshot;
+        internal IReadOnlyList<StyledLine> QueueSnapshot() => _pane.QueueSnapshot;
 
         /// <param name="hint">
         /// Fallback line drawn in the queue panel when there is no queued text
@@ -470,21 +738,21 @@ public sealed class Display : IDisposable
         {
             lock (_display._renderLock)
             {
-                _currentDelta = currentDelta;
-                _hintText = hint;
-                _hintColor = hintColor;
+                _pane.CurrentDelta = currentDelta;
+                _pane.HintText = hint;
+                _pane.HintColor = hintColor;
 
                 var snapshot = queued
                     .Select(line => new StyledLine(line.Text, line.Color?.Ansi))
                     .ToArray();
-                var (appended, trimmed) = CountQueueChange(_queueSnapshot, snapshot);
-                _display._queueAppended += appended;
-                _display._queueTrimmed += trimmed;
-                _queueSnapshot = snapshot;
+                var (appended, trimmed) = CountQueueChange(_pane.QueueSnapshot, snapshot);
+                _pane.QueueAppended += appended;
+                _pane.QueueTrimmed += trimmed;
+                _pane.QueueSnapshot = snapshot;
 
                 // The pending marker and the live partial are interactive-only:
                 // the plain path stores them but never prints them.
-                if (!_display.IsPlain)
+                if (!_display.IsPlain && _display.IsSelected(_pane))
                     _display.RepaintLocked();
             }
         }
@@ -497,12 +765,16 @@ public sealed class Display : IDisposable
         {
             lock (_display._renderLock)
             {
-                _statusText = text;
-                _statusColor = color;
+                _pane.StatusText = text;
+                _pane.StatusColor = color;
 
                 if (_display.IsPlain)
-                    _display._plain.Status(plainText);
-                else
+                    _display._plain.Status(
+                        _pane.Id,
+                        _pane.DisplayName,
+                        plainText,
+                        labelAgents: _display._showRoster && _display._panes.Count > 1);
+                else if (_display.IsSelected(_pane))
                     _display.RepaintLocked();
             }
         }
@@ -567,16 +839,15 @@ public sealed class Display : IDisposable
     /// <summary>
     /// The one draft owner: a single <see cref="Input.DraftText"/> plus whether
     /// commits can be delivered. Every mutation takes the display's render lock
-    /// and repaints, so a transcription, meter or resize frame sees a stable
-    /// snapshot and the draft survives every repaint.
+    /// and repaints the selected pane, so a transcription, meter or resize frame
+    /// sees a stable snapshot and the draft survives every repaint.
     /// </summary>
     public sealed class InputPanel
     {
         private readonly Display _display;
-        private readonly DraftText _draft = new();
-        private bool _available = true;
+        private readonly AgentPane _pane;
 
-        internal InputPanel(Display display) => _display = display;
+        internal InputPanel(Display display, AgentPane pane) => (_display, _pane) = (display, pane);
 
         /// <summary>The raw draft text (test seam).</summary>
         internal string Draft
@@ -584,7 +855,7 @@ public sealed class Display : IDisposable
             get
             {
                 lock (_display._renderLock)
-                    return _draft.Text;
+                    return _pane.Draft.Text;
             }
         }
 
@@ -594,7 +865,7 @@ public sealed class Display : IDisposable
             get
             {
                 lock (_display._renderLock)
-                    return _available;
+                    return _pane.Available;
             }
         }
 
@@ -604,24 +875,25 @@ public sealed class Display : IDisposable
             get
             {
                 lock (_display._renderLock)
-                    return _draft.PendingText;
+                    return _pane.Draft.PendingText;
             }
         }
 
-        internal void Append(char character) => MutateLocked(() => _draft.Append(character));
+        internal void Append(char character) => MutateLocked(() => _pane.Draft.Append(character));
 
-        internal void RemoveLastCharacter() => MutateLocked(_draft.RemoveLastCharacter);
+        internal void RemoveLastCharacter() => MutateLocked(_pane.Draft.RemoveLastCharacter);
 
-        internal void Clear() => MutateLocked(_draft.Clear);
+        internal void Clear() => MutateLocked(_pane.Draft.Clear);
 
-        internal void SetAvailable(bool available) => MutateLocked(() => _available = available);
+        internal void SetAvailable(bool available) => MutateLocked(() => _pane.Available = available);
 
         private void MutateLocked(Action mutate)
         {
             lock (_display._renderLock)
             {
                 mutate();
-                _display.RepaintLocked();
+                if (_display.IsSelected(_pane))
+                    _display.RepaintLocked();
             }
         }
     }

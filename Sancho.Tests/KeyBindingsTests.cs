@@ -48,6 +48,48 @@ public class KeyBindingsTests
             Assert.IsType<InputCommand.ToggleOthersMute>(KeyBindings.Map(key));
     }
 
+    [Fact]
+    public void TabIsIgnored()
+    {
+        Assert.IsType<InputCommand.Ignore>(KeyBindings.Map(Key(ConsoleKey.Tab)));
+    }
+
+    [Fact]
+    public void ShiftTabSelectsNextAgent()
+    {
+        Assert.IsType<InputCommand.SelectNextAgent>(KeyBindings.Map(Key(ConsoleKey.Tab, shift: true)));
+    }
+
+    [Fact]
+    public void ControlNOpensTheAgentPicker()
+    {
+        Assert.IsType<InputCommand.OpenAgentCreationDialog>(
+            KeyBindings.Map(Key(ConsoleKey.N, 'n', control: true)));
+    }
+
+    [Fact]
+    public void ControlROpensSessionRename()
+    {
+        Assert.IsType<InputCommand.OpenSessionRenameDialog>(
+            KeyBindings.Map(Key(ConsoleKey.R, 'r', control: true)));
+        Assert.Equal('r', Assert.IsType<InputCommand.InsertCharacter>(
+            KeyBindings.Map(Key(ConsoleKey.R, 'r'))).Character);
+    }
+
+    [Fact]
+    public void ControlDeleteRemovesTheSelectedAgent()
+    {
+        Assert.IsType<InputCommand.RemoveSelectedAgent>(
+            KeyBindings.Map(Key(ConsoleKey.Delete, control: true)));
+    }
+
+    [Fact]
+    public void LeftAndRightMapToDirectoryNavigation()
+    {
+        Assert.IsType<InputCommand.NavigateBack>(KeyBindings.Map(Key(ConsoleKey.LeftArrow)));
+        Assert.IsType<InputCommand.NavigateForward>(KeyBindings.Map(Key(ConsoleKey.RightArrow)));
+    }
+
     [Theory]
     [InlineData(ConsoleKey.UpArrow, false, ScrollTarget.Chat, ScrollUnit.Line, ScrollDirection.Older)]
     [InlineData(ConsoleKey.DownArrow, false, ScrollTarget.Chat, ScrollUnit.Line, ScrollDirection.Newer)]
@@ -145,9 +187,8 @@ public class KeyBindingsTests
                  {
                      Key(ConsoleKey.A, 'a', control: true),
                      Key(ConsoleKey.A, 'a', alt: true),
-                     Key(ConsoleKey.Tab, '\t'),
-                     Key(ConsoleKey.LeftArrow),
-                     Key(ConsoleKey.RightArrow),
+                     Key(ConsoleKey.Tab, '\t', control: true),
+                     Key(ConsoleKey.Tab, '\t', alt: true),
                      Key(ConsoleKey.Home),
                      Key(ConsoleKey.End),
                      Key(ConsoleKey.Delete),

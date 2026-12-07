@@ -111,7 +111,16 @@ public sealed class CodexAgentService : AgentService
     /// <c>~/.codex/sessions/&lt;year&gt;/&lt;month&gt;/&lt;day&gt;/</c>,
     /// newest first, optionally filtering session metadata by working directory.
     /// </summary>
-    public static IReadOnlyList<AgentService.SessionSummary> ListAllSessions(string sessionRoot, string? targetDirectory = null)
+    public static IReadOnlyList<AgentService.SessionSummary> ListAllSessions(
+        string sessionRoot,
+        string? targetDirectory = null) =>
+        ListAllSessions(sessionRoot, targetDirectory, file => SessionJson.GetSessionPreview(file, SessionJson.Format.Codex));
+
+    internal static IReadOnlyList<AgentService.SessionSummary> ListAllSessions(
+        string sessionRoot,
+        string? targetDirectory,
+        Func<string, string> getPreview,
+        Func<string, string?>? readMetadata = null)
     {
         var dir = Path.Combine(sessionRoot, "sessions");
         if (!Directory.Exists(dir))
@@ -123,14 +132,90 @@ public sealed class CodexAgentService : AgentService
             {
                 var match = SessionIdPattern.Match(Path.GetFileNameWithoutExtension(file));
                 var id = match.Success ? match.Value : Path.GetFileNameWithoutExtension(file);
+                string preview;
+                try
+                {
+                    preview = getPreview(file);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    preview = "(no messages)";
+                }
+
+                DateTime lastActivity;
+                try
+                {
+                    lastActivity = File.GetLastWriteTime(file);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    lastActivity = DateTime.MinValue;
+                }
+
                 return new AgentService.SessionSummary(
                     id,
-                    File.GetLastWriteTime(file),
+                    lastActivity,
                     null,
-                    SessionJson.GetSessionPreview(file, SessionJson.Format.Codex));
+                    preview,
+                    ClassifyResume(file, readMetadata ?? ReadSessionMetadata));
             })
             .OrderByDescending(s => s.LastActivity)
             .ToList();
+    }
+
+    private static string? ReadSessionMetadata(string file)
+    {
+        foreach (var line in File.ReadLines(file))
+        {
+            using var document = JsonDocument.Parse(line);
+            var root = document.RootElement;
+            if (String(root, "type") == "session_meta" && root.TryGetProperty("payload", out var payload))
+                return payload.GetRawText();
+        }
+
+        return null;
+    }
+
+    private static AgentService.ResumeClassification ClassifyResume(
+        string file, Func<string, string?> readMetadata)
+    {
+        try
+        {
+            var metadata = readMetadata(file);
+            if (metadata is null)
+                return AgentService.ResumeClassification.Unknown;
+
+            using var document = JsonDocument.Parse(metadata);
+            var payload = document.RootElement;
+            if (payload.ValueKind != JsonValueKind.Object)
+                return AgentService.ResumeClassification.Unknown;
+
+            if (payload.TryGetProperty("parent_thread_id", out var parent)
+                && parent.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined))
+                return AgentService.ResumeClassification.Subagent;
+
+            // Codex SessionMeta's source is a tagged SessionSource. These four
+            // serialized variants denote root-capable sources; subagent source
+            // objects and non-null parents identify children. Unknown/custom/
+            // missing values fail closed. A missing parent alone is not root evidence.
+            if (!payload.TryGetProperty("source", out var source))
+                return AgentService.ResumeClassification.Unknown;
+
+            if (source.ValueKind == JsonValueKind.Object && source.TryGetProperty("subagent", out _))
+                return AgentService.ResumeClassification.Subagent;
+            if (source.ValueKind != JsonValueKind.String)
+                return AgentService.ResumeClassification.Unknown;
+
+            return source.GetString() switch
+            {
+                "cli" or "vscode" or "exec" or "mcp" => AgentService.ResumeClassification.Root,
+                _ => AgentService.ResumeClassification.Unknown,
+            };
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
+        {
+            return AgentService.ResumeClassification.Unknown;
+        }
     }
 
     /// <inheritdoc />
@@ -139,7 +224,23 @@ public sealed class CodexAgentService : AgentService
         var file = ResolveSessionFile();
         return file is null
             ? Array.Empty<(bool IsUser, string Text)>()
-            : SessionJson.ReadMessages(file, SessionJson.Format.Codex);
+            : ReadSessionMessages(file, path => SessionJson.ReadMessages(path, SessionJson.Format.Codex));
+    }
+
+    internal static IReadOnlyList<(bool IsUser, string Text)> ReadSessionMessages(
+        string file,
+        Func<string, IReadOnlyList<(bool IsUser, string Text)>> readMessages)
+    {
+        try
+        {
+            return readMessages(file);
+        }
+        catch (IOException)
+        {
+            // Codex can hold its active rollout exclusively while writing. Keep
+            // the resumed workspace alive and let it show the empty-history note.
+            return Array.Empty<(bool IsUser, string Text)>();
+        }
     }
 
     /// <inheritdoc />
@@ -415,7 +516,7 @@ public sealed class CodexAgentService : AgentService
                 return cwd is null || string.Equals(Path.GetFullPath(cwd).TrimEnd(Path.DirectorySeparatorChar), Path.GetFullPath(targetDirectory).TrimEnd(Path.DirectorySeparatorChar), OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
             }
         }
-        catch (Exception ex) when (ex is IOException or JsonException or ArgumentException) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException) { }
         return true;
     }
 

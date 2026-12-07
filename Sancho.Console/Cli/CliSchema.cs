@@ -12,10 +12,6 @@ internal static class CliSchema
         root.SetAction(_ => 0);
         root.Options.Single(option => option.Name == "--version").Aliases.Add("-v");
         root.Options.Single(option => option.Name == "--version").Recursive = true;
-        root.Options.Add(new Option<bool>("--continue", "-c")
-        {
-            Description = "Pick a previous agent session to resume.", Recursive = true
-        });
         root.Options.Add(new Option<string?>("--agent")
         {
             Description = "Agent: claude, cursor, hermes, codex or dummy (auto-detected when unset).",
@@ -63,11 +59,6 @@ internal static class CliSchema
         {
             Description = "Transcribe mic and system audio, labeled Me/Others (Windows/Linux).", Recursive = true
         });
-        root.Options.Add(new Option<bool>("--log")
-        {
-            Description = "Mirror this run and agent diagnostics to ~/.sancho/sancho.log; not persisted.", Recursive = true
-        });
-
         var config = new Command("config", "View or persist user configuration.");
         var get = new Command("get", "Show all configuration or a single key.")
         {

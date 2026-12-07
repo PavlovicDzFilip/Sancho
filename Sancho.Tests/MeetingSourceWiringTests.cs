@@ -11,15 +11,15 @@ using Xunit;
 namespace Sancho.Tests;
 
 /// <summary>
-/// The run's mute-to-stream wiring, proved without a capture device: every run
-/// gets the microphone source with the mic mute, and only meeting mode creates
-/// the loopback with its own Others mute. The factory double overrides only
+/// The run's capture-source wiring, proved without a capture device: every run
+/// gets a raw microphone source, and loopback is created only when subscribed.
+/// Per-agent mutes are applied after capture. The factory double overrides only
 /// the two public creation seams; the platform builders stay private.
 /// </summary>
 public class MeetingSourceWiringTests
 {
     [Fact]
-    public void MeetingModeHandsTheMicMuteToTheMicAndTheOthersMuteToTheLoopback()
+    public void MeetingModeCreatesPlainSourcesAndKeepsPerAgentMutesDownstream()
     {
         var factory = new RecordingAudioSourceFactory();
         var orchestrator = Create(factory, ["--meeting"], new DummyAgentService());
@@ -28,26 +28,22 @@ public class MeetingSourceWiringTests
 
         Assert.Same(factory.MicSource, mic);
         Assert.Same(factory.OthersSource, others);
-        Assert.Same(orchestrator.MicMute, factory.MicMute);
-        Assert.Same(orchestrator.OthersMute, factory.OthersMute);
-        Assert.NotSame(orchestrator.MicMute, orchestrator.OthersMute);
-
         // Each intent reaches only its own stream, in either order.
         orchestrator.HandleCommand(new InputCommand.ToggleMicMute());
-        Assert.True(factory.MicMute!.IsMuted);
-        Assert.False(factory.OthersMute!.IsMuted);
+        Assert.True(orchestrator.MicMute.IsMuted);
+        Assert.False(orchestrator.OthersMute.IsMuted);
 
         orchestrator.HandleCommand(new InputCommand.ToggleOthersMute());
-        Assert.True(factory.MicMute.IsMuted);
-        Assert.True(factory.OthersMute.IsMuted);
+        Assert.True(orchestrator.MicMute.IsMuted);
+        Assert.True(orchestrator.OthersMute.IsMuted);
 
         orchestrator.HandleCommand(new InputCommand.ToggleMicMute());
-        Assert.False(factory.MicMute.IsMuted);
-        Assert.True(factory.OthersMute.IsMuted);
+        Assert.False(orchestrator.MicMute.IsMuted);
+        Assert.True(orchestrator.OthersMute.IsMuted);
 
         orchestrator.HandleCommand(new InputCommand.ToggleOthersMute());
-        Assert.False(factory.MicMute.IsMuted);
-        Assert.False(factory.OthersMute.IsMuted);
+        Assert.False(orchestrator.MicMute.IsMuted);
+        Assert.False(orchestrator.OthersMute.IsMuted);
     }
 
     [Fact]
@@ -69,13 +65,11 @@ public class MeetingSourceWiringTests
             Assert.Same(factory.MicSource, mic);
             Assert.Null(others);
             Assert.Equal(0, factory.LoopbackCalls);
-            Assert.Same(orchestrator.MicMute, factory.MicMute);
-            Assert.Null(factory.OthersMute);
         }
     }
 
     [Fact]
-    public void MeetingNotesCreatesTheLoopbackWithTheOthersMute()
+    public void MeetingNotesCreatesPlainLoopbackCapture()
     {
         var factory = new RecordingAudioSourceFactory();
         var orchestrator = Create(factory, ["--meeting", "--notes"], agent: null);
@@ -85,7 +79,6 @@ public class MeetingSourceWiringTests
         Assert.Same(factory.MicSource, mic);
         Assert.NotNull(others);
         Assert.Equal(1, factory.LoopbackCalls);
-        Assert.Same(orchestrator.OthersMute, factory.OthersMute);
     }
 
     [Fact]
@@ -107,36 +100,31 @@ public class MeetingSourceWiringTests
             transcriptionService: null!,
             cliArgs: CliArgs.Parse(args),
             agentService: agent,
-            // Keep the mute toggles' history writes off the shared console so
-            // this class needs no console-capture collection.
+            // Keep mute toggle history writes off the shared console.
             display: new Display(new StringWriter(), () => (80, 24), OutputMode.Plain, () => false),
             micMonitor: new AudioLevelMonitor(),
             logger: NullLogger<Orchestrator>.Instance);
 
     /// <summary>Records the mute handed to each creation seam; never opens a device.</summary>
     private sealed class RecordingAudioSourceFactory(bool throwOnLoopback = false)
-        : AudioSourceFactory(NullLoggerFactory.Instance, new Display())
+        : AudioSourceFactory(NullLoggerFactory.Instance, new DisplayAudioStatus(new Display()))
     {
-        public StreamMute? MicMute { get; private set; }
-        public StreamMute? OthersMute { get; private set; }
         public RecordingSource? MicSource { get; private set; }
         public IAudioSource? OthersSource { get; private set; }
         public int LoopbackCalls { get; private set; }
 
-        public override IAudioSource Create(StreamMute mute)
+        public override IAudioSource Create()
         {
-            MicMute = mute;
             MicSource = new RecordingSource();
             return MicSource;
         }
 
-        public override IAudioSource CreateLoopback(StreamMute mute)
+        public override IAudioSource CreateLoopback()
         {
             if (throwOnLoopback)
                 throw new InvalidOperationException("no loopback");
 
             LoopbackCalls++;
-            OthersMute = mute;
             OthersSource = new RecordingSource();
             return OthersSource;
         }

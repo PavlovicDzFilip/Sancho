@@ -9,6 +9,30 @@ If a request contradicts an existing entry, surface the conflict instead of dive
 
 ## Features
 
+### multi-agent — shipped
+**What it does now:** One process hosts independent agent workspaces with shared capture/recognition and per-agent sessions, queues, mutes, input, and UI state. New Agent guides the user to select an installed backend and a unique working directory. `--agent` remains the default; installed roster and interim same-directory entries remain supported.
+**Why it is there:** Running one process per project duplicated capture/model memory and forced manual terminal switching; agents should be available on demand without editing a roster and restarting.
+
+### agent-navigation — shipped
+**What it does now:** Tab is inert; Shift+Tab selects the next agent in roster order with wraparound. Ctrl+N opens the New Agent picker; Ctrl+Delete removes the selected agent and its persisted roster entry. Panel focus navigation is removed.
+**Why it is there:** Panel focus was modal and obscured the selected agent; direct agent cycling and removal make roster management available from the keyboard while Ctrl+N retains agent creation.
+
+### codex-resume-error-routing — shipped
+**What it does now:** Codex resume selection avoids sub-agent threads using only session data that identifies resumable root sessions; failures remain in agent history without duplicate terminal output.
+**Why it is there:** Resuming a sub-agent thread can fail with Codex's unloaded-sub-agent error, and direct console logging duplicates errors already shown in history.
+
+### agent-panel-single-line — shipped
+**What it does now:** Each Agents panel row shows the agent name and mic state, plus the Others state for agents subscribed to Others audio. Selection is marked decoratively; row numbers and agent activity labels are omitted.
+**Why it is there:** The two-line roster consumed space and showed agent activity details beyond the identity and audio states the user wants at a glance.
+
+### session-rename — shipped
+**What it does now:** Ctrl+R renames the selected workspace's persisted roster label without changing its backend thread identity.
+**Why it is there:** Users need to distinguish active sessions by names they choose rather than directory-derived defaults.
+
+### new-agent-picker-visibility — shipped
+**What it does now:** The New Agent directory picker lists and navigates directories, keeps its context and controls within the terminal, clearly marks the visible selection while scrolling, and Enter confirms the highlighted directory.
+**Why it is there:** Clipped content, weak selection feedback, and Enter not selecting a directory made agent creation difficult to complete.
+
 ### whisper-hallucination-silence — shipped
 **What it does now:** Silence, room tone and steady low-level noise produce no
 transcript line, agent turn or notes entry in any mode; real speech still passes.

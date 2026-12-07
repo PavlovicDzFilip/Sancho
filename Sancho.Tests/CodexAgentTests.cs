@@ -183,13 +183,118 @@ public class CodexAgentTests
         {
             var target = Path.Combine(root, "target");
             var other = Path.Combine(root, "other");
-            File.WriteAllText(Path.Combine(sessions, "rollout-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.jsonl"), JsonSerializer.Serialize(new { type = "session_meta", payload = new { cwd = target } }));
-            File.WriteAllText(Path.Combine(sessions, "rollout-bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb.jsonl"), JsonSerializer.Serialize(new { type = "session_meta", payload = new { cwd = other } }));
+            File.WriteAllText(Path.Combine(sessions, "rollout-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.jsonl"), JsonSerializer.Serialize(new { type = "session_meta", payload = new { cwd = target, source = "cli" } }));
+            File.WriteAllText(Path.Combine(sessions, "rollout-bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb.jsonl"), JsonSerializer.Serialize(new { type = "session_meta", payload = new { cwd = other, source = "cli" } }));
             Assert.Equal(2, CodexAgentService.ListAllSessions(root).Count);
             Assert.Equal("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", Assert.Single(CodexAgentService.ListAllSessions(root, target)).Id);
         }
         finally { Directory.Delete(root, true); }
     }
+
+    [Fact]
+    public void SessionResumeClassificationRequiresPositiveRootMetadata()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "sancho-codex-classification-" + Guid.NewGuid());
+        var sessions = Path.Combine(root, "sessions");
+        Directory.CreateDirectory(sessions);
+        try
+        {
+            string FileFor(string id) => Path.Combine(sessions, $"rollout-{id}.jsonl");
+            File.WriteAllText(FileFor("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"),
+                "{\"type\":\"session_meta\",\"payload\":{\"source\":\"cli\"}}\n");
+            File.WriteAllText(FileFor("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"),
+                "{\"type\":\"session_meta\",\"payload\":{\"source\":{\"subagent\":{\"thread_spawn\":{}}},\"parent_thread_id\":\"root\"}}\n");
+            File.WriteAllText(FileFor("cccccccc-cccc-cccc-cccc-cccccccccccc"),
+                "{\"type\":\"session_meta\",\"payload\":{\"cwd\":\"/project\"}}\n");
+            File.WriteAllText(FileFor("dddddddd-dddd-dddd-dddd-dddddddddddd"), "not-json\n");
+            File.WriteAllText(FileFor("eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee"), "{}\n");
+
+            var listed = CodexAgentService.ListAllSessions(root, targetDirectory: null,
+                file => "preview", file =>
+                {
+                    if (file == FileFor("eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee"))
+                        throw new IOException("unreadable metadata");
+                    using var document = JsonDocument.Parse(File.ReadAllText(file));
+                    return document.RootElement.TryGetProperty("payload", out var payload)
+                        ? payload.GetRawText()
+                        : null;
+                });
+
+            Assert.Equal(AgentService.ResumeClassification.Root, listed.Single(s => s.Id.StartsWith("aaaaaaaa", StringComparison.Ordinal)).Resume);
+            Assert.Equal(AgentService.ResumeClassification.Subagent, listed.Single(s => s.Id.StartsWith("bbbbbbbb", StringComparison.Ordinal)).Resume);
+            Assert.Equal(AgentService.ResumeClassification.Unknown, listed.Single(s => s.Id.StartsWith("cccccccc", StringComparison.Ordinal)).Resume);
+            Assert.Equal(AgentService.ResumeClassification.Unknown, listed.Single(s => s.Id.StartsWith("dddddddd", StringComparison.Ordinal)).Resume);
+            Assert.Equal(AgentService.ResumeClassification.Unknown, listed.Single(s => s.Id.StartsWith("eeeeeeee", StringComparison.Ordinal)).Resume);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public void SessionPreviewIoFailureDoesNotAbortListing()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "sancho-codex-sessions-" + Guid.NewGuid());
+        var sessions = Path.Combine(root, "sessions");
+        Directory.CreateDirectory(sessions);
+        try
+        {
+            var locked = Path.Combine(sessions, "rollout-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.jsonl");
+            var readable = Path.Combine(sessions, "rollout-bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb.jsonl");
+            File.WriteAllText(locked, "{}");
+            File.WriteAllText(readable, "{}");
+
+            var listed = CodexAgentService.ListAllSessions(root, targetDirectory: null, getPreview: file =>
+            {
+                if (file == locked)
+                    throw new IOException("Session is being written.");
+
+                return "Readable session";
+            });
+
+            Assert.Equal(2, listed.Count);
+            Assert.Equal("(no messages)", listed.Single(session => session.Id.StartsWith("aaaaaaaa", StringComparison.Ordinal)).Preview);
+            Assert.Equal("Readable session", listed.Single(session => session.Id.StartsWith("bbbbbbbb", StringComparison.Ordinal)).Preview);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public void UnauthorizedPreviewAndMetadataReadsKeepSessionListedButUnresumable()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "sancho-codex-denied-session-" + Guid.NewGuid());
+        var sessions = Path.Combine(root, "sessions");
+        Directory.CreateDirectory(sessions);
+        const string id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+        var file = Path.Combine(sessions, $"rollout-{id}.jsonl");
+        File.WriteAllText(file, "{\"type\":\"session_meta\",\"payload\":{\"source\":\"cli\"}}\n");
+        try
+        {
+            var listed = CodexAgentService.ListAllSessions(root, targetDirectory: null,
+                _ => throw new UnauthorizedAccessException("preview denied"),
+                _ => throw new UnauthorizedAccessException("metadata denied"));
+            var session = Assert.Single(listed);
+            Assert.Equal("(no messages)", session.Preview);
+            Assert.Equal(AgentService.ResumeClassification.Unknown, session.Resume);
+
+            var catalog = new AgentCatalog(
+                NullLoggerFactory.Instance,
+                new AgentLaunchOptions { WorkingDirectory = root },
+                (_, _) => listed);
+            Assert.IsType<ThreadResolution.Fresh>(catalog.ResolveThread("codex", root, pinned: null));
+            Assert.IsType<ThreadResolution.PinnedUnavailable>(catalog.ResolveThread("codex", root, id));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public void SessionMessageIoFailureFallsBackToEmptyHistory()
+    {
+        var messages = CodexAgentService.ReadSessionMessages(
+            "active-rollout.jsonl",
+            _ => throw new IOException("Session is being written."));
+
+        Assert.Empty(messages);
+    }
+
     [Theory]
     [InlineData("file_change")]
     [InlineData("mcp_tool_call")]

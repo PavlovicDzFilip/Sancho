@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Sancho.Console;
 using Sancho.Console.Agents;
 using Sancho.Console.Audio;
@@ -458,6 +459,12 @@ public class InterruptTurnTests
             [typeof(InputCommand.RemoveLastCharacter)] = new InputCommand.RemoveLastCharacter(),
             [typeof(InputCommand.CommitDraft)] = new InputCommand.CommitDraft(),
             [typeof(InputCommand.ClearDraft)] = new InputCommand.ClearDraft(),
+            [typeof(InputCommand.OpenAgentCreationDialog)] = new InputCommand.OpenAgentCreationDialog(),
+            [typeof(InputCommand.OpenSessionRenameDialog)] = new InputCommand.OpenSessionRenameDialog(),
+            [typeof(InputCommand.SelectNextAgent)] = new InputCommand.SelectNextAgent(),
+            [typeof(InputCommand.RemoveSelectedAgent)] = new InputCommand.RemoveSelectedAgent(),
+            [typeof(InputCommand.NavigateForward)] = new InputCommand.NavigateForward(),
+            [typeof(InputCommand.NavigateBack)] = new InputCommand.NavigateBack(),
             [typeof(InputCommand.Ignore)] = new InputCommand.Ignore(),
         };
 
@@ -492,7 +499,147 @@ public class InterruptTurnTests
         }
     }
 
+    [Fact]
+    public void InterruptTargetsOnlyTheSelectedWorkspace()
+    {
+        var display = MultiDisplay("one", "two");
+        var one = new RecordingAgent { InterruptResult = true };
+        var two = new RecordingAgent { InterruptResult = true };
+        var orchestrator = CreateMulti(display, ("one", one), ("two", two));
+        display.SelectAgent("two");
+        orchestrator.Clock = () => 100;
+
+        Assert.True(orchestrator.HandleCommand(new InputCommand.InterruptOrQuit()));
+
+        Assert.Equal(0, one.InterruptCount);
+        Assert.Equal(1, two.InterruptCount);
+        Assert.False(orchestrator.Workspaces[0].TurnState.IsSuppressed);
+        Assert.True(orchestrator.Workspaces[1].TurnState.IsSuppressed);
+    }
+
+    [Fact]
+    public void SuppressionIsSetBeforeInterrupt()
+    {
+        var display = MultiDisplay("one");
+        var agent = new RecordingAgent { InterruptResult = true };
+        var workspace = OrchestratorTestSeams.CreateWorkspace(
+            CliArgs.Parse([]), agent, display, new AudioLevelMonitor(), null,
+            new DelegatingLoggerFactory(NullLogger<Orchestrator>.Instance),
+            id: "one", number: 1, displayName: "one");
+        var orchestrator = OrchestratorTestSeams.CreateWithWorkspaces(
+            null!, null!, CliArgs.Parse([]), [workspace], display, new AudioLevelMonitor(),
+            NullLogger<Orchestrator>.Instance);
+
+        var observed = false;
+        agent.OnInterrupt = () => observed = workspace.TurnState.IsSuppressed;
+        orchestrator.Clock = () => 100;
+
+        Assert.True(orchestrator.HandleCommand(new InputCommand.InterruptOrQuit()));
+        Assert.True(observed, "the press must suppress before calling Interrupt().");
+    }
+
+    [Fact]
+    public void HandleCancelKeyPressFirstSecondThirdPress()
+    {
+        var display = MultiDisplay("one");
+        var workspace = OrchestratorTestSeams.CreateWorkspace(
+            CliArgs.Parse([]), agentService: null, display, new AudioLevelMonitor(), null,
+            new DelegatingLoggerFactory(NullLogger<Orchestrator>.Instance),
+            id: "one", number: 1, displayName: "one");
+        var orchestrator = OrchestratorTestSeams.CreateWithWorkspaces(
+            null!, null!, CliArgs.Parse([]), [workspace], display, new AudioLevelMonitor(),
+            NullLogger<Orchestrator>.Instance);
+        var clock = 0L;
+        orchestrator.Clock = () => clock;
+
+        // Every first/second press is suppressed (returns false); only the
+        // further press after shutdown is requested escapes.
+        Assert.False(orchestrator.HandleCancelKeyPress());
+        Assert.Contains("Nothing to interrupt", OrchestratorTestSeams.History(display));
+
+        clock = 500;
+        Assert.False(orchestrator.HandleCancelKeyPress());
+        Assert.Contains("Stopping Sancho", OrchestratorTestSeams.History(display));
+
+        Assert.True(orchestrator.HandleCancelKeyPress());
+    }
+
+    [Fact]
+    public async Task AnotherAgentsTurnBoundaryDoesNotDisarmTheQuit()
+    {
+        var display = MultiDisplay("one", "two");
+        var one = new RecordingAgent { InterruptResult = true };
+        var workspaces = new List<AgentWorkspace>
+        {
+            OrchestratorTestSeams.CreateWorkspace(
+                CliArgs.Parse([]), one, display, new AudioLevelMonitor(), null,
+                new DelegatingLoggerFactory(NullLogger<Orchestrator>.Instance),
+                id: "one", number: 1, displayName: "one"),
+            OrchestratorTestSeams.CreateWorkspace(
+                CliArgs.Parse([]), new ImmediateReadyAgent(), display, new AudioLevelMonitor(), null,
+                new DelegatingLoggerFactory(NullLogger<Orchestrator>.Instance),
+                id: "two", number: 2, displayName: "two"),
+        };
+        var orchestrator = OrchestratorTestSeams.CreateWithWorkspaces(
+            null!, null!, CliArgs.Parse([]), workspaces, display, new AudioLevelMonitor(),
+            NullLogger<Orchestrator>.Instance);
+        display.SelectAgent("one");
+        var clock = 100L;
+        orchestrator.Clock = () => clock;
+
+        // Arm the quit by interrupting one while two is still running.
+        Assert.True(orchestrator.HandleCommand(new InputCommand.InterruptOrQuit()));
+
+        // Two reaches its own Ready/terminal boundary. That must not clear the
+        // arm recorded for one.
+        using var lifetime = new CancellationTokenSource();
+        await workspaces[1].ConsumeAgentEventsAsync(
+            ((ImmediateReadyAgent)workspaces[1].Agent!).RunAsync(lifetime.Token), lifetime);
+
+        clock = 500;
+        Assert.False(orchestrator.HandleCommand(new InputCommand.InterruptOrQuit()));
+    }
+
     // ── Helpers ────────────────────────────────────────────────────
+
+    private static Display MultiDisplay(params string[] ids)
+    {
+        var descriptors = ids
+            .Select((id, index) => new AgentDescriptor(id, index + 1, id))
+            .ToArray();
+        return new Display(descriptors, new StringWriter(), () => (80, 24), OutputMode.Plain, () => false);
+    }
+
+    private static Orchestrator CreateMulti(
+        Display display, params (string Id, AgentService Agent)[] agents)
+    {
+        var factory = new DelegatingLoggerFactory(NullLogger<Orchestrator>.Instance);
+        var workspaces = agents
+            .Select((pair, index) => OrchestratorTestSeams.CreateWorkspace(
+                CliArgs.Parse([]), pair.Agent, display, new AudioLevelMonitor(), null, factory,
+                id: pair.Id, number: index + 1, displayName: pair.Id))
+            .ToArray();
+        return OrchestratorTestSeams.CreateWithWorkspaces(
+            null!, null!, CliArgs.Parse([]), workspaces, display, new AudioLevelMonitor(),
+            NullLogger<Orchestrator>.Instance);
+    }
+
+    private sealed class ImmediateReadyAgent : AgentService
+    {
+        public override bool ContinueSession => false;
+        public override bool Interrupt() => false;
+        public override void Send(string sentence) { }
+        public override void VerifyAvailable() { }
+        public override IReadOnlyList<SessionSummary> ListSessions(string targetDirectory) => [];
+        public override IReadOnlyList<(bool IsUser, string Text)> GetSessionMessages() => [];
+
+        public override async IAsyncEnumerable<AgentEvent> RunAsync(
+            [EnumeratorCancellation] CancellationToken ct = default)
+        {
+            yield return AgentEvent.Ready.Instance;
+            await Task.CompletedTask;
+        }
+    }
 
     private static async IAsyncEnumerable<AgentEvent> AsStream(IEnumerable<AgentEvent> events)
     {

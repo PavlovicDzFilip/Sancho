@@ -40,6 +40,7 @@ public class CliSurfaceTests
     [InlineData(0, "0.1.0", "-v")]
     [InlineData(2, "Required argument missing", "--agent")]
     [InlineData(2, "Unrecognized", "--unknown")]
+    [InlineData(2, "Unrecognized", "--log")]
     [InlineData(2, "Unknown command", "[suggest]")]
     [InlineData(2, "Required argument missing", "config", "set", "agent")]
     [InlineData(2, "Agent arguments require", "--notes", "--", "--help")]
@@ -69,8 +70,83 @@ public class CliSurfaceTests
         var names = root.Options.Select(option => option.Name).OrderBy(name => name, StringComparer.Ordinal).ToArray();
 
         Assert.Equal(
-            ["--agent", "--continue", "--dir", "--help", "--log", "--meeting", "--model", "--notes", "--version"],
+            ["--agent", "--dir", "--help", "--meeting", "--model", "--notes", "--version"],
             names);
+    }
+
+    [Fact]
+    public async Task ContinueExitsTwoWithRemovalMessage()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "sancho-cli-continue-" + Guid.NewGuid());
+        try
+        {
+            var result = await Run(directory, "--continue");
+            Assert.Equal(2, result.ExitCode);
+            Assert.Contains("--continue was removed", result.Output);
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        }
+    }
+
+    [Theory]
+    [InlineData("--dir")]
+    [InlineData("--notes")]
+    [InlineData("--meeting")]
+    public async Task RosterConflictsExitTwo(string flag)
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "sancho-cli-roster-" + Guid.NewGuid());
+        var project = Path.Combine(directory, "project");
+        try
+        {
+            Directory.CreateDirectory(directory);
+            Directory.CreateDirectory(project);
+            await File.WriteAllTextAsync(Path.Combine(directory, "agents.json"),
+                System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    agents = new[] { new { name = "api", directory = project, backend = "dummy" } }
+                }),
+                TestContext.Current.CancellationToken);
+
+            var arguments = flag == "--dir" ? new[] { "--dir", project } : new[] { flag };
+            var result = await Run(directory, arguments);
+            Assert.Equal(2, result.ExitCode);
+
+            // macOS rejects --meeting before the roster is read; the other
+            // cases reach the roster-conflict message.
+            var expected = flag == "--meeting" && OperatingSystem.IsMacOS()
+                ? "--meeting supports"
+                : "roster";
+            Assert.Contains(expected, result.Output, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public async Task MalformedRosterDoesNotBreakHelpOrConfig()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "sancho-cli-bad-roster-" + Guid.NewGuid());
+        try
+        {
+            Directory.CreateDirectory(directory);
+            await File.WriteAllTextAsync(Path.Combine(directory, "agents.json"), "{ not json",
+                TestContext.Current.CancellationToken);
+
+            var help = await Run(directory, "--help");
+            Assert.Equal(0, help.ExitCode);
+            Assert.Contains("--agent", help.Output);
+
+            var config = await Run(directory, "config", "get");
+            Assert.Equal(0, config.ExitCode);
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        }
     }
 
     [Fact]

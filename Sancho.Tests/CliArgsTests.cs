@@ -62,8 +62,9 @@ public class CliArgsTests
     public void RootHelpIsGeneratedFromRegisteredOptions()
     {
         var help = HelpText.Render();
-        foreach (var option in new[] { "--agent", "--model", "--dir", "--continue", "--notes", "--meeting", "--log", "--help", "--version" })
+        foreach (var option in new[] { "--agent", "--model", "--dir", "--notes", "--meeting", "--help", "--version" })
             Assert.Contains(option, help);
+        Assert.DoesNotContain("--continue", help);
         Assert.Contains("config", help);
         Assert.Contains("Everything after --", help);
     }
@@ -195,13 +196,11 @@ public class CliArgsTests
     {
         var a = CliArgs.Parse([]);
 
-        Assert.False(a.Continue);
         Assert.Null(a.Agent);
         Assert.Null(a.Model);
         Assert.Null(a.Command);
         Assert.False(a.ShowHelp);
         Assert.False(a.ShowVersion);
-        Assert.False(a.Log);
         Assert.False(a.Notes);
         Assert.False(a.Meeting);
     }
@@ -209,21 +208,40 @@ public class CliArgsTests
     [Fact]
     public void BoolFlags_Parse()
     {
-        var a = CliArgs.Parse(["-c", "--log", "--notes", "--meeting"]);
+        var a = CliArgs.Parse(["--notes", "--meeting"]);
 
-        Assert.True(a.Continue);
-        Assert.True(a.Log);
         Assert.True(a.Notes);
         Assert.True(a.Meeting);
     }
 
-    [Fact]
-    public void LogFlag_DoesNotConsumeNextFlag()
+    [Theory]
+    [InlineData("--continue")]
+    [InlineData("-c")]
+    public void ContinueAndShortAliasGiveTheRemovalMessage(string flag)
     {
-        var a = CliArgs.Parse(["--log", "--notes"]);
+        var error = Assert.Throws<UsageError>(() => CliArgs.Parse([flag]));
+        Assert.Equal(CliArgs.ContinueRemovedMessage, error.Message);
+    }
 
-        Assert.True(a.Log);
-        Assert.True(a.Notes);
+    [Theory]
+    [InlineData("--continue", "--help")]
+    [InlineData("--help", "--continue")]
+    public void ContinueWithHelpStillShowsHelp(params string[] args)
+    {
+        Assert.True(CliArgs.Parse(args).ShowHelp);
+    }
+
+    [Fact]
+    public void ContinueAfterSeparatorBelongsToAgentArguments()
+    {
+        var parsed = CliArgs.Parse(["--agent", "claude", "--", "--continue"]);
+        Assert.Equal(["--continue"], parsed.AgentArguments);
+    }
+
+    [Fact]
+    public void LogFlag_IsRejected()
+    {
+        Assert.Throws<UsageError>(() => CliArgs.Parse(["--log"]));
     }
 
     [Fact]

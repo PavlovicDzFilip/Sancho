@@ -54,6 +54,24 @@ public abstract record InputCommand
     /// <summary>Discard a non-empty input draft without delivering it.</summary>
     public sealed record ClearDraft : InputCommand;
 
+    /// <summary>Open the New Agent picker.</summary>
+    public sealed record OpenAgentCreationDialog : InputCommand;
+
+    /// <summary>Open the name editor for the selected roster-backed session.</summary>
+    public sealed record OpenSessionRenameDialog : InputCommand;
+
+    /// <summary>Select the next agent in roster order, wrapping at the end.</summary>
+    public sealed record SelectNextAgent : InputCommand;
+
+    /// <summary>Remove the selected agent from this run and its roster.</summary>
+    public sealed record RemoveSelectedAgent : InputCommand;
+
+    /// <summary>Move into the selected directory in a directory picker.</summary>
+    public sealed record NavigateForward : InputCommand;
+
+    /// <summary>Move to the parent directory in a directory picker.</summary>
+    public sealed record NavigateBack : InputCommand;
+
     /// <summary>
     /// No intent: an unbound key maps here so <see cref="KeyBindings"/> is
     /// total. The key reader skips it and never dispatches it.

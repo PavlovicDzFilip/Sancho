@@ -2,12 +2,12 @@
 
 ## Logging Rules
 - **Never use `Console.Write` or `Console.WriteLine` for output.** Always use `ILogger<T>` via dependency injection.
-- The project uses a custom `RawConsoleFormatter` (`Logging\RawConsoleFormatter.cs`, formatter name `"raw"`) that outputs just the message with no prefix — ANSI escape codes in messages are preserved for colour.
+- The project logs through Serilog with a raw console output template (`{Message:lj}{NewLine}{Exception}`) that outputs just the message with no prefix — ANSI escape codes in messages are preserved for colour. `ILogger<T>` remains the app-facing API.
 - Log levels:
   - `Information` — normal output (transcription text, Claude responses, tool status, startup/shutdown)
   - `Warning` — timeouts, unexpected process exits, claude stderr
   - `Error` — connection failures, process crashes
-  - `Debug` — diagnostics hidden at default verbosity
+  - `Debug` — diagnostics filtered out at the Information minimum; there is no verbosity switch
 - The only exceptions to the no-Console rule are `Console.ReadKey` for user input, the interactive microphone selector in `MicrophoneAudioSourceFactory.cs`, and `AnsiConsole` output from the CLI surface (`--help`, `--version`, `config get/set`, usage errors) which runs before the DI container exists.
 
 ## Naming Rules
@@ -34,7 +34,7 @@
 
 ## Configuration
 - File: `~/.sancho/config.json` (`SANCHO_CONFIG_DIR` env var overrides the directory). Keys: `agent` (default `claude`), `model` (default `small`; `tiny`/`base`/`medium` also supported).
-- Precedence: defaults < config file < flags. `--log` is a one-off override and is never persisted; only `sancho config set` persists.
+- Precedence: defaults < config file < flags. Only `sancho config set` persists.
 - System prompt: `.sancho.md` in the current directory (the directory sancho is run from). If the file is missing, sancho creates it with a default prompt and prints a note that it can be edited.
 
 ## CLI Surface

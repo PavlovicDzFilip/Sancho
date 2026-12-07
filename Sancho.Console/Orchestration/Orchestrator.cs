@@ -1,158 +1,224 @@
 using System.Diagnostics;
-using System.Text;
 using System.Threading.Channels;
+using System.Collections.Concurrent;
 using Microsoft.Extensions.Logging;
 using Sancho.Console.Agents;
 using Sancho.Console.Audio;
 using Sancho.Console.Cli;
+using Sancho.Console.Config;
 using Sancho.Console.Input;
 using Sancho.Console.LocalCommands;
 using Sancho.Console.Transcription;
 
 namespace Sancho.Console.Orchestration;
 
-public sealed class Orchestrator(
-    AudioSourceFactory audioSourceFactory,
-    LocalTranscriptionService transcriptionService,
-    CliArgs cliArgs,
-    AgentService? agentService,
-    Display display,
-    AudioLevelMonitor micMonitor,
-    ILocalCommandRunner commandRunner,
-    ILogger<Orchestrator> logger)
+/// <summary>Where one interrupt request came from; both paths share one handler.</summary>
+internal enum InterruptSource
+{
+    Key,
+    Signal,
+}
+
+/// <summary>What one Ctrl+C press decided.</summary>
+internal enum InterruptOutcome
+{
+    /// <summary>A first press: interrupt or arm, keep running.</summary>
+    Continue,
+
+    /// <summary>A second press inside the window: begin the awaited shutdown.</summary>
+    Quit,
+
+    /// <summary>A further press while shutdown is already requested: let the signal terminate.</summary>
+    ForceTerminate,
+}
+
+/// <summary>
+/// Owns the run: capture setup, the transcription/typed routing, the shared
+/// interrupt/quit arm and shutdown. Per-agent state lives in each
+/// <see cref="AgentWorkspace"/>; this type coordinates each workspace's run lifetime.
+/// </summary>
+public sealed class Orchestrator
 {
     // Most recent ~30 s of audio is kept in the channel: a disconnect outage
     // buffers recent speech for replay without growing memory forever.
     private const int BufferedAudioSeconds = 30;
     private const int AudioChunkMilliseconds = 100; // matches the capture sources' chunk size
 
-    /// <summary>
-    /// True when <c>--notes</c> was passed: transcriptions append to a notes
-    /// file in the current directory and the agent (null in this mode) is
-    /// never involved.
-    /// </summary>
-    private bool NotesMode => agentService is null;
-
-    /// <summary>True when <c>--meeting</c> was passed: mic + system output.</summary>
-    private bool MeetingMode => cliArgs.Meeting;
-
-    private StreamWriter? _notes;
-
-    private readonly AgentInputQueue _inputQueue = new();
-
-    // Typed '!' commands wait here, apart from the agent queue, so a slow
-    // command never delays a turn and a busy turn never delays the command.
-    // One consumer runs them in issue order; the channel is unbounded so the
-    // key loop never waits. It is completed only at shutdown.
-    private readonly Channel<string> _localCommands = Channel.CreateUnbounded<string>(
-        new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
-    private readonly LocalCommand _localCommand = new(commandRunner, display);
-
-    // True once the local lane is closed to new commands: shutdown has begun,
-    // or the consumer gave up and completed the writer. A commit in the handoff
-    // window is refused so the draft is kept instead of being silently dropped.
-    private volatile bool _localLaneStopped;
-
-    private readonly AudioLevelMonitor _othersMonitor = new();
-    private string? _currentDelta;
-
-    // The pending run of successive tool calls. Every mutation happens here on
-    // the single agent-event consumer thread; the keyboard task only flips the
-    // suppression flag and never touches the run.
-    private readonly ToolCallRun _toolRun = new();
-
-    // One mute per captured stream, owned by this run. Each gates its own
-    // stream at the capture call site and drives the key toggle and status
-    // rendering. The Others mute is only ever applied in meeting mode.
-    private readonly StreamMute _micMute = new();
-    private readonly StreamMute _othersMute = new();
+    private readonly WorkspaceRoster _roster;
+    private readonly AudioSourceFactory _audioSourceFactory;
+    private readonly LocalTranscriptionService _transcriptionService;
+    private readonly CliArgs _cliArgs;
+    private readonly Display _display;
+    private readonly AudioLevelMonitor _micMonitor;
+    private readonly ILogger<Orchestrator> _logger;
+    private readonly Func<int, string?, string, (AgentWorkspace Workspace, AgentRosterEntry Entry)>? _createWorkspace;
+    private readonly Action<IReadOnlyList<AgentRosterEntry>>? _persistRoster;
+    private readonly IReadOnlyList<string> _installedBackends;
+    private readonly string? _defaultBackend;
+    private readonly string _launchDirectory;
+    private readonly Func<string, bool>? _pickerDirectoryExists;
+    private readonly Func<string, string[]>? _pickerGetDirectories;
+    private readonly List<AgentRosterEntry> _rosterEntries;
+    private readonly Dictionary<string, (CancellationTokenSource Lifetime, Task Task)> _agentRuns = [];
+    private readonly Dictionary<string, (CancellationTokenSource Lifetime, Task Task)> _laneRuns = [];
+    private readonly Dictionary<string, Action> _workspaceStreamUnregister = [];
+    private StreamFanOut? _micFanOut;
+    private StreamFanOut? _othersFanOut;
+    private ChannelWriter<(string AgentId, bool FromMic, IAsyncEnumerable<byte[]> Audio)>? _streamWriter;
+    private ChannelReader<(string AgentId, bool FromMic, IAsyncEnumerable<byte[]> Audio)>? _streamReader;
+    private ConcurrentDictionary<(string AgentId, bool FromMic), TranscriptionStreamMetrics>? _streamMetrics;
+    private CancellationTokenSource? _activeCts;
+    private CancellationTokenSource? _captureCts;
+    private bool _transcriptionConnected;
+    private AgentCreationDialog? _agentCreationDialog;
+    private SessionRenameDialog? _sessionRenameDialog;
 
     // Owns the interactive key loop and the raw-mode setting it changes.
-    private readonly KeyboardInput _keyboard = new();
+    private readonly KeyboardInput _keyboard;
+
+    // The quit arm is process-wide and remembers which workspace was targeted,
+    // so another agent's turn boundary can never disarm it. The key loop and
+    // the SIGINT handler can press concurrently; this gate serialises them.
+    private readonly object _quitArmGate = new();
+    private QuitArm? _quitArm;
+    private int _quitRequested;
+    private CancellationTokenSource? _runCts;
 
     // Test seam for the interrupt escalation window; the key reader has its own clock.
     internal Func<long> Clock { get; set; } = () => Environment.TickCount64;
 
     // F3 interrupt: one Ctrl+C abandons the in-flight turn; a second press
-    // within the quit window quits only while that same turn is still
-    // unresolved (or an idle quit is armed). Every turn lifecycle event clears
-    // the arm, so interrupting two different turns is two first presses.
+    // within the quit window quits. Every turn lifecycle event clears the arm
+    // only when it belongs to the targeted workspace, so interrupting two
+    // different agents is two first presses.
     internal const long QuitWindowMilliseconds = 2000;
-    private long _escalationAt = -1; // -1 = unarmed; read/written with Interlocked
-    // Output produced between the press and the terminal event belongs to the
-    // abandoned turn and must not paint over the history.
-    private volatile bool _suppressTurnOutput;
 
-    // The status bar shows the transcription state plus a live mic suffix;
-    // the monitor loop re-renders it so signal loss appears without an event.
-    private string _statusBase = "";
-    private Display.HistoryColor _statusColor = Display.HistoryColor.Warn;
-    private bool _clipWarned;
-
-    // The idle cue rendered where the next transcribed sentence will appear:
-    // it prompts the user to speak, then reassures them while audio is being
-    // captured before the pause.
-    private string? _hintText;
-    private Display.HistoryColor _hintColor = Display.HistoryColor.Dim;
-
-    // Stream-aware cue wording. In single-stream modes these are exactly the
-    // strings the UI has always shown; in meeting mode they name the stream
-    // that is still active and never tell the user to talk for a muted stream.
-    // The four mic/Others combinations are composed in one table.
-    private string IdleHint => MeetingMode
-        ? MeetingIdleHint(_micMute.IsMuted, _othersMute.IsMuted)
-        : SingleStreamIdleHint(_micMute.IsMuted);
-
-    private static string MeetingIdleHint(bool micMuted, bool othersMuted) => (micMuted, othersMuted) switch
+    internal Orchestrator(
+        AudioSourceFactory audioSourceFactory,
+        LocalTranscriptionService transcriptionService,
+        CliArgs cliArgs,
+        IReadOnlyList<AgentWorkspace> workspaces,
+        Display display,
+        AudioLevelMonitor micMonitor,
+        ILogger<Orchestrator> logger,
+        IReadOnlyList<AgentRosterEntry>? rosterEntries = null,
+        Func<int, string?, string, (AgentWorkspace Workspace, AgentRosterEntry Entry)>? createWorkspace = null,
+        Action<IReadOnlyList<AgentRosterEntry>>? persistRoster = null,
+        KeyboardInput? keyboard = null,
+        IReadOnlyList<string>? installedBackends = null,
+        string? defaultBackend = null,
+        string? launchDirectory = null,
+        Func<string, bool>? pickerDirectoryExists = null,
+        Func<string, string[]>? pickerGetDirectories = null)
     {
-        (false, false) => "🎤 Me · 🔊 Others — listening…",
-        (true, false) => "🔇 Me muted — 🔊 Others still listening (F2 to unmute)",
-        (false, true) => "🔊 Others muted — 🎤 Me still listening (F3 to unmute)",
-        (true, true) => "🔇 Me and 🔊 Others muted (F2/F3 to unmute)",
-    };
+        _audioSourceFactory = audioSourceFactory;
+        _transcriptionService = transcriptionService;
+        _cliArgs = cliArgs;
+        _roster = new WorkspaceRoster(workspaces);
+        _display = display;
+        _micMonitor = micMonitor;
+        _logger = logger;
+        _rosterEntries = [.. rosterEntries ?? []];
+        _createWorkspace = createWorkspace;
+        _persistRoster = persistRoster;
+        _installedBackends = installedBackends ?? [];
+        _defaultBackend = defaultBackend;
+        _launchDirectory = launchDirectory ?? Directory.GetCurrentDirectory();
+        _pickerDirectoryExists = pickerDirectoryExists;
+        _pickerGetDirectories = pickerGetDirectories;
+        _keyboard = keyboard ?? new KeyboardInput();
 
-    private static string SingleStreamIdleHint(bool micMuted) => micMuted
-        ? "🔇 Microphone muted — press F2 to unmute"
-        : "🎤 Start talking…";
-
-    /// <summary>True when the event's own stream is currently muted.</summary>
-    private bool IsStreamMuted(bool fromMic) => fromMic ? _micMute.IsMuted : _othersMute.IsMuted;
-
-    private string ListeningHint(bool fromMic)
-    {
-        // A muted stream is never described as listening; the composed idle
-        // cue names the state of both streams instead.
-        if (IsStreamMuted(fromMic))
-            return IdleHint;
-        return !MeetingMode
-            ? "🎤 Listening — I'll transcribe when you pause"
-            : fromMic
-                ? "🎤 Me — listening; I'll transcribe when you pause"
-                : "🔊 Others — listening; I'll transcribe when they pause";
+        foreach (var workspace in workspaces)
+            workspace.TurnEnded += () => OnWorkspaceTurnEnded(workspace.Id);
     }
 
-    private string TranscribingHint(bool fromMic)
+    /// <summary>True when <c>--meeting</c> was passed: mic + system output.</summary>
+    private bool MeetingMode => _cliArgs.Meeting || _roster.All.Any(workspace => workspace.SubscribesToOthers);
+
+    /// <summary>The selected workspace, or the first entry if the id is unknown.</summary>
+    internal AgentWorkspace SelectedWorkspace
+        => WorkspaceFor(_display.SelectedAgentId)
+           ?? throw new InvalidOperationException("No agent workspace is selected.");
+
+    private AgentWorkspace? WorkspaceFor(string id) => _roster.ById(id) ?? _roster.First;
+
+    /// <summary>The workspaces in roster order (test seam).</summary>
+    internal IReadOnlyList<AgentWorkspace> Workspaces => _roster.All;
+
+    internal ChannelReader<(string AgentId, bool FromMic, IAsyncEnumerable<byte[]> Audio)>
+        RuntimeStreamsForTests
+        => _streamReader ?? throw new InvalidOperationException("Runtime streams are not initialized.");
+
+    internal int RuntimeStreamCountForTests => _streamMetrics?.Count ?? 0;
+
+    internal void CompleteRuntimeRegistrationsForTests() => _streamWriter?.TryComplete();
+
+    internal void StartRuntimeWorkspaceForTests(AgentWorkspace workspace)
     {
-        if (IsStreamMuted(fromMic))
-            return IdleHint;
-        return !MeetingMode
-            ? "⏳ Transcribing…"
-            : fromMic
-                ? "⏳ Transcribing Me…"
-                : "⏳ Transcribing Others…";
+        if (_activeCts is null || _streamMetrics is null || _micFanOut is null || _othersFanOut is null)
+            throw new InvalidOperationException("Runtime workspace tests are not initialized.");
+
+        _workspaceStreamUnregister[workspace.Id] = RegisterWorkspaceStreams(
+            workspace, hasLoopback: false, initialStreams: null,
+            _streamMetrics, _micFanOut, _othersFanOut);
+        StartWorkspace(workspace, _activeCts.Token);
     }
 
-    /// <summary>The system-output stream's level tracker (test seam; no rendering side effects).</summary>
-    internal AudioLevelMonitor OthersMonitor => _othersMonitor;
+    internal void PrepareRuntimeAgentTestSeam(CancellationTokenSource runLifetime)
+    {
+        _micFanOut = new StreamFanOut();
+        _othersFanOut = new StreamFanOut();
+        _streamMetrics = new ConcurrentDictionary<
+            (string AgentId, bool FromMic), TranscriptionStreamMetrics>();
+        var streams = Channel.CreateUnbounded<(
+            string AgentId, bool FromMic, IAsyncEnumerable<byte[]> Audio)>();
+        _streamReader = streams.Reader;
+        _streamWriter = streams.Writer;
+        _activeCts = runLifetime;
+        _captureCts = runLifetime;
+        _agentRuns.Clear();
+        _laneRuns.Clear();
+    }
 
-    /// <summary>The microphone mute for this run (test seam; no rendering side effects).</summary>
-    internal StreamMute MicMute => _micMute;
+    internal async Task StopRuntimeAgentTestSeamAsync()
+    {
+        if (_activeCts is { } active)
+            await active.CancelAsync();
+        _streamWriter?.TryComplete();
+        _micFanOut?.Complete();
+        _othersFanOut?.Complete();
+        foreach (var workspace in _roster.All)
+        {
+            workspace.LocalLane.Stop();
+            workspace.LocalLane.Complete();
+        }
+        await Task.WhenAll(
+            _agentRuns.Values.Select(run => run.Task).Concat(_laneRuns.Values.Select(run => run.Task)));
+        foreach (var run in _agentRuns.Values.Concat(_laneRuns.Values))
+            run.Lifetime.Dispose();
+        foreach (var workspace in _roster.All)
+            workspace.Dispose();
+        _activeCts = null;
+        _captureCts = null;
+    }
 
-    /// <summary>The Others-stream mute for this run (test seam; no rendering side effects).</summary>
-    internal StreamMute OthersMute => _othersMute;
+    /// <summary>The first workspace's system-output level tracker (test seam; no rendering side effects).</summary>
+    internal AudioLevelMonitor OthersMonitor
+        => _roster.First?.OthersMonitor ?? throw new InvalidOperationException("No agent workspace exists.");
 
-    /// <summary>The pending-speech queue (test seam; not production API).</summary>
-    internal AgentInputQueue InputQueue => _inputQueue;
+    /// <summary>The shared microphone mute for this run (test seam; no rendering side effects).</summary>
+    internal StreamMute MicMute
+        => _roster.First?.MicMute ?? throw new InvalidOperationException("No agent workspace exists.");
+
+    /// <summary>The shared Others-stream mute for this run (test seam; no rendering side effects).</summary>
+    internal StreamMute OthersMute
+        => _roster.First?.OthersMute ?? throw new InvalidOperationException("No agent workspace exists.");
+
+    /// <summary>The selected pending-speech queue (test seam; not production API).</summary>
+    internal AgentInputQueue InputQueue => SelectedWorkspace.InputQueue;
+
+    /// <summary>The selected workspace (test seam; not production API).</summary>
+    internal AgentWorkspace Workspace => SelectedWorkspace;
 
     /// <summary>
     /// Creates this run's capture sources: always the microphone, plus the
@@ -163,13 +229,13 @@ public sealed class Orchestrator(
     /// </summary>
     internal (IAudioSource Mic, IAudioSource? Others) CreateAudioSources()
     {
-        var mic = audioSourceFactory.Create(_micMute);
+        var mic = _audioSourceFactory.CreateCapture();
         if (!MeetingMode)
             return (mic, null);
 
         try
         {
-            return (mic, audioSourceFactory.CreateLoopback(_othersMute));
+            return (mic, _audioSourceFactory.CreateLoopbackCapture());
         }
         catch
         {
@@ -180,6 +246,10 @@ public sealed class Orchestrator(
 
     public async Task RunAsync(CancellationToken ct)
     {
+        // Startup selects the first healthy entry, else the first entry.
+        if (_roster.FirstHealthy is { } firstWorkspace)
+            _display.SelectAgent(firstWorkspace.Id);
+
         var (audioSource, loopback) = CreateAudioSources();
         // Both sources are owned here, immediately after creation, so an
         // exception during the remaining setup still releases both.
@@ -187,6 +257,7 @@ public sealed class Orchestrator(
         using var loopbackOwnership = loopback as IDisposable;
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        _runCts = cts;
         var channel = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(
             BufferedAudioSeconds * 1000 / AudioChunkMilliseconds)
         {
@@ -211,88 +282,110 @@ public sealed class Orchestrator(
             });
         }
 
-        // The workspace starts after source creation so the interactive
+        // The workspaces start after source creation so the interactive
         // microphone picker paints in the normal terminal, never inside the
-        // alternate screen. Its help lists only the controls and flags this
+        // alternate screen. Their help lists only the controls and flags this
         // run actually has. A redirected-stdin run paints the reserved input
         // row as unavailable and reads no keys.
-        display.InputRow.SetAvailable(_keyboard.IsAvailable);
-        display.Start(WorkspaceHelp.Compose(cliArgs, _keyboard.IsAvailable));
+        var active = _roster.All.Where(workspace => !workspace.IsFailed).ToArray();
+        foreach (var workspace in active)
+            workspace.SetInputAvailable(_keyboard.IsAvailable);
+        _display.Start(WorkspaceHelp.Compose(_cliArgs, _keyboard.IsAvailable));
 
-        // Control hints live in the help panel now; the banner keeps only
-        // mode-specific content.
-        if (NotesMode)
+        foreach (var workspace in active)
         {
-            var notesPath = Path.Combine(cliArgs.ResolveWorkingDirectory(),
-                $"sancho-notes-{DateTime.Now:yyyy-MM-dd}.md");
-            _notes = new StreamWriter(notesPath, append: true, Encoding.UTF8) { AutoFlush = true };
-            display.History.AppendLine(
-                $"📝 Transcribing to {Path.GetFileName(notesPath)} — the assistant is not involved.");
+            if (workspace.NotesMode)
+                workspace.OpenNotes();
+            else
+                workspace.AppendLine("🎤 Live transcription + assistant started.");
+
+            if (workspace.SubscribesToOthers)
+                workspace.AppendLine("🎤 Me + 🔊 Others — meeting mode, lines labeled Me/Others.");
+
+            if (workspace.Agent is { ContinueSession: true })
+                workspace.PrintContinuedSession();
+
+            // Render the transcript panel immediately so the task area is visible on startup.
+            workspace.ClearTranscript();
+            workspace.SetStatus(_transcriptionConnected
+                ? "transcription: connected"
+                : "transcription: connecting…",
+                _transcriptionConnected ? Display.HistoryColor.Ok : Display.HistoryColor.Warn);
+            workspace.SetHint(workspace.IdleHint, Display.HistoryColor.Dim);
+            workspace.UpdateTranscript();
         }
-        else
-        {
-            display.History.AppendLine("🎤 Live transcription + assistant started.");
-        }
-
-        if (MeetingMode)
-            display.History.AppendLine("🎤 Me + 🔊 Others — meeting mode, lines labeled Me/Others.");
-
-        if (agentService is { ContinueSession: true })
-            PrintContinuedSession();
-
-        // Render the transcript panel immediately so the task area is visible on startup.
-        display.Transcript.Clear();
-        SetStatus("transcription: connecting…", Display.HistoryColor.Warn);
-
-        SetHint(IdleHint, Display.HistoryColor.Dim);
-        UpdateTranscript();
 
         // The ALSA mixer knows for certain whether the mic-mute switch is on
         // (the physical button toggles the Capture switch) — warn once at
         // startup; the status bar tracks the live signal from here on.
-        var mutedCards = AlsaMixerCheck.FindMutedCaptureControls(logger);
-        if (mutedCards.Count > 0)
+        var mutedCards = AlsaMixerCheck.FindMutedCaptureControls(_logger);
+        if (mutedCards.Count > 0 && _roster.FirstHealthy is { } warningWorkspace)
         {
             var cardHint = mutedCards[0].Replace("card ", "-c ");
-            display.History.AppendLine(
+            warningWorkspace.AppendLine(
                 $"⚠ Microphone appears muted ({string.Join(", ", mutedCards)}) — unmute with: amixer {cardHint} sset Capture cap",
                 Display.HistoryColor.Warn);
         }
 
+        // Capture runs once per physical source. Fan-out applies the individual
+        // workspace gates after metering, so a mute never hides the live meter.
+        var micFanOut = _micFanOut = new StreamFanOut();
+        var othersFanOut = _othersFanOut = new StreamFanOut();
+        var streams = new List<(string AgentId, bool FromMic, IAsyncEnumerable<byte[]> Audio)>();
+        var streamMetrics = _streamMetrics = new ConcurrentDictionary<
+            (string AgentId, bool FromMic), TranscriptionStreamMetrics>();
+        var streamRegistrations = Channel.CreateUnbounded<(
+            string AgentId, bool FromMic, IAsyncEnumerable<byte[]> Audio)>();
+        _streamWriter = streamRegistrations.Writer;
+        _streamReader = streamRegistrations.Reader;
+        foreach (var workspace in active)
+            _workspaceStreamUnregister[workspace.Id] = RegisterWorkspaceStreams(
+                workspace, loopback is not null, streams, streamMetrics, micFanOut, othersFanOut);
+        foreach (var stream in streams)
+            streamRegistrations.Writer.TryWrite(stream);
+
         // Finish setup before starting either capture. Missing loopback support
-        // must not leave an already-running microphone. The factory wraps each
-        // source in its stream's mute decorator; metering stays at the publish
-        // boundary, so each meter sees its gated stream.
+        // must not leave an already-running microphone.
         var captureTask = audioSource.CaptureAsync(
-            new LevelTrackedWriter(channel.Writer, micMonitor), captureCts.Token);
+            new LevelTrackedWriter(channel.Writer, _micMonitor), captureCts.Token);
         var loopbackTask = loopback is null
             ? null
             : loopback.CaptureAsync(
-                new LevelTrackedWriter(loopbackChannel!.Writer, _othersMonitor), captureCts.Token);
-        var agentEvents = agentService?.RunAsync(cts.Token);
-        var agentTask = agentEvents is null ? null : ConsumeAgentEventsAsync(agentEvents, cts);
-        var transcribeTask = MeetingMode
-            ? RunMeetingTranscriptionLoopAsync(
-                channel.Reader.ReadAllAsync(cts.Token),
-                loopbackChannel!.Reader.ReadAllAsync(cts.Token),
-                captureCts, cts.Token)
-            : RunTranscriptionLoopAsync(
-                channel.Reader.ReadAllAsync(cts.Token), captureCts, cts.Token);
+                new MultiLevelTrackedWriter(
+                    loopbackChannel!.Writer,
+                    () => _roster.All.Select(workspace => workspace.OthersMonitor)),
+                captureCts.Token);
+
+        var micFanOutTask = PumpFanOutAsync(channel.Reader, micFanOut, captureCts.Token);
+        var othersFanOutTask = loopbackChannel is null
+            ? null
+            : PumpFanOutAsync(loopbackChannel.Reader, othersFanOut, captureCts.Token);
+
+        // Each backend gets its own linked lifetime, so one failure tears down
+        // only that workspace's queue/input while the process and every other
+        // agent keep running.
+        _agentRuns.Clear();
+        _laneRuns.Clear();
+        foreach (var workspace in active)
+            StartWorkspace(workspace, cts.Token);
+
+        // Capture cancellation closes the fan-out writers. Let their readers
+        // drain naturally so the transcription streams can flush their final
+        // VAD segment during graceful shutdown.
+        var transcribeTask = RunMultiTranscriptionLoopAsync(
+            streamRegistrations.Reader, streamMetrics, captureCts, CancellationToken.None);
+
         var micTask = MonitorMicAsync(cts.Token);
-        var localCommandTask = ConsumeLocalCommandsAsync(cts.Token);
+        _activeCts = cts;
+        _captureCts = captureCts;
 
         void OnCancelKeyPress(object? sender, System.ConsoleCancelEventArgs e)
         {
-            // Unix delivers Ctrl+C as SIGINT rather than a keystroke.
-            // Once shutdown has begun, let a further SIGINT terminate instead of
-            // being swallowed by a handler that only cancels an already-cancelled run.
-            if (cts.IsCancellationRequested)
-            {
-                e.Cancel = false;
-                return;
-            }
-            e.Cancel = true;
-            cts.Cancel();
+            // Unix delivers Ctrl+C as SIGINT rather than a keystroke. Both
+            // paths share one handler: a first/second press is always
+            // suppressed (the awaited shutdown runs for the second), and only
+            // a further press while shutdown is requested escapes.
+            e.Cancel = !HandleCancelKeyPress();
         }
 
         System.Console.CancelKeyPress += OnCancelKeyPress;
@@ -306,15 +399,21 @@ public sealed class Orchestrator(
             var cancelTask = Task.Delay(Timeout.Infinite, cts.Token);
             await Task.WhenAny(keyTask, cancelTask);
 
-            // Close the lane to new commits before cancellation is exposed: the
+            // Close the lanes to new commits before cancellation is exposed: the
             // flag removes the window in which a late commit could be accepted
             // and then dropped. Completing the writer still ends the consumer.
-            _localLaneStopped = true;
+            foreach (var workspace in _roster.All)
+                workspace.LocalLane.Stop();
             await cts.CancelAsync();
-            _localCommands.Writer.TryComplete();
-            var shutdownTasks = new List<Task> { captureTask, transcribeTask, micTask, localCommandTask };
+            streamRegistrations.Writer.TryComplete();
+            foreach (var workspace in _roster.All)
+                workspace.LocalLane.Complete();
+
+            var shutdownTasks = new List<Task> { captureTask, transcribeTask, micTask, micFanOutTask };
             if (loopbackTask is not null) shutdownTasks.Add(loopbackTask);
-            if (agentTask is not null) shutdownTasks.Add(agentTask);
+            if (othersFanOutTask is not null) shutdownTasks.Add(othersFanOutTask);
+            shutdownTasks.AddRange(_agentRuns.Values.Select(run => run.Task));
+            shutdownTasks.AddRange(_laneRuns.Values.Select(run => run.Task));
             await Task.WhenAll(shutdownTasks);
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
@@ -323,104 +422,90 @@ public sealed class Orchestrator(
         finally
         {
             System.Console.CancelKeyPress -= OnCancelKeyPress;
-            _notes?.Dispose();
+            foreach (var run in _agentRuns.Values.Concat(_laneRuns.Values))
+                run.Lifetime.Dispose();
+            foreach (var workspace in _roster.All)
+                workspace.Dispose();
+            _runCts = null;
+            _activeCts = null;
+            _captureCts = null;
         }
 
-        display.Complete();
-    }
-
-    /// <summary>
-    /// Prints the resumed session's prior messages into chat in order before
-    /// live content. Internal so the display contract can prove the ordering.
-    /// </summary>
-    internal void PrintContinuedSession()
-    {
-        // Show the full previous session, in order, untruncated.
-        var messages = agentService!.GetSessionMessages();
-        if (messages.Count == 0)
-        {
-            display.History.AppendLine("   (no prior session found)", Display.HistoryColor.Dim);
-            return;
-        }
-
-        display.History.AppendLine("── Continuing session ──", Display.HistoryColor.Dim);
-        foreach (var (isUser, text) in messages)
-        {
-            if (isUser)
-                display.History.AppendLine($"💬 {text}");
-            else
-                display.History.AppendLine($"🤖 {text}", Display.HistoryColor.Claude);
-        }
+        _display.Complete();
     }
 
     // ── Input command handling ────────────────────────────────────
 
     /// <summary>
-    /// Handles one semantic input command. A single <see cref="InputCommand.InterruptOrQuit"/>
-    /// interrupts the in-flight turn; a second one inside the quit window while
-    /// that same turn is unresolved (or while an idle quit is armed) stops the
-    /// run and returns false. <see cref="InputCommand.ToggleMicMute"/> toggles
-    /// the mic mute; <see cref="InputCommand.ToggleOthersMute"/> toggles the
-    /// Others stream in meeting mode and is a no-op elsewhere.
-    /// <see cref="InputCommand.Ignore"/> is effect-free so it never becomes a
-    /// home for behaviour with no producer.
+    /// Handles one semantic input command. Ctrl+C interrupts the selected
+    /// workspace's in-flight turn; a second one inside the quit window stops
+    /// the run and returns false.
     /// </summary>
     internal bool HandleCommand(InputCommand command)
     {
+        if (_agentCreationDialog is { } dialog)
+            return HandleAgentCreationCommand(dialog, command);
+        if (_sessionRenameDialog is { } renameDialog)
+            return HandleSessionRenameCommand(renameDialog, command);
+
+        if (!_display.HasAgents
+            && command is not (InputCommand.InterruptOrQuit or InputCommand.OpenAgentCreationDialog))
+            return true;
+
         switch (command)
         {
             case InputCommand.ToggleMicMute:
-                _micMute.Toggle();
-                RenderMuteChange(_micMute, "🔇 Microphone muted", "🎤 Microphone active");
+                SelectedWorkspace.ToggleMicMute();
                 return true;
 
             case InputCommand.ToggleOthersMute:
-                // F3 is bound mode-blind; outside meeting mode there is no
-                // Others stream, so the intent has no effect at all.
-                if (!MeetingMode)
-                    return true;
-                _othersMute.Toggle();
-                RenderMuteChange(_othersMute, "🔇 Others muted", "🔊 Others active");
+                SelectedWorkspace.ToggleOthersMute();
                 return true;
 
             case InputCommand.InterruptOrQuit:
-                var now = Clock();
-                var armedAt = Interlocked.Read(ref _escalationAt);
-                if (armedAt >= 0 && now - armedAt < QuitWindowMilliseconds)
-                {
-                    // Feedback belongs in the chat pane: the workspace owns the
-                    // alternate screen, so a logger Information line would print
-                    // outside the layout.
-                    display.History.AppendLine("⏹ Stopping Sancho…", Display.HistoryColor.Dim);
-                    logger.LogDebug(
-                        "Second Ctrl+C while the turn was unresolved (or quit was armed): stopping Sancho.");
-                    return false;
-                }
+                return HandleInterruptRequest(Clock(), InterruptSource.Key)
+                    == InterruptOutcome.Continue;
 
-                HandleInterruptRequest(now);
+            case InputCommand.SelectNextAgent:
+                _display.SelectNextAgent();
+                return true;
+
+            case InputCommand.RemoveSelectedAgent:
+                RemoveSelectedAgent();
+                return true;
+
+            case InputCommand.OpenAgentCreationDialog:
+                if (_display.ShowRoster)
+                    OpenAgentCreationDialog();
+                return true;
+
+            case InputCommand.OpenSessionRenameDialog:
+                OpenSessionRenameDialog();
                 return true;
 
             case InputCommand.Scroll scroll:
-                display.Scroll(scroll.Target, scroll.Unit, scroll.Direction);
+                _display.Scroll(scroll.Target, scroll.Unit, scroll.Direction);
                 return true;
 
             case InputCommand.InsertCharacter insert:
-                display.InputRow.Append(insert.Character);
+                _display.InputRow.Append(insert.Character);
                 return true;
 
             case InputCommand.RemoveLastCharacter:
-                display.InputRow.RemoveLastCharacter();
+                _display.InputRow.RemoveLastCharacter();
                 return true;
 
             case InputCommand.ClearDraft:
-                display.InputRow.Clear();
+                _display.InputRow.Clear();
                 return true;
 
             case InputCommand.CommitDraft:
-                CommitTypedDraft();
+                SelectedWorkspace.CommitTypedDraft();
                 return true;
 
             case InputCommand.Ignore:
+            case InputCommand.NavigateBack:
+            case InputCommand.NavigateForward:
                 return true;
 
             default:
@@ -431,379 +516,639 @@ public sealed class Orchestrator(
         }
     }
 
-    /// <summary>
-    /// Classifies the input row's trimmed draft and routes it: ordinary text
-    /// through the utterance funnel, <c>!</c> to the local command lane,
-    /// <c>/</c> to the unbatched agent lane, or a prefix error. The draft is
-    /// cleared only when delivery was accepted. An unavailable row or a refused
-    /// send keeps the draft, so a stop/commit race cannot silently lose text. A
-    /// failed delivery is logged, keeps the draft and never faults the key loop.
-    /// </summary>
-    internal void CommitTypedDraft()
+    private bool HandleAgentCreationCommand(AgentCreationDialog dialog, InputCommand command)
     {
-        if (!display.InputRow.Available)
+        switch (command)
+        {
+            case InputCommand.SelectNextAgent:
+            case InputCommand.RemoveSelectedAgent:
+                return true;
+            case InputCommand.InterruptOrQuit:
+                return HandleInterruptRequest(Clock(), InterruptSource.Key)
+                    == InterruptOutcome.Continue;
+            case InputCommand.Scroll scroll:
+                dialog.MoveSelection(scroll.Direction == ScrollDirection.Older ? -1 : 1);
+                _display.SetCreationDialog(dialog);
+                return true;
+            case InputCommand.NavigateBack:
+                dialog.NavigateBack();
+                _display.SetCreationDialog(dialog);
+                return true;
+            case InputCommand.NavigateForward:
+                dialog.NavigateForward();
+                _display.SetCreationDialog(dialog);
+                return true;
+            case InputCommand.CommitDraft:
+                dialog.Confirm();
+                if (dialog.Choice is { } choice)
+                {
+                    var error = CreateAgent(choice);
+                    if (error is null)
+                    {
+                        _agentCreationDialog = null;
+                        _display.SetCreationDialog(null);
+                    }
+                    else
+                    {
+                        dialog.PrepareRetry(error);
+                        _agentCreationDialog = dialog;
+                        _display.SetCreationDialog(dialog);
+                    }
+                }
+                else
+                    _display.SetCreationDialog(dialog);
+
+                return true;
+            case InputCommand.ClearDraft:
+                dialog.Cancel();
+                _agentCreationDialog = null;
+                _display.SetCreationDialog(null);
+                return true;
+            case InputCommand.ToggleMicMute:
+            case InputCommand.ToggleOthersMute:
+            case InputCommand.InsertCharacter:
+            case InputCommand.RemoveLastCharacter:
+            case InputCommand.OpenAgentCreationDialog:
+            case InputCommand.OpenSessionRenameDialog:
+            case InputCommand.Ignore:
+                return true;
+            default:
+                throw new UnreachableException($"Unhandled picker command: {command.GetType().Name}");
+        }
+    }
+
+    private void OpenAgentCreationDialog()
+    {
+        _agentCreationDialog = new AgentCreationDialog(
+            _installedBackends,
+            _defaultBackend,
+            _launchDirectory,
+            _roster.All.Select(workspace => workspace.Directory),
+            _pickerDirectoryExists,
+            _pickerGetDirectories,
+            notesMode: _cliArgs.Notes);
+        _display.SetCreationDialog(_agentCreationDialog);
+    }
+
+    internal AgentCreationDialog? AgentCreationDialogForTests => _agentCreationDialog;
+    internal SessionRenameDialog? SessionRenameDialogForTests => _sessionRenameDialog;
+
+    private bool HandleSessionRenameCommand(SessionRenameDialog dialog, InputCommand command)
+    {
+        switch (command)
+        {
+            case InputCommand.InterruptOrQuit:
+                return HandleInterruptRequest(Clock(), InterruptSource.Key)
+                    == InterruptOutcome.Continue;
+            case InputCommand.InsertCharacter insert:
+                dialog.Insert(insert.Character);
+                _display.SetRenameDialog(dialog);
+                return true;
+            case InputCommand.RemoveLastCharacter:
+                dialog.RemoveLastCharacter();
+                _display.SetRenameDialog(dialog);
+                return true;
+            case InputCommand.CommitDraft:
+                RenameSelectedWorkspace(dialog);
+                return true;
+            case InputCommand.ClearDraft:
+                _sessionRenameDialog = null;
+                _display.SetRenameDialog(null);
+                return true;
+            case InputCommand.ToggleMicMute:
+            case InputCommand.ToggleOthersMute:
+            case InputCommand.SelectNextAgent:
+            case InputCommand.RemoveSelectedAgent:
+            case InputCommand.OpenAgentCreationDialog:
+            case InputCommand.OpenSessionRenameDialog:
+            case InputCommand.Scroll:
+            case InputCommand.NavigateBack:
+            case InputCommand.NavigateForward:
+            case InputCommand.Ignore:
+                return true;
+            default:
+                throw new UnreachableException($"Unhandled rename dialog command: {command.GetType().Name}.");
+        }
+    }
+
+    private void OpenSessionRenameDialog()
+    {
+        if (!_display.ShowRoster || !_display.HasAgents || _display.IsNewAgentSelected
+            || _persistRoster is null || _agentCreationDialog is not null
+            || _sessionRenameDialog is not null)
             return;
 
-        var pending = display.InputRow.PendingText;
-        if (pending is null)
+        var workspace = _roster.ById(_display.SelectedAgentId);
+        if (workspace is null || !_rosterEntries.Any(entry =>
+                string.Equals(entry.Name, workspace.Name, StringComparison.OrdinalIgnoreCase)))
+            return;
+
+        _sessionRenameDialog = new SessionRenameDialog(workspace.Name);
+        _display.SetRenameDialog(_sessionRenameDialog);
+    }
+
+    private void RenameSelectedWorkspace(SessionRenameDialog dialog)
+    {
+        var workspace = WorkspaceFor(_display.SelectedAgentId);
+        if (workspace is null)
+            return;
+
+        var currentEntryIndex = _rosterEntries.FindIndex(entry =>
+            string.Equals(entry.Name, workspace.Name, StringComparison.OrdinalIgnoreCase));
+        if (currentEntryIndex < 0)
+            return;
+
+        var otherNames = _rosterEntries
+            .Where((_, index) => index != currentEntryIndex)
+            .Select(entry => entry.Name);
+        if (!dialog.TryValidate(otherNames, out var name))
         {
-            display.InputRow.Clear();
+            _display.SetRenameDialog(dialog);
             return;
         }
 
-        bool accepted;
+        var updatedEntries = _rosterEntries.ToArray();
+        updatedEntries[currentEntryIndex] = updatedEntries[currentEntryIndex] with { Name = name };
         try
         {
-            accepted = RouteTypedDraft(TypedCommand.Parse(pending));
+            _persistRoster!(updatedEntries);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (
+            ex is InvalidOperationException or IOException or UnauthorizedAccessException)
         {
-            // The commit was not confirmed, so the text stays. Retrying is safe;
-            // see ADR-0011 for the duplicate window when the throwing send
-            // already left the line queued.
-            logger.LogError(ex, "Typed commit failed");
+            dialog.SetError($"Could not save session name: {ex.Message}");
+            _display.SetRenameDialog(dialog);
             return;
         }
 
-        if (accepted)
-        {
-            display.InputRow.Clear();
-            // A busy assistant has no Ready event, so the queue panel would
-            // otherwise hide a typed commit that TryFlushBuffer did not send.
-            UpdateTranscript();
-        }
-        else if (!NotesMode)
-        {
-            display.InputRow.SetAvailable(false);
-        }
+        _rosterEntries.Clear();
+        _rosterEntries.AddRange(updatedEntries);
+        workspace.Rename(name);
+        _sessionRenameDialog = null;
+        _display.SetRenameDialog(null);
     }
 
-    /// <summary>
-    /// One switch over the closed <see cref="TypedCommand"/> union. Each case
-    /// owns its delivery; a new case must be handled here and fails loudly
-    /// rather than being dropped.
-    /// </summary>
-    private bool RouteTypedDraft(TypedCommand command) => command switch
+    private string? CreateAgent(AgentCreationChoice choice)
     {
-        TypedCommand.Ordinary ordinary => SubmitUtterance(ordinary.Text, fromMic: true),
-        // TryWrite is O(1): the key loop never waits for a process. A stopped or
-        // completed lane refuses the command so the draft is kept.
-        TypedCommand.LocalExecution local =>
-            !_localLaneStopped && _localCommands.Writer.TryWrite(local.Command),
-        TypedCommand.AgentMessage agent => SubmitAgentCommand(agent.Message),
-        TypedCommand.EmptyLocal => RenderPrefixError("⚠ Nothing to run after !"),
-        TypedCommand.EmptyAgent => RenderPrefixError("⚠ Nothing to send after /"),
-        TypedCommand.InvalidLocal => RenderPrefixError("⚠ Local commands must be one line"),
-        _ => throw new UnreachableException($"Unhandled typed command: {command.GetType().Name}"),
-    };
-
-    /// <summary>
-    /// Delivers one typed <c>/</c> message to the unbatched agent lane. It is
-    /// never labelled, joined with speech or routed through the utterance
-    /// funnel; notes mode has no agent and shows a dim error instead.
-    /// </summary>
-    private bool SubmitAgentCommand(string message)
-    {
-        if (NotesMode)
+        if (_createWorkspace is null || _persistRoster is null
+            || _micFanOut is null || _othersFanOut is null || _streamMetrics is null
+            || _captureCts is null || _activeCts is null)
         {
-            return RenderPrefixError("⚠ No agent in --notes mode — /commands need an agent");
+            _logger.LogWarning("New Agent is unavailable before the interactive run is ready.");
+            return "New Agent is unavailable before the interactive run is ready.";
         }
 
-        if (!_inputQueue.AddVerbatim(message))
-            return false;
+        AgentWorkspace? workspace = null;
+        Action? unregisterStreams = null;
+        var previousSelection = _display.SelectedAgentId;
+        var previousEntries = _rosterEntries.ToArray();
+        var persistenceAttempted = false;
+        var paneAdded = false;
+        var rosterAdded = false;
+        try
+        {
+            if (_roster.All.Any(workspace => AgentCreationDialog.DirectoriesEqual(workspace.Directory, choice.Directory)))
+                throw new InvalidOperationException("Choose a directory that is not already assigned to an agent.");
 
-        PresentQueuedLine(message, fromMic: true);
-        return true;
+            var backend = choice switch
+            {
+                AgentCreationChoice.BackendChoice selected => selected.Backend,
+                AgentCreationChoice.NotesChoice => null,
+                _ => throw new UnreachableException($"Unknown agent creation choice: {choice.GetType().Name}.")
+            };
+            var (created, entry) = _createWorkspace(_roster.All.Count + 1, backend, choice.Directory);
+            workspace = created;
+            if (!_display.CanAddAgent(workspace.Id) || !_roster.CanAdd(workspace))
+                throw new InvalidOperationException($"Agent '{workspace.Id}' is already registered.");
+            if (workspace.NotesMode)
+                workspace.PrepareNotes();
+            persistenceAttempted = true;
+            _persistRoster(previousEntries.Append(entry).ToArray());
+
+            _display.AddAgent(workspace.Descriptor);
+            paneAdded = true;
+            _roster.Add(workspace);
+            rosterAdded = true;
+            _rosterEntries.Add(entry);
+            workspace.TurnEnded += () => OnWorkspaceTurnEnded(workspace.Id);
+            workspace.SetInputAvailable(_keyboard.IsAvailable);
+            unregisterStreams = RegisterWorkspaceStreams(
+                workspace, MeetingMode, null, _streamMetrics, _micFanOut, _othersFanOut);
+            _workspaceStreamUnregister[workspace.Id] = unregisterStreams;
+            if (workspace.NotesMode)
+                workspace.AnnounceNotesOpened();
+            else
+                workspace.AppendLine("🎤 Live transcription + assistant started.");
+            if (workspace.SubscribesToOthers)
+                workspace.AppendLine("🎤 Me + 🔊 Others — meeting mode, lines labeled Me/Others.");
+            workspace.SetStatus(_transcriptionConnected
+                ? "transcription: connected"
+                : "transcription: connecting…",
+                _transcriptionConnected ? Display.HistoryColor.Ok : Display.HistoryColor.Warn);
+            workspace.SetHint(workspace.IdleHint, Display.HistoryColor.Dim);
+            workspace.InitializeDisplay();
+            workspace.UpdateTranscript();
+
+            StartWorkspace(workspace, _activeCts.Token);
+            _display.SelectAgent(workspace.Id);
+            return null;
+        }
+        catch (Exception ex) when (
+            ex is InvalidOperationException or IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            try
+            {
+                unregisterStreams?.Invoke();
+                if (workspace is not null)
+                    _workspaceStreamUnregister.Remove(workspace.Id);
+            }
+            catch (Exception cleanupError) when (
+                cleanupError is InvalidOperationException or IOException or ObjectDisposedException)
+            {
+                _logger.LogWarning(cleanupError, "Could not fully unregister failed agent streams.");
+            }
+            if (workspace is not null)
+            {
+                if (rosterAdded)
+                    _roster.Remove(workspace.Id);
+                if (paneAdded)
+                    _display.RemoveAgent(workspace.Id, previousSelection);
+                workspace.LocalLane.Stop();
+                workspace.LocalLane.Complete();
+                try
+                {
+                    workspace.Dispose();
+                }
+                catch (Exception cleanupError) when (
+                    cleanupError is IOException or UnauthorizedAccessException or ObjectDisposedException)
+                {
+                    _logger.LogWarning(cleanupError, "Could not fully dispose the failed agent workspace.");
+                }
+            }
+            if (persistenceAttempted)
+            {
+                try
+                {
+                    _persistRoster(previousEntries);
+                }
+                catch (Exception rollbackError) when (
+                    rollbackError is InvalidOperationException or IOException or UnauthorizedAccessException)
+                {
+                    _logger.LogCritical(rollbackError, "Could not roll back a failed agent roster save.");
+                }
+            }
+            _rosterEntries.Clear();
+            _rosterEntries.AddRange(previousEntries);
+            _logger.LogError("Could not create agent workspace: {Message}", ex.Message);
+            return $"Could not create agent: {ex.Message}";
+        }
     }
 
-    /// <summary>Renders one dim prefix error and treats the draft as accepted.</summary>
-    private bool RenderPrefixError(string message)
+    private void RemoveSelectedAgent()
     {
-        display.History.AppendLine(message, Display.HistoryColor.Dim);
-        return true;
+        if (_display.IsNewAgentSelected || _persistRoster is null)
+            return;
+
+        var id = _display.SelectedAgentId;
+        var workspace = _roster.ById(id);
+        if (workspace is null)
+            return;
+
+        var remainingEntries = _rosterEntries.Where(entry => entry.Name != workspace.Name).ToArray();
+        try
+        {
+            _persistRoster(remainingEntries);
+        }
+        catch (Exception ex) when (
+            ex is InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            workspace.AppendLine($"Could not remove agent: {ex.Message}", Display.HistoryColor.Warn);
+            return;
+        }
+
+        var remainingIds = _display.AgentIds.Where(agentId => agentId != id).ToArray();
+        var selectedIndex = Array.IndexOf(_display.AgentIds.ToArray(), id);
+        if (selectedIndex < 0)
+            selectedIndex = 0;
+        var fallbackId = remainingIds.Length == 0
+            ? ""
+            : remainingIds[Math.Min(selectedIndex, remainingIds.Length - 1)];
+
+        if (_workspaceStreamUnregister.Remove(id, out var unregisterStreams))
+            unregisterStreams();
+
+        var hasAgentRun = _agentRuns.Remove(id, out var agentRun);
+        var hasLaneRun = _laneRuns.Remove(id, out var laneRun);
+        workspace.LocalLane.Stop();
+        workspace.LocalLane.Complete();
+        if (hasAgentRun)
+            agentRun.Lifetime.Cancel();
+        if (hasLaneRun)
+            laneRun.Lifetime.Cancel();
+
+        try
+        {
+            Task.WhenAll(new[]
+                {
+                    hasAgentRun ? agentRun.Task : null,
+                    hasLaneRun ? laneRun.Task : null,
+                }.OfType<Task>())
+                .GetAwaiter().GetResult();
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "An agent task failed while removing workspace {AgentId}.", id);
+        }
+        finally
+        {
+            _roster.Remove(id);
+            _rosterEntries.Clear();
+            _rosterEntries.AddRange(remainingEntries);
+            _display.RemoveAgent(id, fallbackId);
+            if (hasAgentRun)
+                agentRun.Lifetime.Dispose();
+            if (hasLaneRun)
+                laneRun.Lifetime.Dispose();
+            workspace.Dispose();
+        }
     }
 
     /// <summary>
-    /// The single delivery funnel shared by a completed spoken utterance and an
-    /// ordinary typed commit. It owns meeting labelling, notes writing, queue
-    /// insertion, the plain echo and the flush, and decides acceptance before
-    /// any output. Assumes a non-empty trimmed line. Returns false when delivery
-    /// was refused, so the caller can keep the user's text.
+    /// The one Ctrl+C path for both the intercepted key and SIGINT. Take the
+    /// quit-arm gate, briefly read the selection, then release the gate before
+    /// any suppression, interrupt, or pane write. A first press always records
+    /// the targeted workspace (so a second press before that turn resolves
+    /// still quits); the targeted workspace's terminal/Ready is the only thing
+    /// that clears it.
     /// </summary>
-    internal bool SubmitUtterance(string text, bool fromMic)
+    private InterruptOutcome HandleInterruptRequest(long now, InterruptSource source)
     {
-        if (MeetingMode)
-            text = (fromMic ? "Me: " : "Others: ") + text;
+        if (Volatile.Read(ref _quitRequested) != 0)
+            return InterruptOutcome.ForceTerminate;
 
-        if (NotesMode)
-            return AppendNote(text);
+        string selectedId;
+        bool secondPress;
+        lock (_quitArmGate)
+        {
+            selectedId = _display.SelectedAgentId;
+            if (_quitArm is { } arm && now - arm.Ticks < QuitWindowMilliseconds)
+            {
+                _quitArm = null;
+                secondPress = true;
+            }
+            else
+            {
+                _quitArm = new QuitArm(selectedId, now);
+                secondPress = false;
+            }
+        }
 
-        if (!_inputQueue.Add(text, fromMic))
-            return false;
+        if (secondPress)
+        {
+            Interlocked.Exchange(ref _quitRequested, 1);
+            var selected = WorkspaceFor(selectedId);
+            // Feedback belongs in the chat pane: the workspace owns the
+            // alternate screen, so a logger Information line would print
+            // outside the layout.
+            selected?.AppendLine("⏹ Stopping Sancho…", Display.HistoryColor.Dim);
+            _logger.LogDebug("Second Ctrl+C ({Source}): stopping Sancho.", source);
+            _runCts?.Cancel();
+            return InterruptOutcome.Quit;
+        }
 
-        PresentQueuedLine(text, fromMic);
-        return true;
-    }
-
-    /// <summary>
-    /// The shared presentation tail: plain output prints each line once at
-    /// capture, then the queue flush runs. Ordinary lines and unbatched agent
-    /// messages use the same speaker/plain decision.
-    /// </summary>
-    private void PresentQueuedLine(string text, bool fromMic)
-    {
-        if (display.IsPlain)
-            display.History.AppendLine($"💬 {text}", SpeakerColor(fromMic, MeetingMode));
-
-        TryFlushBuffer();
-    }
-
-    /// <summary>
-    /// One Ctrl+C press: abandon the agent's in-flight turn, or arm the idle
-    /// quit when there is none. The arm is recorded before
-    /// <see cref="AgentService.Interrupt"/> so a terminal event processed during
-    /// the call cannot be overwritten by a stale arm.
-    /// </summary>
-    private void HandleInterruptRequest(long now)
-    {
-        Interlocked.Exchange(ref _escalationAt, now);
-        _suppressTurnOutput = true;
-
-        if (agentService?.Interrupt() == true)
+        var workspace = WorkspaceFor(selectedId);
+        if (workspace is null)
+            return InterruptOutcome.Continue;
+        // Set suppression before Interrupt(): a terminal event caused
+        // synchronously by Interrupt() must already observe it.
+        workspace.TurnState.Suppress();
+        if (workspace.Agent?.Interrupt() == true)
         {
             // The press owns this line. Waiting for TurnInterrupted alone can
             // leave no feedback when a cancellation backend resolves the turn
             // as TurnComplete or shutdown drops the acknowledgement; not
             // rendering it on the event keeps the line exactly once.
-            display.History.AppendLine("⏹ Interrupted", Display.HistoryColor.Dim);
-            logger.LogDebug("Interrupted the in-flight assistant turn.");
-            return;
+            workspace.AppendLine("⏹ Interrupted", Display.HistoryColor.Dim);
+            _logger.LogDebug("Interrupted the in-flight assistant turn ({Source}).", source);
+            return InterruptOutcome.Continue;
         }
 
         // Nothing was in flight: keep the run alive and arm the double press.
-        _suppressTurnOutput = false;
-        display.History.AppendLine(
+        workspace.TurnState.ClearSuppression();
+        workspace.AppendLine(
             "⏹ Nothing to interrupt — press Ctrl+C again to quit", Display.HistoryColor.Dim);
-        logger.LogDebug("Ctrl+C with no in-flight turn: quit armed.");
+        _logger.LogDebug("Ctrl+C with no in-flight turn: quit armed ({Source}).", source);
+        return InterruptOutcome.Continue;
     }
 
     /// <summary>
-    /// Renders the single interruption marker for a stopped turn and returns the
-    /// cue to the listening state. The queue is left untouched; the following
-    /// <see cref="AgentEvent.Ready"/> flushes it as the next turn.
+    /// The SIGINT entry point. Returns true only for the escape hatch (a press
+    /// after shutdown was already requested); every first/second press returns
+    /// false and is suppressed. The caller maps this with
+    /// <c>e.Cancel = !HandleCancelKeyPress()</c>.
     /// </summary>
-    private void RenderInterruptedTurn()
+    internal bool HandleCancelKeyPress()
+        => HandleInterruptRequest(Clock(), InterruptSource.Signal) == InterruptOutcome.ForceTerminate;
+
+    /// <summary>Clears the arm only for its targeted workspace, never another agent's boundary.</summary>
+    private void OnWorkspaceTurnEnded(string workspaceId)
     {
-        // The press already rendered the one marker, so the acknowledgement
-        // must not add a second line; it only restores the listening cue.
-        logger.LogDebug("Assistant turn interrupted.");
-        SetHint(IdleHint, Display.HistoryColor.Dim);
-        UpdateTranscript();
+        lock (_quitArmGate)
+        {
+            if (_quitArm is { } arm && arm.WorkspaceId == workspaceId)
+                _quitArm = null;
+        }
     }
 
-    /// <summary>
-    /// Reports one stream's mute change with a single dim line and repaints the
-    /// hint and status from the composed state.
-    /// </summary>
-    private void RenderMuteChange(StreamMute mute, string mutedLine, string activeLine)
-    {
-        display.History.AppendLine(
-            mute.IsMuted ? mutedLine : activeLine,
-            Display.HistoryColor.Dim);
-        SetHint(IdleHint, Display.HistoryColor.Dim);
-        UpdateTranscript();
-        RenderStatus();
-    }
+    private readonly record struct QuitArm(string WorkspaceId, long Ticks);
 
-    // ── Agent event consumer ───────────────────────────────────────
+    // ── Workspace seams ──────────────────────────────────────────
 
-    internal async Task ConsumeAgentEventsAsync(
+    /// <summary>Classifies and routes the selected input row's draft.</summary>
+    internal void CommitTypedDraft() => SelectedWorkspace.CommitTypedDraft();
+
+    /// <summary>The shared speech/typed delivery funnel for the selected agent.</summary>
+    internal bool SubmitUtterance(string text, bool fromMic)
+        => SelectedWorkspace.SubmitUtterance(text, fromMic);
+
+    /// <summary>Sends the selected agent's pending batch on its Ready.</summary>
+    internal void TryFlushBuffer() => SelectedWorkspace.TryFlushBuffer();
+
+    /// <summary>Consumes one backend's event stream into that agent's state (test seam).</summary>
+    internal Task ConsumeAgentEventsAsync(
         IAsyncEnumerable<AgentEvent> events, CancellationTokenSource lifetime)
+        => Workspace.ConsumeAgentEventsAsync(events, lifetime);
+
+    /// <summary>Consumes transcription events into the selected agent's state.</summary>
+    internal Task ConsumeTranscriptionEvents(
+        IAsyncEnumerable<TranscriptionEvent> events,
+        CancellationTokenSource captureCts,
+        CancellationToken ct)
+        => ConsumeTranscriptionEventsCore(events, captureCts, ct);
+
+    /// <summary>Runs the selected agent's serial local-command lane (test seam).</summary>
+    internal Task ConsumeLocalCommandsAsync(CancellationToken ct)
+        => Workspace.LocalLane.RunAsync(ct);
+
+    /// <summary>Redraws the selected agent's status bar.</summary>
+    internal void RenderStatus() => SelectedWorkspace.RenderStatus();
+
+    /// <summary>Prints the selected agent's resumed-session messages in order.</summary>
+    internal void PrintContinuedSession() => SelectedWorkspace.PrintContinuedSession();
+
+    // ── Transcription loop ─────────────────────────────────────────
+
+    private async Task RunTranscriptionLoopAsync(
+        IAsyncEnumerable<byte[]> audioInput, CancellationTokenSource captureCts, CancellationToken ct)
+        => await ConsumeTranscriptionEventsCore(
+            _transcriptionService.TranscribeAsync(audioInput, ct), captureCts, ct);
+
+    private async Task RunMultiTranscriptionLoopAsync(
+        ChannelReader<(string AgentId, bool FromMic, IAsyncEnumerable<byte[]> Audio)> streams,
+        ConcurrentDictionary<(string AgentId, bool FromMic), TranscriptionStreamMetrics> metrics,
+        CancellationTokenSource captureCts,
+        CancellationToken ct)
+        => await ConsumeTranscriptionEventsCore(
+            _transcriptionService.TranscribeStreamsAsync(streams, metrics, ct), captureCts, ct);
+
+    private Action RegisterWorkspaceStreams(
+        AgentWorkspace workspace,
+        bool hasLoopback,
+        List<(string AgentId, bool FromMic, IAsyncEnumerable<byte[]> Audio)>? initialStreams,
+        ConcurrentDictionary<(string AgentId, bool FromMic), TranscriptionStreamMetrics> metrics,
+        StreamFanOut micFanOut,
+        StreamFanOut othersFanOut)
     {
-        var ct = lifetime.Token;
+        var micMetrics = metrics.GetOrAdd((workspace.Id, true), _ => new TranscriptionStreamMetrics());
+        var micBuffer = new AgentStreamBuffer(
+            BufferedAudioSeconds * 1000 / AudioChunkMilliseconds, micMetrics);
+        AgentStreamBuffer? othersBuffer = null;
+        micFanOut.Subscribe(workspace.Id, new GatedAudioWriter(micBuffer.Writer, workspace.MicMute));
+        var micStream = (workspace.Id, true, micBuffer.ReadAllAsync());
+
+        if (workspace.SubscribesToOthers && hasLoopback)
+        {
+            var othersMetrics = metrics.GetOrAdd((workspace.Id, false), _ => new TranscriptionStreamMetrics());
+            othersBuffer = new AgentStreamBuffer(
+                BufferedAudioSeconds * 1000 / AudioChunkMilliseconds, othersMetrics);
+            othersFanOut.Subscribe(workspace.Id, new GatedAudioWriter(othersBuffer.Writer, workspace.OthersMute));
+        }
+
+        var cleaned = 0;
+        void Unregister()
+        {
+            if (Interlocked.Exchange(ref cleaned, 1) != 0)
+                return;
+            micFanOut.Unsubscribe(workspace.Id);
+            othersFanOut.Unsubscribe(workspace.Id);
+            micBuffer.Abort();
+            othersBuffer?.Abort();
+            metrics.TryRemove((workspace.Id, true), out _);
+            metrics.TryRemove((workspace.Id, false), out _);
+        }
+
         try
         {
-            await foreach (var evt in events.WithCancellation(ct))
+            if (initialStreams is not null)
             {
-                // Every event except a tool event is a run boundary: close first,
-                // so the run's line precedes the boundary event's own output.
-                if (evt is not (AgentEvent.ToolUse or AgentEvent.ToolResult))
-                    CloseToolRun();
-
-                switch (evt)
-                {
-                    case AgentEvent.Ready:
-                        EndTurnLifecycle();
-                        _inputQueue.MarkReady();
-                        TryFlushBuffer();
-                        break;
-
-                    case AgentEvent.TurnStart:
-                        ClearEscalation();
-                        if (!_suppressTurnOutput)
-                            display.History.AppendLine("🤖", Display.HistoryColor.Claude);
-                        break;
-
-                    case AgentEvent.AssistantText(var text):
-                        if (!_suppressTurnOutput)
-                            display.History.AppendLine(text, color: Display.HistoryColor.Claude);
-                        break;
-
-                    case AgentEvent.ToolUse(var name, var preview):
-                        if (!_suppressTurnOutput)
-                            _toolRun.AddUse(name, preview);
-                        break;
-
-                    case AgentEvent.ToolResult(_, var isError):
-                        if (!_suppressTurnOutput)
-                            _toolRun.AddResult(isError);
-                        break;
-
-                    case AgentEvent.TurnComplete:
-                        EndTurnLifecycle();
-                        break;
-
-                    case AgentEvent.TurnInterrupted:
-                        EndTurnLifecycle();
-                        RenderInterruptedTurn();
-                        break;
-
-                    case AgentEvent.Status(var msg, _) when msg.StartsWith(
-                        "[claude-code:unrecognized_model]", StringComparison.Ordinal):
-                        // Claude Code's model-registry warning when a third-party backend
-                        // model id (e.g. DeepSeek) is configured — benign, keep it out of
-                        // the transcript but still available at Debug verbosity.
-                        logger.LogDebug("Ignored agent stderr diagnostic: {Msg}", msg);
-                        break;
-
-                    case AgentEvent.Status(var msg, _):
-                        if (!_suppressTurnOutput)
-                            display.History.AppendLine(msg, Display.HistoryColor.Dim);
-                        break;
-
-                    case AgentEvent.Error(var msg):
-                        // Always visible: a real failure must not be hidden by an
-                        // interrupt. It does not clear suppression, so late output
-                        // from the abandoned turn stays hidden.
-                        logger.LogError("Agent error: {Msg}", msg);
-                        display.History.AppendLine($"⚠ {msg}");
-                        break;
-
-                    default:
-                        // A new AgentEvent case must be handled here; CS8509 does not
-                        // protect switch statements, so this arm fails loudly instead
-                        // of dropping the event silently.
-                        throw new UnreachableException($"Unhandled agent event: {evt.GetType().Name}");
-                }
+                initialStreams.Add(micStream);
+                if (othersBuffer is not null)
+                    initialStreams.Add((workspace.Id, false, othersBuffer.ReadAllAsync()));
             }
+            else
+            {
+                if (!(_streamWriter?.TryWrite(micStream) ?? false))
+                    throw new InvalidOperationException("Transcription streams are no longer accepting agents.");
+                if (othersBuffer is not null
+                    && !(_streamWriter?.TryWrite((workspace.Id, false, othersBuffer.ReadAllAsync())) ?? false))
+                    throw new InvalidOperationException("Transcription streams are no longer accepting agents.");
+            }
+        }
+        catch
+        {
+            Unregister();
+            throw;
+        }
+
+        workspace.FailedEvent += Unregister;
+        return Unregister;
+    }
+
+    private void StartWorkspace(AgentWorkspace workspace, CancellationToken runToken)
+    {
+        if (workspace.Agent is { } agent)
+        {
+            var lifetime = CancellationTokenSource.CreateLinkedTokenSource(runToken);
+            _agentRuns.Add(
+                workspace.Id,
+                (lifetime, workspace.ConsumeAgentEventsAsync(agent.RunAsync(lifetime.Token), lifetime)));
+        }
+
+        var laneLifetime = CancellationTokenSource.CreateLinkedTokenSource(runToken);
+        _laneRuns.Add(workspace.Id, (laneLifetime, workspace.LocalLane.RunAsync(laneLifetime.Token)));
+    }
+
+    private static async Task PumpFanOutAsync(
+        ChannelReader<byte[]> reader,
+        StreamFanOut fanOut,
+        CancellationToken ct)
+    {
+        try
+        {
+            await foreach (var chunk in reader.ReadAllAsync(ct))
+                fanOut.Publish(chunk);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
         }
         finally
         {
-            // Close (or discard, while suppression is still set) before the flag
-            // clears, so a boundary flush and the end flush cannot double-emit.
-            CloseToolRun();
-            _suppressTurnOutput = false;
-            _inputQueue.Stop();
-            display.InputRow.SetAvailable(false);
-            if (!ct.IsCancellationRequested)
-            {
-                display.History.AppendLine("🛑 Assistant stopped — restart Sancho to resume.", Display.HistoryColor.Error);
-                UpdateTranscript();
-                lifetime.Cancel();
-            }
+            fanOut.Complete();
         }
     }
 
-    // ── Local command consumer ─────────────────────────────────────
-
-    /// <summary>
-    /// Runs queued <c>!</c> commands one at a time in issue order. A failure
-    /// from one command is logged and the loop continues, so one bad command
-    /// cannot kill the lane. Only cancellation or writer completion ends it.
-    /// Internal, like <see cref="ConsumeAgentEventsAsync"/>, so a headless test
-    /// can drive the loop without the audio/transcription stack.
-    /// </summary>
-    internal async Task ConsumeLocalCommandsAsync(CancellationToken ct)
+    private sealed class GatedAudioWriter(
+        ChannelWriter<byte[]> inner,
+        StreamMute mute) : ChannelWriter<byte[]>
     {
-        string workingDirectory;
-        try
+        public override bool TryWrite(byte[] item) => mute.Forward(item, inner);
+        public override ValueTask<bool> WaitToWriteAsync(CancellationToken cancellationToken = default)
+            => inner.WaitToWriteAsync(cancellationToken);
+        public override async ValueTask WriteAsync(byte[] item, CancellationToken cancellationToken = default)
         {
-            workingDirectory = cliArgs.ResolveWorkingDirectory();
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!TryWrite(item))
+                throw new ChannelClosedException();
         }
-        catch (UsageError ex)
-        {
-            // The lane cannot run anything. Close it so later `!` commits are
-            // refused and keep the user's draft instead of being accepted and
-            // silently dropped.
-            _localLaneStopped = true;
-            _localCommands.Writer.TryComplete();
-            logger.LogError("Cannot run local commands: {Message}", ex.Message);
-            return;
-        }
-
-        try
-        {
-            await foreach (var command in _localCommands.Reader.ReadAllAsync(ct))
-            {
-                try
-                {
-                    await _localCommand.RunAsync(command, workingDirectory, ct);
-                }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested)
-                {
-                    return;
-                }
-                catch (Exception ex)
-                {
-                    logger.LogError(ex, "Local command failed.");
-                }
-            }
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-        }
+        public override bool TryComplete(Exception? error = null) => inner.TryComplete(error);
     }
 
-    /// <summary>Clears the pending quit arm; every turn lifecycle event calls this.</summary>
-    private void ClearEscalation() => Interlocked.Exchange(ref _escalationAt, -1);
-
-    /// <summary>
-    /// Emits the pending tool-call run at its boundary, or discards it while the
-    /// turn's output is suppressed. Runs only on the agent-event consumer thread;
-    /// <see cref="ToolCallRun.TryClose"/> empties the run so it cannot be emitted twice.
-    /// </summary>
-    private void CloseToolRun()
+    private sealed class MultiLevelTrackedWriter(
+        ChannelWriter<byte[]> inner,
+        Func<IEnumerable<AudioLevelMonitor>> monitors) : ChannelWriter<byte[]>
     {
-        if (_suppressTurnOutput)
+        public override bool TryWrite(byte[] item)
         {
-            _toolRun.Discard();
-            return;
+            foreach (var monitor in monitors())
+                monitor.Update(item);
+            return inner.TryWrite(item);
         }
 
-        if (_toolRun.TryClose(out var summary))
-            display.History.AppendToolCall(summary);
+        public override ValueTask<bool> WaitToWriteAsync(CancellationToken cancellationToken = default)
+            => inner.WaitToWriteAsync(cancellationToken);
+
+        public override async ValueTask WriteAsync(byte[] item, CancellationToken cancellationToken = default)
+        {
+            foreach (var monitor in monitors())
+                monitor.Update(item);
+            await inner.WriteAsync(item, cancellationToken);
+        }
+
+        public override bool TryComplete(Exception? error = null) => inner.TryComplete(error);
     }
-
-    /// <summary>
-    /// Resets the per-turn key state: a turn ending clears the quit arm and stops
-    /// hiding the abandoned turn's output. Every terminal/ready event uses this so
-    /// neither half can be forgotten.
-    /// </summary>
-    private void EndTurnLifecycle()
-    {
-        ClearEscalation();
-        _suppressTurnOutput = false;
-    }
-
-    // ── Transcription loop ─────────────────────────────────────────
-
-    private async Task RunTranscriptionLoopAsync(
-        IAsyncEnumerable<byte[]> audioInput, CancellationTokenSource captureCts, CancellationToken ct)
-        => await ConsumeTranscriptionEvents(
-            transcriptionService.TranscribeAsync(audioInput, ct), captureCts, ct);
 
     /// <summary>Meeting mode: two sources, tagged events, same consumer.</summary>
     private async Task RunMeetingTranscriptionLoopAsync(
@@ -811,10 +1156,14 @@ public sealed class Orchestrator(
         IAsyncEnumerable<byte[]> loopbackInput,
         CancellationTokenSource captureCts,
         CancellationToken ct)
-        => await ConsumeTranscriptionEvents(
-            transcriptionService.TranscribeMeetingAsync(micInput, loopbackInput, ct), captureCts, ct);
+        => await ConsumeTranscriptionEventsCore(
+            _transcriptionService.TranscribeMeetingAsync(micInput, loopbackInput, ct), captureCts, ct);
 
-    internal async Task ConsumeTranscriptionEvents(
+    /// <summary>
+    /// Multi-agent events route by workspace id; connection-wide events are
+    /// broadcast to every active workspace.
+    /// </summary>
+    private async Task ConsumeTranscriptionEventsCore(
         IAsyncEnumerable<TranscriptionEvent> events,
         CancellationTokenSource captureCts,
         CancellationToken ct)
@@ -825,190 +1174,35 @@ public sealed class Orchestrator(
         // can never be interrupted and Ctrl+C hangs in Task.WhenAll.
         await foreach (var evt in events.WithCancellation(ct))
         {
-            switch (evt)
+            if (evt is TranscriptionEvent.Failed)
+                captureCts.Cancel();
+            if (evt is TranscriptionEvent.Connected)
+                _transcriptionConnected = true;
+            if (evt is TranscriptionEvent.Connected or TranscriptionEvent.Failed or TranscriptionEvent.Reconnecting)
             {
-                case TranscriptionEvent.Delta delta:
-                    _currentDelta = (_currentDelta ?? "") + delta.Text;
-                    UpdateTranscript();
-                    break;
-
-                case TranscriptionEvent.Completed completed:
-                    _currentDelta = null;
-                    SetHint(IdleHint, Display.HistoryColor.Dim);
-                    var sentence = completed.Transcript.Trim();
-                    if (!string.IsNullOrWhiteSpace(sentence))
-                        SubmitUtterance(sentence, completed.FromMic);
-
-                    // Kept here because this refresh also covers an empty or
-                    // hint-only completion, which the funnel never sees.
-                    UpdateTranscript();
-                    SetStatus("transcription: connected", Display.HistoryColor.Ok);
-                    break;
-
-                case TranscriptionEvent.SpeechDetected speech:
-                    // Activity lives in the hint line — the status label only
-                    // ever shows the connection state (connected/reconnecting/
-                    // failed), so it stays untouched here.
-                    SetHint(ListeningHint(speech.FromMic), Display.HistoryColor.Ok);
-                    UpdateTranscript();
-                    break;
-
-                case TranscriptionEvent.Decoding decoding:
-                    SetHint(TranscribingHint(decoding.FromMic), Display.HistoryColor.Ok);
-                    UpdateTranscript();
-                    break;
-
-                case TranscriptionEvent.CandidateDropped:
-                    // The decode finished but the audio was judged non-speech:
-                    // nothing is shown, sent or appended, and the hint returns
-                    // to the idle prompt instead of staying on "Transcribing…".
-                    _currentDelta = null;
-                    SetHint(IdleHint, Display.HistoryColor.Dim);
-                    UpdateTranscript();
-                    break;
-
-                case TranscriptionEvent.Connected:
-                    SetStatus("transcription: connected", Display.HistoryColor.Ok);
-                    SetHint(IdleHint, Display.HistoryColor.Dim);
-                    UpdateTranscript();
-                    break;
-
-                case TranscriptionEvent.Reconnecting(var msg):
-                    logger.LogWarning("Transcription reconnect: {Message}", msg);
-                    SetStatus("transcription: reconnecting", Display.HistoryColor.Warn);
-                    _currentDelta = null; // the server lost its partial transcript too
-                    SetHint(null, Display.HistoryColor.Dim);
-                    UpdateTranscript();
-                    display.History.AppendLine($"⚠ {msg}");
-                    break;
-
-                case TranscriptionEvent.Failed(var msg):
-                    logger.LogError("Transcription failed: {Message}", msg);
-                    SetStatus("transcription: failed", Display.HistoryColor.Error);
-                    SetHint(null, Display.HistoryColor.Dim);
-                    UpdateTranscript();
-                    display.History.AppendLine($"🛑 {msg}", Display.HistoryColor.Error);
-                    display.History.AppendLine(
-                        "   Transcription stopped — restart Sancho to resume.",
-                        Display.HistoryColor.Dim);
-                    captureCts.Cancel();
-                    break;
+                foreach (var workspace in _roster.All.Where(workspace => !workspace.IsFailed))
+                    workspace.ApplyTranscriptionEvent(evt, captureCts);
+            }
+            else if (evt is IAgentTranscriptionEvent { AgentId: { } agentId }
+                     && _roster.ById(agentId) is { } workspace)
+            {
+                workspace.ApplyTranscriptionEvent(evt, captureCts);
+            }
+            else if (WorkspaceFor(_display.SelectedAgentId) is { } selected)
+            {
+                selected.ApplyTranscriptionEvent(evt, captureCts);
             }
         }
     }
 
-    /// <summary>
-    /// Appends one transcribed utterance to the notes file (<c>--notes</c>
-    /// mode). One line per utterance; failures warn but never kill the run.
-    /// </summary>
-    private bool AppendNote(string text)
-    {
-        try
-        {
-            _notes!.WriteLine(text);
-            return true;
-        }
-        catch (Exception ex) when (ex is IOException or ObjectDisposedException)
-        {
-            logger.LogError("Could not write notes: {Message}", ex.Message);
-            display.History.AppendLine($"⚠ Could not write notes: {ex.Message}", Display.HistoryColor.Error);
-            return false;
-        }
-    }
-
-    // ── Status bar ────────────────────────────────────────────────
-
-    /// <summary>Sets the transcription-state part of the status bar; the live mic suffix is appended on render.</summary>
-    private void SetStatus(string text, Display.HistoryColor color)
-    {
-        _statusBase = text;
-        _statusColor = color;
-        RenderStatus();
-    }
-
-    /// <summary>Sets the cue rendered where the next sentence will appear (null hides it).</summary>
-    private void SetHint(string? text, Display.HistoryColor color)
-    {
-        _hintText = text;
-        _hintColor = color;
-    }
-
-    /// <summary>Redraws the status bar: transcription state + live stream levels.</summary>
-    internal void RenderStatus()
-    {
-        var micMuted = _micMute.IsMuted;
-        var othersMuted = MeetingMode && _othersMute.IsMuted;
-
-        // No "no signal" text: silence shows as a flat meter; clipping
-        // warns once in the history above. While muted the monitor sees no
-        // audio, so its stale state is ignored and the live suffix is
-        // replaced by a persistent muted indicator.
-        if (!micMuted)
-        {
-            var clipped = micMonitor.IsClipped;
-            if (clipped && !_clipWarned)
-            {
-                // One-time warning per observed clipping episode. The signal
-                // alone cannot identify the microphone or hardware cause.
-                _clipWarned = true;
-                display.History.AppendLine(
-                    "⚠ Microphone samples have repeatedly reached full scale (clipping). Lower the input volume or select another microphone.",
-                    Display.HistoryColor.Warn);
-            }
-            else if (!clipped)
-            {
-                _clipWarned = false;
-            }
-        }
-
-        // "me:" in meeting mode matches the hint vocabulary; single-stream
-        // mode keeps the long-standing "mic:" label. Each stream renders its
-        // own live meter or its muted indicator. The meters color themselves
-        // (default/white); the outer color applies to the connection label
-        // only, so it never changes with signal state.
-        var suffix = StreamStatusSuffix(fromMic: true, micMuted);
-        if (MeetingMode)
-            suffix += StreamStatusSuffix(fromMic: false, othersMuted);
-
-        // The redirected stream never emits the live meter; only the muted
-        // indicators are part of its status text, and each prints when it
-        // changes. The helper is bare so no ANSI leaks onto the plain path.
-        var plain = _statusBase;
-        if (micMuted)
-            plain += "   " + MutedStatus(MicLabel);
-        if (othersMuted)
-            plain += "   " + MutedStatus("others");
-        display.Transcript.SetStatus(_statusBase + suffix, plain, _statusColor);
-    }
-
-    private string MicLabel => MeetingMode ? "me" : "mic";
-
-    private const string MutedIndicator = "🔇 muted";
-
-    /// <summary>The bare muted text for one stream; the caller adds colour on the interactive path only.</summary>
-    private static string MutedStatus(string label) => $"{label}: {MutedIndicator}";
-
-    /// <summary>
-    /// One stream's status suffix: its live meter, or a persistent muted
-    /// indicator in its place. The default-colour prefix keeps the label from
-    /// inheriting the connection-state colour in both branches.
-    /// </summary>
-    private string StreamStatusSuffix(bool fromMic, bool muted)
-    {
-        var label = fromMic ? MicLabel : "others";
-        var monitor = fromMic ? micMonitor : _othersMonitor;
-        var body = muted ? MutedStatus(label) : $"{label}: {LevelMeter(monitor.Level)}";
-        return $"{Display.HistoryColor.Default.Ansi}   {body}";
-    }
-
-    /// <summary>Re-renders the status bar at 10 Hz so the mic meter feels live and signal loss appears without any event.</summary>
+    /// <summary>Re-renders the selected status at 10 Hz so live signal loss appears without an event.</summary>
     private async Task MonitorMicAsync(CancellationToken ct)
     {
         try
         {
             while (!ct.IsCancellationRequested)
             {
-                RenderStatus();
+                WorkspaceFor(_display.SelectedAgentId)?.RenderStatus();
                 await Task.Delay(100, ct);
             }
         }
@@ -1035,17 +1229,6 @@ public sealed class Orchestrator(
         return $"[{green}{ramp[..filled]}{reset}{shell}]{reset}";
     }
 
-    // ── Transcript panel ───────────────────────────────────────────
-
-    private void UpdateTranscript()
-    {
-        var lines = _inputQueue.Snapshot()
-            .Select(line => new Display.TranscriptLine(
-                line.Text, SpeakerColor(line.FromMic, MeetingMode)))
-            .ToArray();
-        display.Transcript.Set(lines, _currentDelta, _hintText, _hintColor);
-    }
-
     /// <summary>
     /// Maps a stream identity to its transcript colour. Meeting mode gives each
     /// speaker a stable colour; every other mode renders plain. The display
@@ -1055,33 +1238,4 @@ public sealed class Orchestrator(
         => meeting
             ? (fromMic ? Display.HistoryColor.Me : Display.HistoryColor.Others)
             : null;
-
-    // ── Buffer flush ───────────────────────────────────────────────
-
-    internal void TryFlushBuffer()
-    {
-        try
-        {
-            var batch = _inputQueue.TrySend(agentService!.Send);
-            if (batch is null) return;
-            // Colourise the whole batch only when meeting mode is on and the
-            // output is a real console; the plain path already printed each
-            // utterance at capture, so it must not echo the batch again.
-            var colorize = MeetingMode && !display.IsPlain;
-            if (!display.IsPlain)
-            {
-                foreach (var line in batch)
-                    display.History.AppendLine(
-                        $"💬 {line.Text}",
-                        SpeakerColor(line.FromMic, colorize));
-            }
-            UpdateTranscript();
-        }
-        catch (InvalidOperationException ex)
-        {
-            logger.LogError(ex, "Assistant rejected buffered input");
-            display.History.AppendLine($"⚠ Assistant could not accept input: {ex.Message}", Display.HistoryColor.Error);
-            UpdateTranscript();
-        }
-    }
 }

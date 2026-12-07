@@ -22,6 +22,12 @@ public static class KeyBindings
             return new InputCommand.ToggleMicMute();
         if (key.Key == ConsoleKey.F3)
             return new InputCommand.ToggleOthersMute();
+        if (key.Key == ConsoleKey.N && (key.Modifiers & ConsoleModifiers.Control) != 0)
+            return new InputCommand.OpenAgentCreationDialog();
+        if (key.Key == ConsoleKey.R && (key.Modifiers & ConsoleModifiers.Control) != 0)
+            return new InputCommand.OpenSessionRenameDialog();
+        if (key.Key == ConsoleKey.Delete && (key.Modifiers & ConsoleModifiers.Control) != 0)
+            return new InputCommand.RemoveSelectedAgent();
 
         // Chat scrolls on the plain arrows; Shift moves the same keys to the
         // queue. Terminals commonly translate the wheel to Up/Down while the
@@ -32,6 +38,12 @@ public static class KeyBindings
             return new InputCommand.Scroll(target, ScrollUnit.Line, ScrollDirection.Older);
         if (key.Key == ConsoleKey.DownArrow)
             return new InputCommand.Scroll(target, ScrollUnit.Line, ScrollDirection.Newer);
+        if (key.Key == ConsoleKey.Tab && (key.Modifiers & ConsoleModifiers.Shift) != 0)
+            return new InputCommand.SelectNextAgent();
+        if (key.Key == ConsoleKey.LeftArrow)
+            return new InputCommand.NavigateBack();
+        if (key.Key == ConsoleKey.RightArrow)
+            return new InputCommand.NavigateForward();
         if (key.Key == ConsoleKey.PageUp)
             return new InputCommand.Scroll(target, ScrollUnit.Page, ScrollDirection.Older);
         if (key.Key == ConsoleKey.PageDown)

@@ -35,7 +35,10 @@ public class WorkspaceViewTests
         int queueAppended = 0,
         int queueTrimmed = 0,
         string draft = "",
-        bool inputAvailable = true)
+        bool inputAvailable = true,
+        IReadOnlyList<StyledLine>? roster = null,
+        ScrollViewport? agentsViewport = null,
+        ScrollViewport? helpViewport = null)
         => new(
             chat ?? [],
             queue ?? [],
@@ -52,7 +55,111 @@ public class WorkspaceViewTests
             queueAppended,
             queueTrimmed,
             Draft: draft,
-            InputAvailable: inputAvailable);
+            InputAvailable: inputAvailable,
+            Roster: roster,
+            AgentsViewport: agentsViewport,
+            HelpViewport: helpViewport);
+
+    [Fact]
+    public void AgentCreationDialogRendersAsCenteredModalAndSwitchesToDirectoryStage()
+    {
+        var dialog = new AgentCreationDialog(
+            ["codex"], "codex", Directory.GetCurrentDirectory(), []);
+        var backendRows = Render(State() with { CreationDialog = dialog });
+        Assert.Equal(Height, backendRows.Count);
+        Assert.Contains("New Agent", string.Join('\n', backendRows));
+        Assert.Contains("codex", string.Join('\n', backendRows));
+        Assert.Contains("↑/↓ move · Enter select · Esc cancel", string.Join('\n', backendRows));
+
+        dialog.Confirm();
+        var directoryRows = Render(State() with { CreationDialog = dialog });
+        Assert.Contains("Directory", string.Join('\n', directoryRows));
+        Assert.Contains("Use this directory", string.Join('\n', directoryRows));
+        Assert.Contains("Esc cancel", string.Join('\n', directoryRows));
+    }
+
+    [Fact]
+    public void SessionRenameDialogRendersNameValidationAndControls()
+    {
+        var dialog = new SessionRenameDialog("Current session");
+        Assert.False(dialog.TryValidate(["current SESSION"], out _));
+
+        var rows = Render(State() with { RenameDialog = dialog });
+        var frame = string.Join('\n', rows);
+
+        Assert.Equal(Height, rows.Count);
+        Assert.Contains("Rename Session", frame);
+        Assert.Contains("Current: Current session", frame);
+        Assert.Contains("New name: Current session", frame);
+        Assert.Contains("already exists", frame);
+        Assert.Contains("Enter save | Esc cancel", frame);
+        Assert.DoesNotContain("New Agent ·", frame);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(12)]
+    [InlineData(24)]
+    public void DirectoryPickerKeepsSelectedChildVisibleWhileScrolling(int selectedChild)
+    {
+        var dialog = DirectoryDialog(30);
+        dialog.MoveSelection(selectedChild + 1);
+
+        var rows = Render(State() with { CreationDialog = dialog });
+        var frame = string.Join('\n', rows);
+
+        Assert.Equal(Height, rows.Count);
+        Assert.Contains($"▸ folder-{selectedChild:D2}", frame);
+        Assert.Contains("Right enter", frame);
+        Assert.Contains("Esc cancel", frame);
+        Assert.True(frame.Split("folder-", StringSplitOptions.None).Length - 1 >= 14);
+    }
+
+    [Fact]
+    public void DirectoryPickerShowsAnAnsiHighlightAndPreservesMarkerOnLongLabel()
+    {
+        var dialog = DirectoryDialog(1, new string('x', 100));
+        dialog.MoveSelection(1);
+
+        var ansiRows = Render(State() with { CreationDialog = dialog }, ansi: true);
+        var plainRows = Render(State() with { CreationDialog = dialog });
+
+        Assert.Contains(ansiRows, row => row.Contains("\e[7m"));
+        Assert.Contains(plainRows, row => row.Contains("▸ "));
+        Assert.Contains(plainRows, row => row.Contains("Right enter"));
+    }
+
+    [Fact]
+    public void DirectoryPickerReservesRowsForInlineErrorsAndFillsRemainingListSpace()
+    {
+        var dialog = DirectoryDialog(30, notesMode: true, occupyCurrent: true);
+        dialog.Confirm();
+
+        var rows = Render(State() with { CreationDialog = dialog });
+        var frame = string.Join('\n', rows);
+
+        Assert.Equal(Height, rows.Count);
+        Assert.Contains("already assigned", frame);
+        Assert.Contains("▸ Use this directory", frame);
+        Assert.Contains("folder-12", frame);
+        Assert.Contains("Left back", frame);
+    }
+
+    private static AgentCreationDialog DirectoryDialog(
+        int childCount, string? firstLabel = null, bool notesMode = false, bool occupyCurrent = false)
+    {
+        var directory = Directory.GetCurrentDirectory();
+        var paths = Enumerable.Range(0, childCount)
+            .Select(index => Path.Combine(directory, firstLabel is not null && index == 0
+                ? firstLabel
+                : $"folder-{index:D2}"))
+            .ToArray();
+        var dialog = new AgentCreationDialog(
+            ["codex"], "codex", directory, occupyCurrent ? [directory] : [],
+            getDirectories: _ => paths, notesMode: notesMode);
+        dialog.Confirm();
+        return dialog;
+    }
 
     private static Style Style(string sgr)
         => StyledText.Parse($"\e[{sgr}mX")[0].Style;
@@ -105,6 +212,89 @@ public class WorkspaceViewTests
         var sidebarWidth = Width / 4;
         Assert.True(IsTopLeft(rows[0][0]));
         Assert.True(IsTopLeft(rows[0][sidebarWidth]), rows[0]);
+    }
+
+    [Fact]
+    public void RosterSplitsAgents16Help8WithEightSingleLineAgents()
+    {
+        var roster = Enumerable.Range(1, 8)
+            .Select(i => new StyledLine($"▸agent-{i} 🎤 🔊"))
+            .ToArray();
+        var state = State(roster: roster, help: Enumerable.Range(1, 10).Select(i => $"help-{i}").ToArray());
+
+        var rows = Render(state);
+
+        Assert.Equal(Height, rows.Count);
+        Assert.Contains(rows.Take(16), row => row.Contains("Agents"));
+        Assert.Contains(rows.Skip(16), row => row.Contains("Help"));
+        Assert.Contains(rows.Take(16), row => row.Contains("agent-1"));
+        Assert.Contains(rows.Skip(16), row => row.Contains("help-1"));
+        Assert.Contains(rows.Take(16), row => row.Contains("agent-8"));
+        Assert.DoesNotContain(rows.Skip(16), row => row.Contains("help-1 "));
+        Assert.Contains(rows.Skip(16), row => row.Contains("help-10"));
+    }
+
+    [Fact]
+    public void NoRosterKeepsFullHeightHelpAt80x24()
+    {
+        var rows = Render(State(help: ["Sancho", "line-2", "line-3"]));
+
+        Assert.Equal(Height, rows.Count);
+        Assert.Contains(rows, row => row.Contains("Sancho"));
+        Assert.DoesNotContain(rows, row => row.Contains("Agents"));
+    }
+
+    [Fact]
+    public void RosterKeepsSelectedAgentMarkerVisible()
+    {
+        var rows = Render(State(
+            roster: [new StyledLine("▸api 🎤")]));
+
+        Assert.Contains(rows.Take(16), row => row.Contains("▸api"));
+        Assert.Contains(rows.Take(16), row => row.Contains("🎤"));
+    }
+
+    [Fact]
+    public void LongSelectedRosterRowFoldsWithoutLosingItsMarkerOrAudioState()
+    {
+        var longName = "▸" + new string('x', 55) + " 🎤 🔊";
+
+        var rows = Render(State(roster: [new StyledLine(longName)]));
+
+        Assert.Equal(Height, rows.Count);
+        Assert.DoesNotContain(rows, row => row.Contains("Terminal too small"));
+        Assert.Contains(rows.Take(16), row => row.Contains("▸"));
+        Assert.Contains(rows.Take(16), row => row.Contains("🔊"));
+    }
+
+    [Fact]
+    public void RosterAt80x23ShowsResizeNotice()
+    {
+        var rows = Render(State(roster: [new StyledLine("▸api 🎤")]), height: 23);
+
+        Assert.Contains(rows, row => row.Contains("Terminal too small"));
+    }
+
+    [Fact]
+    public void BothRosterPanelsScrollIndependently()
+    {
+        var agents = Enumerable.Range(1, 16)
+            .Select(i => new StyledLine($"agent-{i} 🎤"))
+            .ToArray();
+        var help = Enumerable.Range(1, 30).Select(i => $"help-{i}").ToArray();
+        var agentsViewport = new ScrollViewport();
+        var helpViewport = new ScrollViewport();
+        var state = State(
+            roster: agents,
+            help: help,
+            agentsViewport: agentsViewport,
+            helpViewport: helpViewport);
+        var before = Render(state);
+        helpViewport.ScrollPage(ScrollDirection.Older);
+        var after = Render(state);
+
+        Assert.Equal(before.Take(16), after.Take(16));
+        Assert.NotEqual(before.Skip(16), after.Skip(16));
     }
 
     [Fact]
@@ -196,8 +386,8 @@ public class WorkspaceViewTests
     public void HelpFitsTheSidebarAtMinimumSize()
     {
         var args = new CliArgs(
-            Continue: true, Agent: "claude", Model: "small", Command: null, CommandArgs: [],
-            ShowHelp: false, ShowVersion: false, Log: false, Notes: true, Meeting: true)
+            Agent: "claude", Model: "small", Command: null, CommandArgs: [],
+            ShowHelp: false, ShowVersion: false, Notes: true, Meeting: true)
         {
             DirectoryPath = "./project",
             AgentArguments = ["--dangerously-skip-permissions"],
@@ -211,6 +401,64 @@ public class WorkspaceViewTests
         Assert.Contains(rows, row => row.Contains("Sancho"));
         Assert.Contains(rows, row => row.Contains("--meeting"));
         Assert.True(WorkspaceView.FoldLines(help, Width / 4 - 2).Count + 2 <= Height);
+    }
+
+    [Fact]
+    public void RosterRendersOneLinePerAgentInAgentsPanelAndHelpBelow()
+    {
+        var rows = Render(State(
+            help: ["Sancho", "Ctrl+C: interrupt/quit"],
+            roster:
+            [
+                new StyledLine("▸api 🎤"),
+                new StyledLine("web 🔇 🔊"),
+            ]));
+
+        Assert.Equal(Height, rows.Count);
+        Assert.DoesNotContain(rows, row => row.Contains("Terminal too small"));
+        Assert.Contains(rows.Take(16), row => row.Contains("▸api 🎤"));
+        Assert.Contains(rows.Take(16), row => row.Contains("web 🔇 🔊"));
+        Assert.Contains(rows.Take(16), row => row.Contains("🎤"));
+        Assert.Contains(rows.Skip(16), row => row.Contains("Help"));
+        Assert.Contains(rows.Skip(16), row => row.Contains("Ctrl+C"));
+    }
+
+    [Fact]
+    public void RosterOverflowAt80x24CapsInsteadOfShowingTooSmall()
+    {
+        var roster = Enumerable.Range(1, 40)
+            .Select(index => new StyledLine($"agent-{index} 🎤"))
+            .ToArray();
+
+        var rows = Render(State(roster: roster));
+
+        Assert.Equal(Height, rows.Count);
+        Assert.DoesNotContain(rows, row => row.Contains("Terminal too small"));
+        Assert.Contains(rows.Take(16), row => row.Contains("agent-40"));
+        Assert.Contains(rows.Take(16), row => row.Contains("🎤"));
+    }
+
+    [Fact]
+    public void RosterLayoutShowsAgentsAndHelpPanels()
+    {
+        var rows = Render(State(
+            help: ["Sancho", "Ctrl+C: interrupt/quit"],
+            roster: [new StyledLine("▸api 🎤"), new StyledLine("web 🎤")]));
+
+        Assert.Contains(rows.Take(16), row => row.Contains("▸api 🎤"));
+        Assert.Contains(rows.Skip(16), row => row.Contains("Help"));
+        Assert.Contains(rows.Skip(16), row => row.Contains("Ctrl+C"));
+    }
+
+    [Fact]
+    public void NoRosterKeepsTheFullHeightHelpWithNoRosterLines()
+    {
+        var rows = Render(State(
+            help: ["Sancho", "Ctrl+C: interrupt/quit"]));
+
+        Assert.DoesNotContain(rows, row => row.Contains("▸"));
+        Assert.Contains(rows, row => row.Contains("Ctrl+C"));
+        Assert.True(IsBottomLeft(rows[^1][0]));
     }
 
     [Fact]

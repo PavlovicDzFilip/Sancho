@@ -20,7 +20,7 @@ mic → on-device whisper transcription → your agent CLI
 - You speak; each utterance is transcribed when you pause (~1 s), not word-by-word.
 - The transcript is sent to the agent CLI running in the current directory, exactly as if you'd typed it.
 - The agent's system prompt comes from `.sancho.md` in that directory — created with a sensible default on first run, edit it to steer the agent for your project.
-- Sessions persist per agent, so `sancho --continue` picks up where you left off.
+- Sessions resume automatically. Interactive runs always show the Agents and Help panels; use `+ New Agent` to start an agent, or configure `~/.sancho/agents.json` to restore a roster.
 
 ## How it was built
 
@@ -65,7 +65,7 @@ codex login status
 sancho --agent codex
 ```
 
-Use `sancho config set agent codex` to make it the default, or `sancho --agent codex --continue` to pick a previous Codex session for this directory. Sancho passes `.sancho.md` as developer instructions and resumes the same native Codex thread between speech turns.
+Use `sancho config set agent codex` to make it the default, or `sancho --agent codex` for one run. Sancho passes `.sancho.md` as developer instructions and resumes the latest native Codex thread automatically.
 
 Windows npm installations are supported: Sancho launches the official JavaScript entrypoint with Node directly rather than executing the command shim through a shell. Native Codex executables and executable Unix launchers are also supported. Node must remain installed and on your PATH for npm installations.
 
@@ -77,7 +77,6 @@ CLI options and `config get` / `config set` are defined with System.CommandLine;
 
 ```bash
 sancho               # talk to your agent in the current directory
-sancho --continue    # resume a previous session
 sancho --notes       # dictation: append to sancho-notes-YYYY-MM-DD.md, no agent
 sancho --meeting     # transcribe mic + system audio, labeled Me:/Others: (Windows/Linux)
 sancho --agent codex # use a different agent for this run
@@ -86,6 +85,22 @@ sancho --dir ./project # select a working directory (defaults to the current dir
 sancho --agent claude --dir ./project -- --dangerously-skip-permissions
 sancho --help
 ```
+
+### Multiple agents
+
+Create `~/.sancho/agents.json` (or `$SANCHO_CONFIG_DIR/agents.json`) to host several agent workspaces in one process. Each entry has a working directory; names, backend, mode, session thread, and meeting Others subscription are optional. For example:
+
+```json
+{
+  "agents": [
+    { "name": "api", "directory": "C:/work/api", "backend": "claude" },
+    { "name": "web", "directory": "C:/work/web", "backend": "codex", "others": true },
+    { "name": "notes", "directory": "C:/work/notes", "mode": "notes" }
+  ]
+}
+```
+
+Relative directories resolve from the directory where Sancho starts. Each agent resumes its own latest unclaimed session, or starts fresh. A `thread` field pins a specific session. Tab and Shift+Tab move between Normal, Agents, and Help; selecting an agent routes typed input and local commands to it, while speech reaches every agent whose microphone gate is open. F2 toggles the selected agent's microphone gate; F3 toggles its Others gate when subscribed. `+ New Agent` creates an agent in the launch directory using the run's resolved backend and mode, then saves it to `agents.json` so it returns on the next launch. Redirected runs without a configured roster retain the implicit single-agent plain-output behavior.
 
 While Sancho is listening, press **F2** to mute the microphone and again to unmute. In `--meeting` mode, press **F3** to mute the other participants' system audio the same way; the two mutes are independent and never affect each other.
 
@@ -104,7 +119,7 @@ Agents: `claude`, `cursor`, `hermes`, `codex` — on a fresh install Sancho auto
 Test the real microphone and local speech recognition without installing an AI CLI:
 
 ```bash
-dotnet run --project Sancho.Console -- --agent dummy --model tiny --log
+dotnet run --project Sancho.Console -- --agent dummy --model tiny
 ```
 
 The dummy assistant repeats the recognized text through the normal display. It needs no login or API key and does not execute commands. Use an interactive desktop terminal and select your microphone in the startup picker. Setup, expected results, and troubleshooting are in [the Ubuntu test guide](docs/ubuntu-transcription-test.md).

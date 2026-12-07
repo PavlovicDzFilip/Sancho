@@ -450,7 +450,12 @@ async Task<int> Run()
             {
                 if (roster is null)
                     VerifyOnce(backend);
-                return (catalog.Create(backend, entry.Directory, session), null);
+                return (catalog.Create(
+                    backend,
+                    entry.Directory,
+                    session,
+                    entry.PermissionMode,
+                    entry.AdditionalArguments), null);
             }
             catch (InvalidOperationException ex) when (roster is not null)
             {
@@ -515,8 +520,21 @@ async Task<int> Run()
 
         var runtimeEntries = planned.Select(agent => agent.Entry).ToList();
         (AgentWorkspace Workspace, AgentRosterEntry Entry) CreateRuntimeWorkspace(
-            int number, string? backend, string directory)
+            int number, AgentCreationChoice choice)
         {
+            var directory = choice.Directory;
+            var backend = choice switch
+            {
+                AgentCreationChoice.BackendChoice selected => selected.Backend,
+                AgentCreationChoice.NotesChoice => null,
+                _ => throw new UnreachableException($"Unknown agent creation choice: {choice.GetType().Name}."),
+            };
+            var permissionMode = choice is AgentCreationChoice.BackendChoice backendChoice
+                ? backendChoice.PermissionMode
+                : null;
+            var additionalArguments = choice is AgentCreationChoice.BackendChoice configuredChoice
+                ? configuredChoice.AdditionalArguments
+                : Array.Empty<string>();
             var leaf = AgentRoster.DisplayNameFor(directory);
             var names = runtimeEntries.Select(entry => entry.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var name = leaf;
@@ -534,7 +552,12 @@ async Task<int> Run()
                 // catalog only auto-claims existing sessions during startup;
                 // resolving here could accidentally claim another live agent's
                 // newly-created session before its id is in the startup claim set.
-                agent = catalog.Create(backend, directory, sessionId: null);
+                agent = catalog.Create(
+                    backend,
+                    directory,
+                    sessionId: null,
+                    permissionMode,
+                    additionalArguments);
             }
             var entry = new AgentRosterEntry(
                 name,
@@ -543,7 +566,11 @@ async Task<int> Run()
                 cliArgs.Notes,
                 cliArgs.Meeting,
                 null,
-                thread);
+                thread)
+            {
+                PermissionMode = permissionMode,
+                AdditionalArguments = additionalArguments,
+            };
 
             var descriptor = new AgentDescriptor(name, number, name);
             var workspace = new AgentWorkspace(
@@ -601,13 +628,13 @@ async Task<int> Run()
             micMonitor,
             provider.GetRequiredService<ILogger<Orchestrator>>(),
             runtimeEntries,
-            CreateRuntimeWorkspace,
-            PersistRuntimeRoster,
+            persistRoster: PersistRuntimeRoster,
             installedBackends: cliArgs.Notes
                 ? []
                 : AgentDetector.InstalledBackends(),
             defaultBackend: globalBackend,
-            launchDirectory: targetDir);
+            launchDirectory: targetDir,
+            createConfiguredWorkspace: CreateRuntimeWorkspace);
 
         await orchestrator.RunAsync(cts.Token);
 

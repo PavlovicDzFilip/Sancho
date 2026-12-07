@@ -314,7 +314,7 @@ public sealed class ClaudeCodeAgentService : AgentService
                 "--append-system-prompt", _systemPrompt
             };
             var startInfo = _launchOptions.CreateStartInfo(_executable, arguments);
-            _launchOptions.AppendAgentArguments(startInfo);
+            _launchOptions.AppendAgentArguments(startInfo, PermissionArguments());
             await using var owned = OwnedAgentProcess.Start(startInfo, token);
             _process = owned.Process;
             _stdin = new StreamWriter(_process.StandardInput.BaseStream, new UTF8Encoding(false)) { AutoFlush = true };
@@ -366,6 +366,16 @@ public sealed class ClaudeCodeAgentService : AgentService
             writer.TryComplete();
         }
     }
+
+    private IReadOnlyList<string> PermissionArguments()
+        => _launchOptions.PermissionMode switch
+        {
+            null or "default" => Array.Empty<string>(),
+            "accept-edits" => ["--permission-mode", "acceptEdits"],
+            "plan" => ["--permission-mode", "plan"],
+            "bypass-permissions" => ["--permission-mode", "bypassPermissions"],
+            var mode => throw new InvalidOperationException($"Unsupported Claude permission mode '{mode}'."),
+        };
 
     // ── Input processor ────────────────────────────────────────────
 

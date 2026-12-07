@@ -107,9 +107,23 @@ internal sealed class AgentCatalog
     }
 
     /// <summary>Constructs one backend for one agent directory; never starts a process.</summary>
-    internal AgentService Create(string backend, string directory, string? sessionId)
+    internal AgentService Create(
+        string backend,
+        string directory,
+        string? sessionId,
+        string? permissionMode = null,
+        IReadOnlyList<string>? additionalArguments = null)
     {
-        var options = _baseOptions with { WorkingDirectory = directory };
+        if (!AgentPermissionModes.IsSupported(backend, permissionMode))
+            throw new InvalidOperationException(
+                $"Permission mode '{permissionMode}' is not supported for backend '{backend}'.");
+
+        var options = _baseOptions with
+        {
+            WorkingDirectory = directory,
+            PermissionMode = permissionMode,
+            AdditionalAgentArguments = additionalArguments ?? Array.Empty<string>(),
+        };
         switch (backend)
         {
             case "dummy":

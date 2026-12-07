@@ -1,8 +1,12 @@
+using System.Text;
+using Sancho.Console.Agents;
+
 namespace Sancho.Console;
 
 internal enum AgentCreationStage
 {
     Backend,
+    Permission,
     Directory,
 }
 
@@ -21,7 +25,15 @@ internal sealed record AgentCreationDirectoryRow(
 
 internal abstract record AgentCreationChoice(string Directory)
 {
-    internal sealed record BackendChoice(string Backend, string Directory) : AgentCreationChoice(Directory);
+    internal sealed record BackendChoice(
+        string Backend,
+        string Directory,
+        string PermissionMode,
+        IReadOnlyList<string> AdditionalArguments) : AgentCreationChoice(Directory)
+    {
+        internal BackendChoice(string backend, string directory)
+            : this(backend, directory, "default", Array.Empty<string>()) { }
+    }
     internal sealed record NotesChoice(string Directory) : AgentCreationChoice(Directory);
 }
 
@@ -30,11 +42,14 @@ internal sealed class AgentCreationDialog
 {
     private readonly string[] _backends;
     private readonly bool _notesMode;
+    private readonly List<string> _additionalArguments = [];
+    private readonly StringBuilder _rawArgumentBuffer = new();
     private readonly HashSet<string> _occupiedDirectories;
     private readonly Func<string, bool> _directoryExists;
     private readonly Func<string, string[]> _getDirectories;
     private readonly StringComparer _pathComparer;
     private int _selectedIndex;
+    private int _selectedPermissionIndex;
 
     internal AgentCreationDialog(
         IReadOnlyList<string> backends,
@@ -80,7 +95,13 @@ internal sealed class AgentCreationDialog
     internal void MoveSelection(int delta)
     {
         Error = null;
-        var count = Stage == AgentCreationStage.Backend ? _backends.Length : DirectoryRows.Count;
+        var count = Stage switch
+        {
+            AgentCreationStage.Backend => _backends.Length,
+            AgentCreationStage.Permission => PermissionChoices.Count,
+            AgentCreationStage.Directory => DirectoryRows.Count,
+            _ => throw new InvalidOperationException($"Unknown creation stage: {Stage}."),
+        };
         if (count == 0)
             return;
 
@@ -99,8 +120,32 @@ internal sealed class AgentCreationDialog
             }
 
             _backendIndex = _selectedIndex;
+            Stage = AgentCreationStage.Permission;
+            _selectedIndex = 0;
+            return;
+        }
+
+        if (Stage == AgentCreationStage.Permission)
+        {
+            if (_rawArgumentBuffer.Length > 0)
+            {
+                var argument = _rawArgumentBuffer.ToString();
+                if (string.IsNullOrWhiteSpace(argument))
+                {
+                    Error = "An additional argument cannot be empty.";
+                    return;
+                }
+
+                _additionalArguments.Add(argument);
+                _rawArgumentBuffer.Clear();
+                Error = null;
+                return;
+            }
+
+            _selectedPermissionIndex = Math.Clamp(_selectedIndex, 0, PermissionChoices.Count - 1);
             Stage = AgentCreationStage.Directory;
             _selectedIndex = 0;
+            RefreshDirectoryRows();
             return;
         }
 
@@ -126,7 +171,7 @@ internal sealed class AgentCreationDialog
 
                 Choice = _notesMode
                     ? new AgentCreationChoice.NotesChoice(row.Path!)
-                    : new AgentCreationChoice.BackendChoice(_backends[_selectedBackendIndex], row.Path!);
+                    : CreateBackendChoice(row.Path!);
                 return;
             case AgentCreationDirectoryRowKind.Parent:
                 Navigate(row.Path!);
@@ -147,7 +192,7 @@ internal sealed class AgentCreationDialog
 
                 Choice = _notesMode
                     ? new AgentCreationChoice.NotesChoice(CurrentDirectory)
-                    : new AgentCreationChoice.BackendChoice(_backends[_selectedBackendIndex], CurrentDirectory);
+                    : CreateBackendChoice(CurrentDirectory);
                 return;
             default:
                 throw new InvalidOperationException($"Unknown directory row: {row.Kind}.");
@@ -162,6 +207,11 @@ internal sealed class AgentCreationDialog
         var parent = Directory.GetParent(CurrentDirectory)?.FullName;
         if (parent is not null)
             Navigate(parent);
+        else if (!_notesMode)
+        {
+            Stage = AgentCreationStage.Permission;
+            _selectedIndex = _selectedPermissionIndex;
+        }
     }
 
     internal void NavigateForward()
@@ -191,7 +241,33 @@ internal sealed class AgentCreationDialog
     internal string SelectedBackend
         => _selectedBackendIndex >= 0 ? _backends[_selectedBackendIndex] : "";
 
+    internal IReadOnlyList<AgentPermissionChoice> PermissionChoices
+        => _notesMode ? Array.Empty<AgentPermissionChoice>() : AgentPermissionModes.ForBackend(SelectedBackend);
+
+    internal int SelectedPermissionIndex => _selectedPermissionIndex;
+    internal string PermissionMode => PermissionChoices[SelectedPermissionChoiceIndex].Value;
+    internal string PermissionLabel => PermissionChoices[SelectedPermissionChoiceIndex].Label;
+    internal IReadOnlyList<string> AdditionalArguments => _additionalArguments;
+    internal string RawArgumentBuffer => _rawArgumentBuffer.ToString();
+
     internal int BackendIndex => _backendIndex;
+
+    private int SelectedPermissionChoiceIndex
+        => Stage == AgentCreationStage.Permission ? _selectedIndex : _selectedPermissionIndex;
+
+    internal void InsertRawArgumentCharacter(char character)
+    {
+        if (Stage == AgentCreationStage.Permission && !char.IsControl(character))
+            _rawArgumentBuffer.Append(character);
+    }
+
+    internal void RemoveRawArgumentCharacter()
+    {
+        if (Stage == AgentCreationStage.Permission && _rawArgumentBuffer.Length > 0)
+            _rawArgumentBuffer.Length--;
+        else if (Stage == AgentCreationStage.Permission && _additionalArguments.Count > 0)
+            _additionalArguments.RemoveAt(_additionalArguments.Count - 1);
+    }
 
     internal bool IsDirectoryAvailable(string directory)
     {
@@ -218,6 +294,9 @@ internal sealed class AgentCreationDialog
         : _backendIndex;
 
     private int _backendIndex;
+
+    private AgentCreationChoice.BackendChoice CreateBackendChoice(string directory)
+        => new(_backends[_backendIndex], directory, PermissionMode, _additionalArguments.ToArray());
 
     private void Navigate(string directory)
     {

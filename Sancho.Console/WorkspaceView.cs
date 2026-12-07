@@ -207,6 +207,7 @@ internal static class WorkspaceView
         IRenderable? directoryTree = null;
         var directoryChildRowCount = 0;
         var directoryFixedRows = 0;
+        var directoryHeaderLineCount = 0;
         if (dialog.Stage == AgentCreationStage.Backend)
         {
             lines.Add(new StyledLine("Choose an installed backend"));
@@ -217,10 +218,36 @@ internal static class WorkspaceView
                     dialog.SelectedIndex == index ? "\e[7m" : null));
             }
         }
+        else if (dialog.Stage == AgentCreationStage.Permission)
+        {
+            lines.Add(new StyledLine("Backend: " + dialog.SelectedBackend));
+            lines.Add(new StyledLine("Permission mode (Up/Down to select):"));
+            for (var index = 0; index < dialog.PermissionChoices.Count; index++)
+            {
+                var choice = dialog.PermissionChoices[index];
+                var marker = dialog.SelectedIndex == index ? "▸ " : "  ";
+                lines.Add(new StyledLine(marker + choice.Label,
+                    dialog.SelectedIndex == index ? "\e[7m" : null));
+            }
+
+            lines.Add(new StyledLine("Additional raw argv token: " + dialog.RawArgumentBuffer));
+            if (dialog.AdditionalArguments.Count > 0)
+                lines.Add(new StyledLine("Added tokens: " + string.Join(" | ", dialog.AdditionalArguments)));
+            lines.Add(new StyledLine("Raw tokens are appended last and may override this permission choice."));
+            lines.Add(new StyledLine("One Enter adds the token; Backspace with an empty field removes the last token.", DimAnsi));
+        }
         else
         {
             lines.Add(new StyledLine(dialog.NotesMode ? "Mode: notes" : "Backend: " + dialog.SelectedBackend));
             lines.Add(new StyledLine("Directory: " + dialog.CurrentDirectory));
+            if (!dialog.NotesMode)
+            {
+                lines.Add(new StyledLine("Permission: " + dialog.PermissionLabel));
+                lines.Add(new StyledLine("Additional argv: " + (dialog.AdditionalArguments.Count == 0
+                    ? "(none)"
+                    : string.Join(" | ", dialog.AdditionalArguments))));
+                lines.Add(new StyledLine("Raw argv is appended last and may override the permission choice."));
+            }
             var rootLabel = dialog.DirectoryRows[0].Available
                 ? "Use this directory"
                 : "Use this directory (already assigned)";
@@ -234,6 +261,7 @@ internal static class WorkspaceView
                 : 0;
             directoryFixedRows = lines.Sum(line => TextRowHeight(line.Text, contentWidth))
                 + instructionRows + errorRows + 2;
+            directoryHeaderLineCount = lines.Count;
             var childRowBudget = Math.Max(0, panelHeightLimit - directoryFixedRows - 1);
             var childCount = dialog.DirectoryRows.Count - 1;
             var visibleChildren = VisibleDirectoryChildren(
@@ -252,7 +280,9 @@ internal static class WorkspaceView
             lines.Add(new StyledLine(error, "\e[33m"));
         lines.Add(new StyledLine(dialog.Stage == AgentCreationStage.Directory
             ? "Up/Down move | Right enter | Left back | Enter select | Esc cancel"
-            : "↑/↓ move · Enter select · Esc cancel", DimAnsi));
+            : dialog.Stage == AgentCreationStage.Permission
+                ? "Type one argv token · Enter adds; empty Enter continues · Esc cancel"
+                : "↑/↓ move · Enter select · Esc cancel", DimAnsi));
 
         var widest = lines.Max(line => line.Text.GetCellWidth());
         if (dialog.Stage == AgentCreationStage.Directory)
@@ -267,12 +297,10 @@ internal static class WorkspaceView
         }
         else
         {
-            var contentRows = new List<IRenderable>
-            {
-                new Markup(Markup.Escape(lines[0].Text)),
-                new Markup(Markup.Escape(lines[1].Text)),
-                directoryTree,
-            };
+            var contentRows = lines.Take(directoryHeaderLineCount)
+                .Select(line => (IRenderable)new Markup(Markup.Escape(line.Text)))
+                .ToList();
+            contentRows.Add(directoryTree!);
             if (dialog.Error is { Length: > 0 } directoryError)
                 contentRows.Add(new Markup("[yellow]" + Markup.Escape(directoryError) + "[/]"));
             contentRows.Add(new Markup("[dim]" + Markup.Escape(lines[^1].Text) + "[/]"));
@@ -281,7 +309,13 @@ internal static class WorkspaceView
                 directoryFixedRows + 1 + directoryChildRowCount));
         }
         panel.Header = new PanelHeader(
-            dialog.Stage == AgentCreationStage.Backend ? "New Agent · Backend" : "New Agent · Directory",
+            dialog.Stage switch
+            {
+                AgentCreationStage.Backend => "New Agent · Backend",
+                AgentCreationStage.Permission => "New Agent · Permissions",
+                AgentCreationStage.Directory => "New Agent · Directory",
+                _ => throw new InvalidOperationException($"Unknown creation stage: {dialog.Stage}."),
+            },
             Justify.Left);
         panel.BorderStyle = new Style(Color.Cyan);
         var panelRows = RenderToRows(panel, panelWidth, panelHeight, ansi);

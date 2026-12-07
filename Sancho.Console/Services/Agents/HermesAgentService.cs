@@ -192,7 +192,7 @@ public sealed class HermesAgentService : AgentService
         var args = new List<string> { "--in", Path.GetFullPath(_launchOptions.WorkingDirectory), "chat", "-q", prompt, "--format", "stream-json", "--oneshot" };
         if (_sessionId is not null) args.AddRange(["--resume", _sessionId]);
         var startInfo = _launchOptions.CreateStartInfo(Executable, args);
-        _launchOptions.AppendAgentArguments(startInfo);
+        _launchOptions.AppendAgentArguments(startInfo, PermissionArguments());
         await using var owned = OwnedAgentProcess.Start(startInfo, ct);
         var process = owned.Process;
         process.StandardInput.Close();
@@ -265,6 +265,14 @@ public sealed class HermesAgentService : AgentService
             await stderrTask;
         }
     }
+
+    private IReadOnlyList<string> PermissionArguments()
+        => _launchOptions.PermissionMode switch
+        {
+            null or "default" => Array.Empty<string>(),
+            "skip-approvals" => ["--yolo"],
+            var mode => throw new InvalidOperationException($"Unsupported Hermes permission mode '{mode}'."),
+        };
 
     private static string String(JsonElement element, string name) =>
         element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() ?? "" : "";

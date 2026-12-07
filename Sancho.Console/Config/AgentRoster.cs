@@ -16,7 +16,11 @@ public sealed record AgentRosterEntry(
     bool Notes,
     bool Others,
     string? Model,
-    string? Thread);
+    string? Thread)
+{
+    public string? PermissionMode { get; init; }
+    public IReadOnlyList<string> AdditionalArguments { get; init; } = Array.Empty<string>();
+}
 
 /// <summary>The ordered entries plus the startup warnings the roster itself produced.</summary>
 public sealed record AgentRosterLoadResult(
@@ -45,6 +49,8 @@ public static class AgentRoster
                 Mode = entry.Notes ? "notes" : "agent",
                 Others = entry.Others,
                 Model = entry.Model,
+                PermissionMode = entry.PermissionMode,
+                AdditionalArguments = entry.AdditionalArguments.ToList(),
             }).Cast<AgentRosterJsonEntry?>().ToList(),
         };
         var json = JsonSerializer.Serialize(document, AgentRosterJsonContext.Default.AgentRosterDocument);
@@ -128,21 +134,38 @@ public static class AgentRoster
             if (notes && thread is not null)
                 throw EntryError(index, name, "a notes entry cannot pin a thread.");
 
+            var backend = ParseBackend(index, name, raw.Backend);
+            var permissionMode = ParsePermissionMode(index, name, backend, raw.PermissionMode);
+            var rawArguments = raw.AdditionalArguments ?? [];
+            if (rawArguments.Any(string.IsNullOrWhiteSpace))
+                throw EntryError(index, name, "'additionalArguments' cannot contain null or empty tokens.");
+            var additionalArguments = rawArguments.Select(argument => argument!).ToArray();
+            if (notes && (permissionMode is not null || additionalArguments.Length > 0))
+                throw EntryError(index, name, "permission mode and additional arguments are only supported in agent mode.");
+            if (backend == "dummy" && additionalArguments.Length > 0)
+                throw EntryError(index, name, "the dummy backend does not accept additional arguments.");
+
             parsed.Add(new ParsedEntry(
                 name,
                 directory,
-                ParseBackend(index, name, raw.Backend),
+                backend,
                 notes,
                 raw.Others ?? false,
                 ParseModel(index, name, raw.Model),
-                thread));
+                thread,
+                permissionMode,
+                additionalArguments));
         }
 
         var names = AssignNames(parsed);
         var entries = parsed
             .Select((entry, index) => new AgentRosterEntry(
                 names[index], entry.Directory, entry.Backend, entry.Notes,
-                entry.Others, entry.Model, entry.Thread))
+                entry.Others, entry.Model, entry.Thread)
+            {
+                PermissionMode = entry.PermissionMode,
+                AdditionalArguments = entry.AdditionalArguments,
+            })
             .ToArray();
 
         var warnings = entries
@@ -160,7 +183,9 @@ public static class AgentRoster
         bool Notes,
         bool Others,
         string? Model,
-        string? Thread);
+        string? Thread,
+        string? PermissionMode,
+        IReadOnlyList<string> AdditionalArguments);
 
     /// <summary>
     /// Rejects two entries resuming the same backend session. The backend is
@@ -230,6 +255,19 @@ public static class AgentRoster
         return normalized;
     }
 
+    private static string? ParsePermissionMode(
+        int index, string? name, string? backend, string? permissionMode)
+    {
+        if (string.IsNullOrWhiteSpace(permissionMode))
+            return null;
+
+        var normalized = permissionMode.Trim().ToLowerInvariant();
+        if (!AgentPermissionModes.IsSupported(backend, normalized))
+            throw EntryError(index, name,
+                $"permission mode '{permissionMode}' is not supported for backend '{backend ?? "(inherited)"}'.");
+        return normalized;
+    }
+
     /// <summary>
     /// Explicit names are registered first, so they always win; a defaulted
     /// directory leaf that collides with a taken name gets the next
@@ -295,6 +333,8 @@ internal sealed class AgentRosterJsonEntry
     public string? Mode { get; set; }
     public bool? Others { get; set; }
     public string? Model { get; set; }
+    public string? PermissionMode { get; set; }
+    public List<string>? AdditionalArguments { get; set; }
 }
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]

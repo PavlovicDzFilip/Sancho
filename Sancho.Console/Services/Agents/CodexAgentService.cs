@@ -357,7 +357,7 @@ public sealed class CodexAgentService : AgentService
         var psi = CodexCli.CreateStartInfo(_launchOptions, []);
         psi.ArgumentList.Add("exec");
         // Exec-level options must precede the resume subcommand on subsequent turns.
-        _launchOptions.AppendAgentArguments(psi);
+        _launchOptions.AppendAgentArguments(psi, PermissionArguments());
         if (_sessionId is not null)
         {
             psi.ArgumentList.Add("resume");
@@ -426,6 +426,16 @@ public sealed class CodexAgentService : AgentService
             catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException) { }
         }
     }
+
+    private IReadOnlyList<string> PermissionArguments()
+        => _launchOptions.PermissionMode switch
+        {
+            null or "default" => Array.Empty<string>(),
+            "read-only" => ["--sandbox", "read-only", "--ask-for-approval", "on-request"],
+            "workspace-write" => ["--sandbox", "workspace-write", "--ask-for-approval", "on-request"],
+            "full-access" => ["--sandbox", "danger-full-access", "--ask-for-approval", "never"],
+            var mode => throw new InvalidOperationException($"Unsupported Codex permission mode '{mode}'."),
+        };
 
     private static async Task WriteInputAsync(Process process, string sentence, CancellationToken ct)
     {

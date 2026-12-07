@@ -413,7 +413,7 @@ public sealed class CursorAgentService : AgentService
             psi.ArgumentList.Add(_sessionId);
         }
 
-        _launchOptions.AppendAgentArguments(psi);
+        _launchOptions.AppendAgentArguments(psi, PermissionArguments());
         await using var owned = OwnedAgentProcess.Start(psi, ct);
         var process = owned.Process;
         process.StandardInput.Close();
@@ -463,6 +463,13 @@ public sealed class CursorAgentService : AgentService
             await stderrTask;
         }
     }
+
+    private IReadOnlyList<string> PermissionArguments()
+        => _launchOptions.PermissionMode switch
+        {
+            null or "default" => Array.Empty<string>(),
+            var mode => throw new InvalidOperationException($"Unsupported Cursor permission mode '{mode}'."),
+        };
 
     private async Task ReadStderrAsync(Process process, ChannelWriter<AgentEvent> writer, CancellationToken ct)
     {

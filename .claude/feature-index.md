@@ -21,6 +21,10 @@ If a request contradicts an existing entry, surface the conflict instead of dive
 **What it does now:** Backend-backed workspaces can use the same working directory while retaining distinct names, backend sessions, and runtime state. Notes-mode workspaces still require an unassigned directory.
 **Why it is there:** Multiple agents can work in the same project directory without sharing session history or runtime state.
 
+### agent-launch-settings — shipped
+**What it does now:** New Agent saves a backend-specific permission choice and ordered raw CLI tokens per agent. Launches append global arguments, native permission arguments, then per-agent tokens; tokens may override the selected choice.
+**Why it is there:** Agents that share a process need independent launch permissions and backend flags that persist with their roster entry.
+
 ### codex-resume-error-routing — shipped
 **What it does now:** Codex resume selection avoids sub-agent threads using only session data that identifies resumable root sessions; failures remain in agent history without duplicate terminal output.
 **Why it is there:** Resuming a sub-agent thread can fail with Codex's unloaded-sub-agent error, and direct console logging duplicates errors already shown in history.

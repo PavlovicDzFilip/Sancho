@@ -52,6 +52,7 @@ public sealed class Orchestrator
     private readonly AudioLevelMonitor _micMonitor;
     private readonly ILogger<Orchestrator> _logger;
     private readonly Func<int, string?, string, (AgentWorkspace Workspace, AgentRosterEntry Entry)>? _createWorkspace;
+    private readonly Func<int, AgentCreationChoice, (AgentWorkspace Workspace, AgentRosterEntry Entry)>? _createConfiguredWorkspace;
     private readonly Action<IReadOnlyList<AgentRosterEntry>>? _persistRoster;
     private readonly IReadOnlyList<string> _installedBackends;
     private readonly string? _defaultBackend;
@@ -109,7 +110,8 @@ public sealed class Orchestrator
         string? defaultBackend = null,
         string? launchDirectory = null,
         Func<string, bool>? pickerDirectoryExists = null,
-        Func<string, string[]>? pickerGetDirectories = null)
+        Func<string, string[]>? pickerGetDirectories = null,
+        Func<int, AgentCreationChoice, (AgentWorkspace Workspace, AgentRosterEntry Entry)>? createConfiguredWorkspace = null)
     {
         _audioSourceFactory = audioSourceFactory;
         _transcriptionService = transcriptionService;
@@ -120,6 +122,7 @@ public sealed class Orchestrator
         _logger = logger;
         _rosterEntries = [.. rosterEntries ?? []];
         _createWorkspace = createWorkspace;
+        _createConfiguredWorkspace = createConfiguredWorkspace;
         _persistRoster = persistRoster;
         _installedBackends = installedBackends ?? [];
         _defaultBackend = defaultBackend;
@@ -530,6 +533,14 @@ public sealed class Orchestrator
                 dialog.MoveSelection(scroll.Direction == ScrollDirection.Older ? -1 : 1);
                 _display.SetCreationDialog(dialog);
                 return true;
+            case InputCommand.InsertCharacter insert:
+                dialog.InsertRawArgumentCharacter(insert.Character);
+                _display.SetCreationDialog(dialog);
+                return true;
+            case InputCommand.RemoveLastCharacter:
+                dialog.RemoveRawArgumentCharacter();
+                _display.SetCreationDialog(dialog);
+                return true;
             case InputCommand.NavigateBack:
                 dialog.NavigateBack();
                 _display.SetCreationDialog(dialog);
@@ -566,8 +577,6 @@ public sealed class Orchestrator
                 return true;
             case InputCommand.ToggleMicMute:
             case InputCommand.ToggleOthersMute:
-            case InputCommand.InsertCharacter:
-            case InputCommand.RemoveLastCharacter:
             case InputCommand.OpenAgentCreationDialog:
             case InputCommand.OpenSessionRenameDialog:
             case InputCommand.Ignore:
@@ -690,7 +699,7 @@ public sealed class Orchestrator
 
     private string? CreateAgent(AgentCreationChoice choice)
     {
-        if (_createWorkspace is null || _persistRoster is null
+        if ((_createWorkspace is null && _createConfiguredWorkspace is null) || _persistRoster is null
             || _micFanOut is null || _othersFanOut is null || _streamMetrics is null
             || _captureCts is null || _activeCts is null)
         {
@@ -717,7 +726,9 @@ public sealed class Orchestrator
                 AgentCreationChoice.NotesChoice => null,
                 _ => throw new UnreachableException($"Unknown agent creation choice: {choice.GetType().Name}.")
             };
-            var (created, entry) = _createWorkspace(_roster.All.Count + 1, backend, choice.Directory);
+            var (created, entry) = _createConfiguredWorkspace is { } createConfiguredWorkspace
+                ? createConfiguredWorkspace(_roster.All.Count + 1, choice)
+                : _createWorkspace!(_roster.All.Count + 1, backend, choice.Directory);
             workspace = created;
             if (!_display.CanAddAgent(workspace.Id) || !_roster.CanAdd(workspace))
                 throw new InvalidOperationException($"Agent '{workspace.Id}' is already registered.");

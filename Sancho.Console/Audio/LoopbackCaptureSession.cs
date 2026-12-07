@@ -27,6 +27,7 @@ internal sealed class LoopbackCaptureSession : IAsyncDisposable
     }
 
     internal Task Completion => _capture ?? Task.CompletedTask;
+    internal bool IsLive => _capture is { IsCompleted: false };
 
     internal async Task StartAsync()
     {

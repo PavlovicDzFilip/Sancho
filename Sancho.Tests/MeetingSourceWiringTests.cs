@@ -47,12 +47,11 @@ public class MeetingSourceWiringTests
     [Fact]
     public void NonMeetingRunsCreateNoLoopback()
     {
-        // A non-null agent makes the [] row a genuine default run; --notes is
-        // the notes run. Both must build only the microphone source.
+        // Both default and explicitly selected backend runs must build only the
+        // microphone source.
         foreach (var (args, agent) in new (string[], AgentService?)[]
                  {
                      ([], new DummyAgentService()),
-                     (["--notes"], null),
                  })
         {
             var factory = new RecordingAudioSourceFactory();

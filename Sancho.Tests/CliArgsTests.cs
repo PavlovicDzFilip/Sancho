@@ -46,7 +46,7 @@ public class CliArgsTests
     [Theory]
     [InlineData("--agent", "claude", "--agent")]
     [InlineData("--dir", ".", "--dir=")]
-    [InlineData("--dir", ".", "--dir", "--notes")]
+    [InlineData("--dir", ".", "--dir", "--unknown")]
     public void RepeatedValueOptionsStillValidateEveryOccurrence(params string[] args)
     {
         Assert.Throws<UsageError>(() => CliArgs.Parse(args));
@@ -62,7 +62,7 @@ public class CliArgsTests
     public void RootHelpIsGeneratedFromRegisteredOptions()
     {
         var help = HelpText.Render();
-        foreach (var option in new[] { "--agent", "--model", "--dir", "--notes", "--help", "--version" })
+        foreach (var option in new[] { "--agent", "--model", "--dir", "--help", "--version" })
             Assert.Contains(option, help);
         Assert.DoesNotContain("--continue", help);
         Assert.Contains("config", help);
@@ -149,7 +149,7 @@ public class CliArgsTests
     [InlineData("--dir", "--")]
     [InlineData("--dir=")]
     [InlineData("--dir", " ")]
-    [InlineData("--notes", "--", "--model", "opus")]
+    [InlineData("--unknown", "--", "--model", "opus")]
     [InlineData("--agent", "dummy", "--", "--verbose")]
     [InlineData("config", "get", "--", "--verbose")]
     public void InvalidDirectoryOrUnusedAgentArgumentsAreRejected(params string[] args)
@@ -201,16 +201,8 @@ public class CliArgsTests
         Assert.Null(a.Command);
         Assert.False(a.ShowHelp);
         Assert.False(a.ShowVersion);
-        Assert.False(a.Notes);
     }
 
-    [Fact]
-    public void BoolFlags_Parse()
-    {
-        var a = CliArgs.Parse(["--notes"]);
-
-        Assert.True(a.Notes);
-    }
 
     [Theory]
     [InlineData("--continue")]
@@ -268,8 +260,8 @@ public class CliArgsTests
     public void AgentFlag_DoesNotConsumeNextFlag_Throws()
     {
         // --agent followed by another flag: the parser must not swallow
-        // "--notes" as the value — it requires one and errors.
-        Assert.Throws<UsageError>(() => CliArgs.Parse(["--agent", "--notes"]));
+        // "--unknown" as the value — it requires one and errors.
+        Assert.Throws<UsageError>(() => CliArgs.Parse(["--agent", "--unknown"]));
     }
 
     [Fact]
@@ -298,8 +290,8 @@ public class CliArgsTests
     public void ModelFlag_DoesNotConsumeNextFlag_Throws()
     {
         // --model followed by another flag: the parser must not swallow
-        // "--notes" as the value — it requires one and errors.
-        Assert.Throws<UsageError>(() => CliArgs.Parse(["--model", "--notes"]));
+        // "--unknown" as the value — it requires one and errors.
+        Assert.Throws<UsageError>(() => CliArgs.Parse(["--model", "--unknown"]));
     }
 
     [Fact]

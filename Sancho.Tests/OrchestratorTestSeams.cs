@@ -45,9 +45,8 @@ internal static class OrchestratorTestSeams
     }
 
     /// <summary>
-    /// Builds one workspace for the seam. The CLI's --notes flag, not a null
-    /// backend, decides notes mode: several display tests use a null agent to
-    /// avoid a backend while still writing transcription output.
+    /// Builds one workspace for the seam. Several display tests use a null
+    /// agent to avoid starting a backend.
     /// </summary>
     internal static AgentWorkspace CreateWorkspace(
         CliArgs cliArgs,
@@ -67,7 +66,6 @@ internal static class OrchestratorTestSeams
             new AgentDescriptor(id ?? display.SelectedAgentId, number, displayName ?? id ?? display.SelectedAgentId),
             agentService,
             directory ?? ResolveDirectory(cliArgs),
-            notesMode: cliArgs.Notes,
             subscribesToOthers,
             thread,
             new StreamMute(),
@@ -108,9 +106,6 @@ internal static class OrchestratorTestSeams
         // as the old ResolveWorkingDirectory-based lane did.
         => Path.TrimEndingDirectorySeparator(
             Path.GetFullPath(cliArgs.DirectoryPath ?? Directory.GetCurrentDirectory()));
-
-    internal static void SetNotes(Orchestrator orchestrator, StreamWriter writer)
-        => orchestrator.Workspace.Notes.Attach(writer);
 
     /// <summary>The selected pane's history as one string, for assertions.</summary>
     internal static string History(Display display)

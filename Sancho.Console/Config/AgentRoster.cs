@@ -13,7 +13,6 @@ public sealed record AgentRosterEntry(
     string Name,
     string Directory,
     string? Backend,
-    bool Notes,
     bool Others,
     string? Model,
     string? Thread)
@@ -46,7 +45,7 @@ public static class AgentRoster
                 Directory = entry.Directory,
                 Thread = entry.Thread,
                 Backend = entry.Backend,
-                Mode = entry.Notes ? "notes" : "agent",
+                Mode = "agent",
                 Others = entry.Others,
                 Model = entry.Model,
                 PermissionMode = entry.PermissionMode,
@@ -110,11 +109,18 @@ public static class AgentRoster
         if (document.Agents.Count == 0)
             return null;
 
+        var hasLegacyNotesConfiguration = document.Agents.Any(HasLegacyNotesConfiguration);
         var parsed = new List<ParsedEntry>(document.Agents.Count);
         for (var index = 0; index < document.Agents.Count; index++)
         {
             var raw = document.Agents[index] ?? new AgentRosterJsonEntry();
+            if (IsLegacyNotesEntry(raw))
+                continue;
+
             var name = string.IsNullOrWhiteSpace(raw.Name) ? null : raw.Name.Trim();
+            if (!string.IsNullOrWhiteSpace(raw.Mode)
+                && !string.Equals(raw.Mode.Trim(), "agent", StringComparison.OrdinalIgnoreCase))
+                throw EntryError(index, name, $"unknown mode '{raw.Mode}' (use 'agent').");
             if (string.IsNullOrWhiteSpace(raw.Directory))
                 throw EntryError(index, name, "'directory' is required.");
 
@@ -129,19 +135,13 @@ public static class AgentRoster
                 throw EntryError(index, name, $"invalid directory '{raw.Directory}': {ex.Message}");
             }
 
-            var notes = ParseMode(index, name, raw.Mode);
             var thread = string.IsNullOrWhiteSpace(raw.Thread) ? null : raw.Thread.Trim();
-            if (notes && thread is not null)
-                throw EntryError(index, name, "a notes entry cannot pin a thread.");
-
             var backend = ParseBackend(index, name, raw.Backend);
             var permissionMode = ParsePermissionMode(index, name, backend, raw.PermissionMode);
             var rawArguments = raw.AdditionalArguments ?? [];
             if (rawArguments.Any(string.IsNullOrWhiteSpace))
                 throw EntryError(index, name, "'additionalArguments' cannot contain null or empty tokens.");
             var additionalArguments = rawArguments.Select(argument => argument!).ToArray();
-            if (notes && (permissionMode is not null || additionalArguments.Length > 0))
-                throw EntryError(index, name, "permission mode and additional arguments are only supported in agent mode.");
             if (backend == "dummy" && additionalArguments.Length > 0)
                 throw EntryError(index, name, "the dummy backend does not accept additional arguments.");
 
@@ -149,7 +149,6 @@ public static class AgentRoster
                 name,
                 directory,
                 backend,
-                notes,
                 raw.Others ?? false,
                 ParseModel(index, name, raw.Model),
                 thread,
@@ -160,7 +159,7 @@ public static class AgentRoster
         var names = AssignNames(parsed);
         var entries = parsed
             .Select((entry, index) => new AgentRosterEntry(
-                names[index], entry.Directory, entry.Backend, entry.Notes,
+                names[index], entry.Directory, entry.Backend,
                 entry.Others, entry.Model, entry.Thread)
             {
                 PermissionMode = entry.PermissionMode,
@@ -168,19 +167,33 @@ public static class AgentRoster
             })
             .ToArray();
 
-        var warnings = entries
-            .Where(entry => entry.Notes && entry.Backend is not null)
-            .Select(entry =>
-                $"Agent '{entry.Name}': backend '{entry.Backend}' is ignored in notes mode.")
-            .ToArray();
-        return new AgentRosterLoadResult(entries, warnings);
+        if (hasLegacyNotesConfiguration)
+        {
+            try
+            {
+                Save(entries, path);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                throw new RosterException(
+                    $"Could not remove legacy Notes entries from agents file '{path}': {ex.Message}");
+            }
+        }
+
+        return entries.Length == 0 ? null : new AgentRosterLoadResult(entries, []);
     }
+
+    private static bool HasLegacyNotesConfiguration(AgentRosterJsonEntry? entry)
+        => entry is not null && (entry.Notes.HasValue || IsLegacyNotesEntry(entry));
+
+    private static bool IsLegacyNotesEntry(AgentRosterJsonEntry? entry)
+        => entry is not null && (entry.Notes == true
+            || string.Equals(entry.Mode?.Trim(), "notes", StringComparison.OrdinalIgnoreCase));
 
     private sealed record ParsedEntry(
         string? RawName,
         string Directory,
         string? Backend,
-        bool Notes,
         bool Others,
         string? Model,
         string? Thread,
@@ -225,14 +238,6 @@ public static class AgentRoster
             .ToArray();
 
     private static bool IsKnownBackend(string name) => AgentCatalog.IsKnownBackend(name);
-
-    private static bool ParseMode(int index, string? name, string? mode)
-        => mode?.Trim().ToLowerInvariant() switch
-        {
-            null or "" or "agent" => false,
-            "notes" => true,
-            _ => throw EntryError(index, name, $"unknown mode '{mode}' (use 'agent' or 'notes')."),
-        };
 
     private static string? ParseBackend(int index, string? name, string? backend)
     {
@@ -331,6 +336,8 @@ internal sealed class AgentRosterJsonEntry
     public string? Thread { get; set; }
     public string? Backend { get; set; }
     public string? Mode { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Notes { get; set; }
     public bool? Others { get; set; }
     public string? Model { get; set; }
     public string? PermissionMode { get; set; }

@@ -43,7 +43,6 @@ public class CliSurfaceTests
     [InlineData(2, "Unrecognized", "--log")]
     [InlineData(2, "Unknown command", "[suggest]")]
     [InlineData(2, "Required argument missing", "config", "set", "agent")]
-    [InlineData(2, "Agent arguments require", "--notes", "--", "--help")]
     public async Task EarlyExitDoesNotCreateConfigOrStartServices(int expectedExit, string expectedText, params string[] arguments)
     {
         var directory = Path.Combine(Path.GetTempPath(), "sancho-cli-" + Guid.NewGuid());
@@ -70,7 +69,7 @@ public class CliSurfaceTests
         var names = root.Options.Select(option => option.Name).OrderBy(name => name, StringComparer.Ordinal).ToArray();
 
         Assert.Equal(
-            ["--agent", "--dir", "--help", "--model", "--notes", "--version"],
+            ["--agent", "--dir", "--help", "--model", "--version"],
             names);
     }
 
@@ -92,7 +91,6 @@ public class CliSurfaceTests
 
     [Theory]
     [InlineData("--dir")]
-    [InlineData("--notes")]
     public async Task RosterConflictsExitTwo(string flag)
     {
         var directory = Path.Combine(Path.GetTempPath(), "sancho-cli-roster-" + Guid.NewGuid());

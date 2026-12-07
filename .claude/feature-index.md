@@ -10,7 +10,7 @@ If a request contradicts an existing entry, surface the conflict instead of dive
 ## Features
 
 ### multi-agent — shipped
-**What it does now:** One process hosts independent agent workspaces with shared capture/recognition and per-agent sessions, queues, mutes, input, and UI state. New Agent lets backend agents share working directories while keeping separate sessions and runtime state; Notes-mode workspaces retain unique-directory enforcement. `--agent` remains the default.
+**What it does now:** One process hosts independent agent workspaces with shared capture/recognition and per-agent sessions, queues, mutes, input, and UI state. New Agent lets backend agents share working directories while keeping separate sessions and runtime state. `--agent` remains the default.
 **Why it is there:** Running one process per project duplicated capture/model memory and forced manual terminal switching; agents should be available on demand without editing a roster and restarting.
 
 ### agent-navigation — shipped
@@ -18,7 +18,7 @@ If a request contradicts an existing entry, surface the conflict instead of dive
 **Why it is there:** Panel focus was modal and obscured the selected agent; direct agent cycling and removal make roster management available from the keyboard while Ctrl+N retains agent creation.
 
 ### same-directory-agents — shipped
-**What it does now:** Backend-backed workspaces can use the same working directory while retaining distinct names, backend sessions, and runtime state. Notes-mode workspaces still require an unassigned directory.
+**What it does now:** Backend-backed workspaces can use the same working directory while retaining distinct names, backend sessions, and runtime state.
 **Why it is there:** Multiple agents can work in the same project directory without sharing session history or runtime state.
 
 ### agent-launch-settings — shipped
@@ -43,15 +43,15 @@ If a request contradicts an existing entry, surface the conflict instead of dive
 
 ### whisper-hallucination-silence — shipped
 **What it does now:** Silence, room tone and steady low-level noise produce no
-transcript line, agent turn or notes entry in any mode; real speech still passes.
+transcript line or agent turn; real speech still passes.
 **Why it is there:** Quiet-idle audio was emitting plausible phantom lines, which the
-agent acted on and notes recorded as if spoken.
+agent acted on as if spoken.
 
 ### typed-input — shipped
 **What it does now:** A single-line input row in the workspace; printable characters,
 Backspace, Enter to send and Esc to clear. A commit is handled exactly like one
-completed spoken utterance in every mode (queued and batched in agent modes, `Me:` in
-meetings, a notes-file line, one plain `💬`). A leading `!` runs a local shell command
+completed spoken utterance in every mode (queued and batched for agents, labeled `Me:` in
+meetings, or printed as plain `💬`). A leading `!` runs a local shell command
 and a leading `/` is sent to the agent verbatim (see typed-commands). A stopped or
 redirected run keeps the draft and sends nothing.
 **Why it is there:** Sancho was speech-only, so a user who could not talk — in a
@@ -102,6 +102,10 @@ length. Extends spectre-workspace; must preserve chat-scroll-indicator's row tot
 **What it does now:** New Agent lets each workspace opt into Others audio and starts loopback capture on demand; `--meeting` is removed. Capture failures retain the desired setting for retry, leave the runtime unsubscribed, and do not stop mic or other agents.
 **Why it is there:** A user may want only selected agents to receive and respond to meeting audio.
 
+### notes-mode-removal — shipped
+**What it does now:** Notes mode and `--notes` are removed. Legacy `notes: true` and `mode: "notes"` roster entries are dropped when the roster loads; existing note files are untouched.
+**Why it is there:** Workspaces are configured per agent, with no separate process-wide Notes mode.
+
 ### meeting-others-mute — shipped
 **What it does now:** When a workspace has Meeting enabled, F3 mutes its Others/system-output stream at the
 capture boundary, independent of F2 on the microphone. Either or both streams can be
@@ -119,7 +123,7 @@ burying the assistant's actual reply.
 ### typed-commands — shipped
 **What it does now:** In typed input, a trimmed draft beginning with `!` runs the
 remainder in PowerShell (Windows) or `sh -c` (Unix) in the run directory; its sanitised,
-capped output renders in chat only, never sent to the agent or the notes file, with a dim
+capped output renders in chat only, never sent to the agent, with a dim
 exit line on failure. A draft beginning with `/` is forwarded byte-for-byte to the agent
 as its own unbatched message. Prefixes are typed-only, so ASR text can never run a
 command.

@@ -273,10 +273,7 @@ public sealed class Orchestrator
 
         foreach (var workspace in active)
         {
-            if (workspace.NotesMode)
-                workspace.OpenNotes();
-            else
-                workspace.AppendLine("🎤 Live transcription + assistant started.");
+            workspace.AppendLine("🎤 Live transcription + assistant started.");
 
             if (workspace.Agent is { ContinueSession: true })
                 workspace.PrintContinuedSession();
@@ -595,7 +592,6 @@ public sealed class Orchestrator
             _installedBackends,
             _defaultBackend,
             _launchDirectory,
-            _roster.All.Select(workspace => workspace.Directory),
             _pickerDirectoryExists,
             _pickerGetDirectories,
             meetingModeAvailable: true,
@@ -720,14 +716,9 @@ public sealed class Orchestrator
         var rosterAdded = false;
         try
         {
-            if (choice is AgentCreationChoice.NotesChoice
-                && _roster.All.Any(workspace => AgentCreationDialog.DirectoriesEqual(workspace.Directory, choice.Directory)))
-                throw new InvalidOperationException("Choose a directory that is not already assigned to an agent.");
-
             var backend = choice switch
             {
                 AgentCreationChoice.BackendChoice selected => selected.Backend,
-                AgentCreationChoice.NotesChoice => null,
                 _ => throw new UnreachableException($"Unknown agent creation choice: {choice.GetType().Name}.")
             };
             var (created, entry) = _createConfiguredWorkspace is { } createConfiguredWorkspace
@@ -736,8 +727,6 @@ public sealed class Orchestrator
             workspace = created;
             if (!_display.CanAddAgent(workspace.Id) || !_roster.CanAdd(workspace))
                 throw new InvalidOperationException($"Agent '{workspace.Id}' is already registered.");
-            if (workspace.NotesMode)
-                workspace.PrepareNotes();
             persistenceAttempted = true;
             _persistRoster(previousEntries.Append(entry).ToArray());
 
@@ -766,10 +755,7 @@ public sealed class Orchestrator
                     workspace.AppendLine($"System audio capture unavailable: {ex.Message}", Display.HistoryColor.Warn);
                 }
             }
-            if (workspace.NotesMode)
-                workspace.AnnounceNotesOpened();
-            else
-                workspace.AppendLine("🎤 Live transcription + assistant started.");
+            workspace.AppendLine("🎤 Live transcription + assistant started.");
             if (workspace.SubscribesToOthers)
                 workspace.AppendLine("🎤 Me + 🔊 Others — meeting mode, lines labeled Me/Others.");
             workspace.SetStatus(_transcriptionConnected

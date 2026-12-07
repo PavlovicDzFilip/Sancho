@@ -44,17 +44,13 @@ internal static class CliSchema
                     var value = result.Tokens[i].Value;
                     if (option.Name == "--dir" && string.IsNullOrWhiteSpace(value))
                         result.AddError("'--dir' requires a non-empty directory.");
-                    // Inline --dir=--project is explicit; a separate --notes is not a value.
+                    // Inline --dir=--project is an explicit value.
                     if (value.StartsWith("--", StringComparison.Ordinal) &&
                         (i >= occurrences.Length || !occurrences[i].StartsWith(option.Name + "=", StringComparison.Ordinal)))
                         result.AddError($"'{option.Name}' requires a value, not another option.");
                 }
             });
         }
-        root.Options.Add(new Option<bool>("--notes")
-        {
-            Description = "Append dictation to sancho-notes-YYYY-MM-DD.md in the working directory; no agent.", Recursive = true
-        });
         var config = new Command("config", "View or persist user configuration.");
         var get = new Command("get", "Show all configuration or a single key.")
         {

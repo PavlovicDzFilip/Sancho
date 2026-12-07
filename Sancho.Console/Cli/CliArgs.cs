@@ -12,8 +12,7 @@ public sealed record CliArgs(
     string? Command,
     string[] CommandArgs,
     bool ShowHelp,
-    bool ShowVersion,
-    bool Notes)
+    bool ShowVersion)
 {
     /// <summary><c>--continue</c> is removed: every agent resumes its latest session automatically.</summary>
     internal const string ContinueRemovedMessage =
@@ -75,7 +74,7 @@ public sealed record CliArgs(
             : command.Name == "config" ? ["config"] : new[] { "config", command.Name };
 
         if (help || version)
-            return new CliArgs(null, null, null, [], help, version, false)
+            return new CliArgs(null, null, null, [], help, version)
             {
                 HelpCommandPath = commandPath
             };
@@ -84,10 +83,9 @@ public sealed record CliArgs(
             throw new UsageError(string.Join(Environment.NewLine, parsed.Errors.Select(error => error.Message)));
 
         var agent = parsed.GetValue<string?>("--agent");
-        var notes = parsed.GetValue<bool>("--notes");
         if (agentArguments.Length > 0 &&
-            (command != root || notes || string.Equals(agent, "dummy", StringComparison.OrdinalIgnoreCase)))
-            throw new UsageError("Agent arguments require an agent backend, not config, notes mode or dummy.");
+            (command != root || string.Equals(agent, "dummy", StringComparison.OrdinalIgnoreCase)))
+            throw new UsageError("Agent arguments require an agent backend, not config or dummy.");
 
         string[] commandArgs = command.Name switch
         {
@@ -98,7 +96,7 @@ public sealed record CliArgs(
 
         return new CliArgs(agent,
             parsed.GetValue<string?>("--model"), command == root ? null : "config", commandArgs,
-            help, version, notes)
+            help, version)
         {
             DirectoryPath = parsed.GetValue<string?>("--dir"),
             AgentArguments = agentArguments,

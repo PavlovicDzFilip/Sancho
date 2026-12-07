@@ -104,27 +104,6 @@ public class TypedCommandRoutingTests
         Assert.Empty(session.Agent.Sent);
     }
 
-    [Fact]
-    public async Task NotesModeRunsLocalOutputButWritesNoNotesAndErrorsOnSlash()
-    {
-        var runner = new FakeLocalCommandRunner { Lines = ["hi"] };
-        await using var session = new Session(args: ["--notes"], runner: runner, withAgent: false);
-        using var notesBuffer = new MemoryStream();
-        using var notes = new StreamWriter(notesBuffer, new System.Text.UTF8Encoding(false)) { AutoFlush = true };
-        OrchestratorTestSeams.SetNotes(session.Orchestrator, notes);
-        session.StartConsumer();
-
-        string NotesText() => new System.Text.UTF8Encoding(false).GetString(notesBuffer.ToArray());
-
-        await CommitBangAndAwaitPresentation(session, runner, "!echo hi");
-        Assert.Equal("", NotesText());
-
-        session.Type("/review");
-        Assert.True(session.Commit());
-        AssertPrefixError(session, "⚠ No agent — this agent is in notes mode");
-        Assert.Equal("", NotesText());
-        Assert.Empty(session.Agent.Sent);
-    }
 
     [Fact]
     public void MeetingSlashIsForwardedWithoutTheMeLabelWhileOrdinaryTextKeepsIt()

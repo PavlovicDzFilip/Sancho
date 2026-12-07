@@ -109,7 +109,7 @@ public class WorkspaceHelpTests
     {
         var args = new CliArgs(
             Agent: "claude", Model: "small", Command: null, CommandArgs: [],
-            ShowHelp: false, ShowVersion: false, Notes: true)
+            ShowHelp: false, ShowVersion: false)
         {
             DirectoryPath = "./project",
             AgentArguments = ["--dangerously-skip-permissions"],
@@ -117,7 +117,6 @@ public class WorkspaceHelpTests
 
         var text = string.Join('\n', WorkspaceHelp.Compose(args, keyboardAvailable: true));
 
-        Assert.Contains("--notes", text);
         Assert.DoesNotContain("--continue", text);
         Assert.Contains("--agent claude", text);
         Assert.Contains("--model small", text);

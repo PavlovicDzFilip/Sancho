@@ -93,9 +93,6 @@ static string? ResolveAgent(CliArgs cliArgs, SanchoConfig stored)
         return explicitName;
     }
 
-    if (cliArgs.Notes)
-        return null; // notes mode never involves an agent
-
     var available = AgentDetector.Supported
         .Where(a => a.Name switch
         {
@@ -191,10 +188,10 @@ async Task<int> Run()
             return 2;
         }
 
-        if (cliArgs.DirectoryPath is not null || cliArgs.Notes)
+        if (cliArgs.DirectoryPath is not null)
         {
             AnsiConsole.MarkupLine(
-                $"[red]--dir and --notes cannot be used with an agent roster ('{Markup.Escape(SanchoPaths.AgentsFile)}'). Configure each agent in the roster file instead.[/]");
+                $"[red]--dir cannot be used with an agent roster ('{Markup.Escape(SanchoPaths.AgentsFile)}'). Configure each agent in the roster file instead.[/]");
             return 2;
         }
 
@@ -208,8 +205,8 @@ async Task<int> Run()
     // A roster entry with no explicit backend inherits --agent > config >
     // auto-detect, resolved once for the whole process.
     var needsGlobalBackend = roster is null
-        ? !cliArgs.Notes
-        : roster.Entries.Any(entry => !entry.Notes && entry.Backend is null) || interactiveRun;
+        ? true
+        : roster.Entries.Any(entry => entry.Backend is null) || interactiveRun;
     string? globalBackend = null;
     if (needsGlobalBackend)
     {
@@ -227,8 +224,7 @@ async Task<int> Run()
             new AgentRosterEntry(
                 displayName,
                 targetDir,
-                cliArgs.Notes ? null : globalBackend,
-                cliArgs.Notes,
+                globalBackend,
                 false,
                 null,
                 Thread: null)
@@ -271,7 +267,6 @@ async Task<int> Run()
     }
 
     var backendNames = planned
-        .Where(agent => !agent.Entry.Notes)
         .Select(agent => agent.Entry.Backend ?? globalBackend)
         .Where(backend => backend is not null)
         .Distinct()
@@ -298,12 +293,11 @@ async Task<int> Run()
         }
     }
 
-    // Notes entries and dummy need no system prompt; every agent-mode
-    // directory owns its .sancho.md.
+    // Dummy needs no system prompt; each agent directory owns its .sancho.md.
     foreach (var agent in planned)
     {
-        var backend = agent.Entry.Notes ? null : agent.Entry.Backend ?? globalBackend;
-        if (agent.MissingDirectory || agent.Entry.Notes || backend is null || backend == "dummy")
+        var backend = agent.Entry.Backend ?? globalBackend;
+        if (agent.MissingDirectory || backend is null || backend == "dummy")
             continue;
 
         try
@@ -383,7 +377,7 @@ async Task<int> Run()
         for (var index = 0; index < planned.Count; index++)
         {
             var plannedAgent = planned[index];
-            if (plannedAgent.Entry.Notes || plannedAgent.Entry.Thread is null
+            if (plannedAgent.Entry.Thread is null
                 || plannedAgent.MissingDirectory)
                 continue;
 
@@ -419,7 +413,7 @@ async Task<int> Run()
         for (var index = 0; index < planned.Count; index++)
         {
             var plannedAgent = planned[index];
-            if (plannedAgent.Entry.Notes || plannedAgent.Entry.Thread is not null
+            if (plannedAgent.Entry.Thread is not null
                 || plannedAgent.MissingDirectory)
                 continue;
 
@@ -443,7 +437,7 @@ async Task<int> Run()
             };
         }
 
-        // The planner owns the start/notes/errored-row decision; this only
+        // The planner owns the start/errored-row decision; this only
         // constructs the service once the decision is Start. No roster keeps
         // today's exit-2 on an unavailable explicit backend.
         (AgentService? Agent, string? Failure) CreateAgentFor(
@@ -484,9 +478,6 @@ async Task<int> Run()
                     (agent, failure) = CreateAgentFor(
                         entry, started.Backend, plannedAgent.Session);
                     break;
-                case AgentStartPlan.Notes:
-                    failure = null;
-                    break;
                 case AgentStartPlan.NotStarted notStarted:
                     failure = notStarted.Failure;
                     break;
@@ -499,7 +490,6 @@ async Task<int> Run()
                 plannedAgent.Descriptor,
                 agent,
                 entry.Directory,
-                entry.Notes,
                 subscribesToOthers: entry.Others,
                 plannedAgent.Session,
                 micMute,
@@ -529,23 +519,14 @@ async Task<int> Run()
             var backend = choice switch
             {
                 AgentCreationChoice.BackendChoice selected => selected.Backend,
-                AgentCreationChoice.NotesChoice => null,
                 _ => throw new UnreachableException($"Unknown agent creation choice: {choice.GetType().Name}."),
             };
-            var permissionMode = choice is AgentCreationChoice.BackendChoice backendChoice
-                ? backendChoice.PermissionMode
-                : null;
-            var additionalArguments = choice is AgentCreationChoice.BackendChoice configuredChoice
-                ? configuredChoice.AdditionalArguments.ToArray()
-                : Array.Empty<string>();
+            var backendChoice = (AgentCreationChoice.BackendChoice)choice;
+            var permissionMode = backendChoice.PermissionMode;
+            var additionalArguments = backendChoice.AdditionalArguments.ToArray();
             if (roster is null && runtimeEntries.Count == 0)
                 additionalArguments = [.. cliArgs.AgentArguments, .. additionalArguments];
-            var meetingMode = choice switch
-            {
-                AgentCreationChoice.BackendChoice selected => selected.MeetingMode,
-                AgentCreationChoice.NotesChoice => false,
-                _ => throw new UnreachableException($"Unknown agent creation choice: {choice.GetType().Name}."),
-            };
+            var meetingMode = backendChoice.MeetingMode;
             var leaf = AgentRoster.DisplayNameFor(directory);
             var names = runtimeEntries.Select(entry => entry.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var name = leaf;
@@ -574,7 +555,6 @@ async Task<int> Run()
                 name,
                 directory,
                 backend,
-                cliArgs.Notes,
                 meetingMode,
                 null,
                 thread)
@@ -588,7 +568,6 @@ async Task<int> Run()
                 descriptor,
                 agent,
                 directory,
-                entry.Notes,
                 entry.Others,
                 thread,
                 new StreamMute(),
@@ -630,7 +609,6 @@ async Task<int> Run()
                 descriptor,
                 agent,
                 parent.Directory,
-                notesMode: false,
                 subscribesToOthers: false,
                 childSession.Id,
                 new StreamMute(),
@@ -684,9 +662,7 @@ async Task<int> Run()
             provider.GetRequiredService<ILogger<Orchestrator>>(),
             runtimeEntries,
             persistRoster: PersistRuntimeRoster,
-            installedBackends: cliArgs.Notes
-                ? []
-                : AgentDetector.InstalledBackends(),
+            installedBackends: AgentDetector.InstalledBackends(),
             defaultBackend: globalBackend,
             launchDirectory: targetDir,
             createConfiguredWorkspace: CreateRuntimeWorkspace,

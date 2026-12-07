@@ -38,8 +38,6 @@ internal static class WorkspaceHelp
         }
 
         var flags = new List<string>();
-        if (args.Notes)
-            flags.Add("--notes");
         if (args.Agent is not null)
             flags.Add($"--agent {args.Agent}");
         if (args.Model is not null)

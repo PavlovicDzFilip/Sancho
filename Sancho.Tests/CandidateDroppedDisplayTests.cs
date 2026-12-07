@@ -12,7 +12,7 @@ namespace Sancho.Tests;
 
 /// <summary>
 /// UI contract for a dropped candidate: the hint returns to the idle listening
-/// prompt, nothing is queued or appended, and notes mode writes no line. Driven
+/// prompt, and nothing is queued or appended. Driven
 /// by a scripted event stream, never a microphone.
 /// </summary>
 public class CandidateDroppedDisplayTests
@@ -39,42 +39,12 @@ public class CandidateDroppedDisplayTests
             "CandidateDropped", "Completed", "Connected", "Decoding",
             "Delta", "Failed", "Reconnecting", "SpeechDetected");
 
-    [Fact]
-    public async Task NotesMode_DroppedCandidate_WritesNoNotesLine()
-    {
-        var path = Path.Combine(Path.GetTempPath(), "sancho-notes-" + Guid.NewGuid() + ".md");
-        var display = new Display();
-        var orchestrator = CreateOrchestrator(display, agentService: null, notes: true);
-        var writer = new StreamWriter(path, append: false) { AutoFlush = true };
-        try
-        {
-            OrchestratorTestSeams.SetNotes(orchestrator, writer);
-
-            await DriveAsync(orchestrator,
-                new TranscriptionEvent.Completed("hello"),
-                new TranscriptionEvent.Decoding(true),
-                new TranscriptionEvent.CandidateDropped(true));
-
-            writer.Flush();
-            await writer.DisposeAsync(); // release the handle before reading
-            var lines = File.ReadAllLines(path);
-
-            Assert.Single(lines);
-            Assert.Equal("hello", lines[0]);
-            Assert.Equal(IdleHint, display.Transcript.LastHint);
-        }
-        finally
-        {
-            await writer.DisposeAsync();
-            File.Delete(path);
-        }
-    }
 
     private static Orchestrator CreateOrchestrator(
-        Display display, AgentService? agentService, bool notes = false) => OrchestratorTestSeams.Create(
+        Display display, AgentService? agentService) => OrchestratorTestSeams.Create(
         audioSourceFactory: null!,
         transcriptionService: null!,
-        cliArgs: CliArgs.Parse(notes ? ["--notes"] : []),
+        cliArgs: CliArgs.Parse([]),
         agentService: agentService,
         display: display,
         micMonitor: new AudioLevelMonitor(),

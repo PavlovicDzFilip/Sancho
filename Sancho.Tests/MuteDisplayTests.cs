@@ -250,39 +250,25 @@ public class MuteDisplayTests
     [Fact]
     public void F3IsANoOpOutsideMeetingMode()
     {
-        foreach (var args in new[] { Array.Empty<string>(), new[] { "--notes" } })
+        var (orchestrator, display) = Create([]);
+        var statusBefore = display.Transcript.LastStatus;
+        var hintBefore = display.Transcript.LastHint;
+
+        var original = System.Console.Out;
+        using var output = new StringWriter();
+        try
         {
-            var (orchestrator, display) = Create(args);
-            var statusBefore = display.Transcript.LastStatus;
-            var hintBefore = display.Transcript.LastHint;
-
-            var original = System.Console.Out;
-            using var output = new StringWriter();
-            try
-            {
-                System.Console.SetOut(output);
-                Assert.True(orchestrator.HandleCommand(new InputCommand.ToggleOthersMute()));
-            }
-            finally
-            {
-                System.Console.SetOut(original);
-            }
-
-            Assert.Equal("", output.ToString());
-            Assert.Equal(statusBefore, display.Transcript.LastStatus);
-            Assert.Equal(hintBefore, display.Transcript.LastHint);
+            System.Console.SetOut(output);
+            Assert.True(orchestrator.HandleCommand(new InputCommand.ToggleOthersMute()));
         }
-    }
+        finally
+        {
+            System.Console.SetOut(original);
+        }
 
-    [Fact]
-    public void MeetingNotesModeHonoursF3()
-    {
-        var (orchestrator, display) = Create(["--meeting", "--notes"]);
-
-        Assert.True(orchestrator.HandleCommand(new InputCommand.ToggleOthersMute()));
-
-        Assert.Contains(display.History.Snapshot(), line => line.Text == "🔇 Others muted");
-        Assert.Contains("others: 🔇 muted", display.Transcript.LastStatus!);
+        Assert.Equal("", output.ToString());
+        Assert.Equal(statusBefore, display.Transcript.LastStatus);
+        Assert.Equal(hintBefore, display.Transcript.LastHint);
     }
 
     [Fact]

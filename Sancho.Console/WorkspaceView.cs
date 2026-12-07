@@ -203,6 +203,9 @@ internal static class WorkspaceView
     private static IReadOnlyList<string> RenderCreationDialog(
         AgentCreationDialog dialog, int width, int height, bool ansi)
     {
+        if (!Enum.IsDefined(dialog.Stage))
+            throw new InvalidOperationException($"Unknown creation stage value: {(int)dialog.Stage}.");
+
         var lines = new List<StyledLine>();
         IRenderable? directoryTree = null;
         var directoryChildRowCount = 0;
@@ -308,9 +311,6 @@ internal static class WorkspaceView
             panelHeight = Math.Min(height - 4, Math.Max(8,
                 directoryFixedRows + 1 + directoryChildRowCount));
         }
-        if (!Enum.IsDefined(dialog.Stage))
-            throw new InvalidOperationException($"Unknown creation stage value: {(int)dialog.Stage}.");
-
 #pragma warning disable CS8524 // Undefined enum values are rejected above; CS8509 still catches new named stages.
         var title = dialog.Stage switch
         {

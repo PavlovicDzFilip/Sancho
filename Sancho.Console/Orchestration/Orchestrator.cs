@@ -75,6 +75,7 @@ public sealed class Orchestrator
     private CancellationTokenSource? _activeCts;
     private CancellationTokenSource? _captureCts;
     private bool _transcriptionConnected;
+    private bool _meetingCaptureAvailable;
     private AgentCreationDialog? _agentCreationDialog;
     private SessionRenameDialog? _sessionRenameDialog;
 
@@ -263,6 +264,7 @@ public sealed class Orchestrator
             _display.SelectAgent(firstWorkspace.Id);
 
         var (audioSource, loopback) = CreateAudioSources();
+        _meetingCaptureAvailable = loopback is not null;
         // Both sources are owned here, immediately after creation, so an
         // exception during the remaining setup still releases both.
         using var audioSourceOwnership = audioSource as IDisposable;
@@ -552,7 +554,10 @@ public sealed class Orchestrator
                 _display.SetCreationDialog(dialog);
                 return true;
             case InputCommand.InsertCharacter insert:
-                dialog.InsertRawArgumentCharacter(insert.Character);
+                if (dialog.Stage == AgentCreationStage.Directory && insert.Character == ' ')
+                    dialog.ToggleMeetingMode();
+                else
+                    dialog.InsertRawArgumentCharacter(insert.Character);
                 _display.SetCreationDialog(dialog);
                 return true;
             case InputCommand.RemoveLastCharacter:
@@ -613,7 +618,9 @@ public sealed class Orchestrator
             _roster.All.Select(workspace => workspace.Directory),
             _pickerDirectoryExists,
             _pickerGetDirectories,
-            notesMode: _cliArgs.Notes);
+            notesMode: _cliArgs.Notes,
+            meetingModeAvailable: _meetingCaptureAvailable,
+            meetingModeDefault: _cliArgs.Meeting);
         _display.SetCreationDialog(_agentCreationDialog);
     }
 

@@ -535,6 +535,12 @@ async Task<int> Run()
             var additionalArguments = choice is AgentCreationChoice.BackendChoice configuredChoice
                 ? configuredChoice.AdditionalArguments
                 : Array.Empty<string>();
+            var meetingMode = choice switch
+            {
+                AgentCreationChoice.BackendChoice selected => selected.MeetingMode,
+                AgentCreationChoice.NotesChoice => cliArgs.Meeting,
+                _ => throw new UnreachableException($"Unknown agent creation choice: {choice.GetType().Name}."),
+            };
             var leaf = AgentRoster.DisplayNameFor(directory);
             var names = runtimeEntries.Select(entry => entry.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var name = leaf;
@@ -564,7 +570,7 @@ async Task<int> Run()
                 directory,
                 backend,
                 cliArgs.Notes,
-                cliArgs.Meeting,
+                meetingMode,
                 null,
                 thread)
             {

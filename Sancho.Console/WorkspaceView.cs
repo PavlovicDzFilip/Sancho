@@ -250,6 +250,9 @@ internal static class WorkspaceView
                     ? "(none)"
                     : string.Join(" | ", dialog.AdditionalArguments))));
                 lines.Add(new StyledLine("Raw argv is appended last and may override the permission choice."));
+                lines.Add(new StyledLine(dialog.MeetingModeAvailable
+                    ? $"Meeting mode: [{(dialog.MeetingMode ? "x" : " ")}] (Space to toggle Others audio)"
+                    : $"Meeting mode: [ ] ({dialog.MeetingModeUnavailableHint})"));
             }
             var rootLabel = dialog.DirectoryRows[0].Available
                 ? "Use this directory"
@@ -257,8 +260,10 @@ internal static class WorkspaceView
             var root = new Tree(SelectedDirectoryLabel(rootLabel, dialog.SelectedIndex == 0));
             var panelHeightLimit = Math.Max(0, height - 4);
             var contentWidth = Math.Max(1, Math.Min(width - 8, 68));
-            var instructionRows = TextRowHeight(
-                "Up/Down move | Right enter | Left back | Enter select | Esc cancel", contentWidth);
+            var directoryInstructions = dialog.MeetingModeAvailable
+                ? "Up/Down move | Right enter | Left back | Space toggle meeting | Enter select | Esc cancel"
+                : "Up/Down move | Right enter | Left back | Enter select | Esc cancel";
+            var instructionRows = TextRowHeight(directoryInstructions, contentWidth);
             var errorRows = dialog.Error is { Length: > 0 } directoryError
                 ? TextRowHeight(directoryError, contentWidth)
                 : 0;
@@ -282,7 +287,9 @@ internal static class WorkspaceView
         if (dialog.Error is { Length: > 0 } error)
             lines.Add(new StyledLine(error, "\e[33m"));
         lines.Add(new StyledLine(dialog.Stage == AgentCreationStage.Directory
-            ? "Up/Down move | Right enter | Left back | Enter select | Esc cancel"
+            ? dialog.MeetingModeAvailable
+                ? "Up/Down move | Right enter | Left back | Space toggle meeting | Enter select | Esc cancel"
+                : "Up/Down move | Right enter | Left back | Enter select | Esc cancel"
             : dialog.Stage == AgentCreationStage.Permission
                 ? "Type one argv token · Enter adds; empty Enter continues · Esc cancel"
                 : "↑/↓ move · Enter select · Esc cancel", DimAnsi));

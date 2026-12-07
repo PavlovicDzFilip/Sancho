@@ -29,7 +29,8 @@ internal abstract record AgentCreationChoice(string Directory)
         string Backend,
         string Directory,
         string PermissionMode,
-        IReadOnlyList<string> AdditionalArguments) : AgentCreationChoice(Directory)
+        IReadOnlyList<string> AdditionalArguments,
+        bool MeetingMode = false) : AgentCreationChoice(Directory)
     {
         internal BackendChoice(string backend, string directory)
             : this(backend, directory, "default", Array.Empty<string>()) { }
@@ -42,6 +43,7 @@ internal sealed class AgentCreationDialog
 {
     private readonly string[] _backends;
     private readonly bool _notesMode;
+    private readonly bool _meetingModeAvailable;
     private readonly List<string> _additionalArguments = [];
     private readonly StringBuilder _rawArgumentBuffer = new();
     private readonly HashSet<string> _occupiedDirectories;
@@ -50,6 +52,7 @@ internal sealed class AgentCreationDialog
     private readonly StringComparer _pathComparer;
     private int _selectedIndex;
     private int _selectedPermissionIndex;
+    private bool _meetingMode;
 
     internal AgentCreationDialog(
         IReadOnlyList<string> backends,
@@ -58,10 +61,14 @@ internal sealed class AgentCreationDialog
         IEnumerable<string> occupiedDirectories,
         Func<string, bool>? directoryExists = null,
         Func<string, string[]>? getDirectories = null,
-        bool notesMode = false)
+        bool notesMode = false,
+        bool meetingModeAvailable = false,
+        bool meetingModeDefault = false)
     {
         _backends = backends.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         _notesMode = notesMode;
+        _meetingModeAvailable = !notesMode && meetingModeAvailable;
+        _meetingMode = _meetingModeAvailable && meetingModeDefault;
         _directoryExists = directoryExists ?? Directory.Exists;
         _getDirectories = getDirectories ?? Directory.GetDirectories;
         _pathComparer = OperatingSystem.IsWindows()
@@ -253,6 +260,10 @@ internal sealed class AgentCreationDialog
     internal string PermissionLabel => PermissionChoices[SelectedPermissionChoiceIndex].Label;
     internal IReadOnlyList<string> AdditionalArguments => _additionalArguments;
     internal string RawArgumentBuffer => _rawArgumentBuffer.ToString();
+    internal bool MeetingModeAvailable => _meetingModeAvailable;
+    internal bool MeetingMode => _meetingMode;
+    internal string MeetingModeUnavailableHint
+        => "Unavailable: start Sancho with --meeting on a supported platform.";
 
     internal int BackendIndex => _backendIndex;
 
@@ -263,6 +274,12 @@ internal sealed class AgentCreationDialog
     {
         if (Stage == AgentCreationStage.Permission && !char.IsControl(character))
             _rawArgumentBuffer.Append(character);
+    }
+
+    internal void ToggleMeetingMode()
+    {
+        if (Stage == AgentCreationStage.Directory && _meetingModeAvailable)
+            _meetingMode = !_meetingMode;
     }
 
     internal void RemoveRawArgumentCharacter()
@@ -300,7 +317,7 @@ internal sealed class AgentCreationDialog
     private int _backendIndex;
 
     private AgentCreationChoice.BackendChoice CreateBackendChoice(string directory)
-        => new(_backends[_backendIndex], directory, PermissionMode, _additionalArguments.ToArray());
+        => new(_backends[_backendIndex], directory, PermissionMode, _additionalArguments.ToArray(), _meetingMode);
 
     private void Navigate(string directory)
     {

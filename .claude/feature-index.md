@@ -98,6 +98,10 @@ independent of chat history length (~4–5 ms flat from 100 to 2000 lines).
 keyboard thread (~548 ms at capacity), so scrolling stalled and worsened with session
 length. Extends spectre-workspace; must preserve chat-scroll-indicator's row totals.
 
+### agent-meeting-mode — shipped
+**What it does now:** New Agent lets each backend-backed workspace opt into the shared Others/system-output stream when loopback capture is active, and saves the choice per agent. When unavailable, the disabled checkbox explains that meeting capture is unsupported or was not enabled at startup; capture lifecycle is unchanged.
+**Why it is there:** A user may want only selected agents to receive and respond to meeting audio.
+
 ### meeting-others-mute — shipped
 **What it does now:** In `--meeting`, F3 mutes the Others/system-output stream at the
 capture boundary, independent of F2 on the microphone. Either or both streams can be

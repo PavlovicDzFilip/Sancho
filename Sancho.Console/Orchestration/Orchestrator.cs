@@ -906,8 +906,11 @@ public sealed class Orchestrator
     private void RemoveWorkspace(AgentWorkspace workspace, string fallbackId)
     {
         var id = workspace.Id;
-        if (_workspaceStreamUnregister.Remove(id, out var unregisterStreams))
+        if (workspace.Descriptor.ParentId is null
+            && _workspaceStreamUnregister.Remove(id, out var unregisterStreams))
+        {
             unregisterStreams();
+        }
 
         var hasAgentRun = _agentRuns.TryRemove(id, out var agentRun);
         var hasLaneRun = _laneRuns.TryRemove(id, out var laneRun);

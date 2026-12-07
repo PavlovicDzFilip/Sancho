@@ -21,6 +21,10 @@ If a request contradicts an existing entry, surface the conflict instead of dive
 **What it does now:** Each Agents panel row shows the agent name and mic state, plus the Others state for agents subscribed to Others audio. Selection is marked decoratively; row numbers and agent activity labels are omitted.
 **Why it is there:** The two-line roster consumed space and showed agent activity details beyond the identity and audio states the user wants at a glance.
 
+### new-agent-picker-visibility — shipped
+**What it does now:** The New Agent directory picker lists and navigates directories, keeps its context and controls within the terminal, clearly marks the visible selection while scrolling, and Enter confirms the highlighted directory.
+**Why it is there:** Clipped content, weak selection feedback, and Enter not selecting a directory made agent creation difficult to complete.
+
 ### whisper-hallucination-silence — shipped
 **What it does now:** Silence, room tone and steady low-level noise produce no
 transcript line, agent turn or notes entry in any mode; real speech still passes.

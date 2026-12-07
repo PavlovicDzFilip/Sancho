@@ -497,6 +497,8 @@ public sealed class Orchestrator
                 return true;
 
             case InputCommand.Ignore:
+            case InputCommand.NavigateBack:
+            case InputCommand.NavigateForward:
                 return true;
 
             default:
@@ -519,6 +521,14 @@ public sealed class Orchestrator
                     == InterruptOutcome.Continue;
             case InputCommand.Scroll scroll:
                 dialog.MoveSelection(scroll.Direction == ScrollDirection.Older ? -1 : 1);
+                _display.SetCreationDialog(dialog);
+                return true;
+            case InputCommand.NavigateBack:
+                dialog.NavigateBack();
+                _display.SetCreationDialog(dialog);
+                return true;
+            case InputCommand.NavigateForward:
+                dialog.NavigateForward();
                 _display.SetCreationDialog(dialog);
                 return true;
             case InputCommand.CommitDraft:

@@ -69,12 +69,78 @@ public class WorkspaceViewTests
         Assert.Equal(Height, backendRows.Count);
         Assert.Contains("New Agent", string.Join('\n', backendRows));
         Assert.Contains("codex", string.Join('\n', backendRows));
+        Assert.Contains("↑/↓ move · Enter select · Esc cancel", string.Join('\n', backendRows));
 
         dialog.Confirm();
         var directoryRows = Render(State() with { CreationDialog = dialog });
         Assert.Contains("Directory", string.Join('\n', directoryRows));
         Assert.Contains("Use this directory", string.Join('\n', directoryRows));
         Assert.Contains("Esc cancel", string.Join('\n', directoryRows));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(12)]
+    [InlineData(24)]
+    public void DirectoryPickerKeepsSelectedChildVisibleWhileScrolling(int selectedChild)
+    {
+        var dialog = DirectoryDialog(30);
+        dialog.MoveSelection(selectedChild + 1);
+
+        var rows = Render(State() with { CreationDialog = dialog });
+        var frame = string.Join('\n', rows);
+
+        Assert.Equal(Height, rows.Count);
+        Assert.Contains($"▸ folder-{selectedChild:D2}", frame);
+        Assert.Contains("Right enter", frame);
+        Assert.Contains("Esc cancel", frame);
+        Assert.True(frame.Split("folder-", StringSplitOptions.None).Length - 1 >= 14);
+    }
+
+    [Fact]
+    public void DirectoryPickerShowsAnAnsiHighlightAndPreservesMarkerOnLongLabel()
+    {
+        var dialog = DirectoryDialog(1, new string('x', 100));
+        dialog.MoveSelection(1);
+
+        var ansiRows = Render(State() with { CreationDialog = dialog }, ansi: true);
+        var plainRows = Render(State() with { CreationDialog = dialog });
+
+        Assert.Contains(ansiRows, row => row.Contains("\e[7m"));
+        Assert.Contains(plainRows, row => row.Contains("▸ "));
+        Assert.Contains(plainRows, row => row.Contains("Right enter"));
+    }
+
+    [Fact]
+    public void DirectoryPickerReservesRowsForInlineErrorsAndFillsRemainingListSpace()
+    {
+        var dialog = DirectoryDialog(30, notesMode: true, occupyCurrent: true);
+        dialog.Confirm();
+
+        var rows = Render(State() with { CreationDialog = dialog });
+        var frame = string.Join('\n', rows);
+
+        Assert.Equal(Height, rows.Count);
+        Assert.Contains("already assigned", frame);
+        Assert.Contains("▸ Use this directory", frame);
+        Assert.Contains("folder-12", frame);
+        Assert.Contains("Left back", frame);
+    }
+
+    private static AgentCreationDialog DirectoryDialog(
+        int childCount, string? firstLabel = null, bool notesMode = false, bool occupyCurrent = false)
+    {
+        var directory = Directory.GetCurrentDirectory();
+        var paths = Enumerable.Range(0, childCount)
+            .Select(index => Path.Combine(directory, firstLabel is not null && index == 0
+                ? firstLabel
+                : $"folder-{index:D2}"))
+            .ToArray();
+        var dialog = new AgentCreationDialog(
+            ["codex"], "codex", directory, occupyCurrent ? [directory] : [],
+            getDirectories: _ => paths, notesMode: notesMode);
+        dialog.Confirm();
+        return dialog;
     }
 
     private static Style Style(string sgr)

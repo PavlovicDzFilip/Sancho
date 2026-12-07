@@ -201,6 +201,9 @@ internal static class WorkspaceView
         AgentCreationDialog dialog, int width, int height, bool ansi)
     {
         var lines = new List<StyledLine>();
+        IRenderable? directoryTree = null;
+        var directoryChildRowCount = 0;
+        var directoryFixedRows = 0;
         if (dialog.Stage == AgentCreationStage.Backend)
         {
             lines.Add(new StyledLine("Choose an installed backend"));
@@ -215,31 +218,65 @@ internal static class WorkspaceView
         {
             lines.Add(new StyledLine(dialog.NotesMode ? "Mode: notes" : "Backend: " + dialog.SelectedBackend));
             lines.Add(new StyledLine("Directory: " + dialog.CurrentDirectory));
-            var visibleCount = Math.Min(8, Math.Max(1, height - 12));
-            var start = Math.Clamp(dialog.SelectedIndex - visibleCount + 1, 0,
-                Math.Max(0, dialog.DirectoryRows.Count - visibleCount));
-            for (var index = start; index < Math.Min(dialog.DirectoryRows.Count, start + visibleCount); index++)
+            var rootLabel = dialog.DirectoryRows[0].Available
+                ? "Use this directory"
+                : "Use this directory (already assigned)";
+            var root = new Tree(SelectedDirectoryLabel(rootLabel, dialog.SelectedIndex == 0));
+            var panelHeightLimit = Math.Max(0, height - 4);
+            var contentWidth = Math.Max(1, Math.Min(width - 8, 68));
+            var instructionRows = TextRowHeight(
+                "Up/Down move | Right enter | Left back | Enter select | Esc cancel", contentWidth);
+            var errorRows = dialog.Error is { Length: > 0 } directoryError
+                ? TextRowHeight(directoryError, contentWidth)
+                : 0;
+            directoryFixedRows = lines.Sum(line => TextRowHeight(line.Text, contentWidth))
+                + instructionRows + errorRows + 2;
+            var childRowBudget = Math.Max(0, panelHeightLimit - directoryFixedRows - 1);
+            var childCount = dialog.DirectoryRows.Count - 1;
+            var visibleChildren = VisibleDirectoryChildren(
+                dialog.DirectoryRows, dialog.SelectedIndex - 1, childRowBudget, contentWidth);
+            foreach (var childIndex in visibleChildren)
             {
+                var index = childIndex + 1;
                 var row = dialog.DirectoryRows[index];
-                var marker = dialog.SelectedIndex == index ? "▸ " : "  ";
-                var suffix = row.Kind == AgentCreationDirectoryRowKind.UseCurrent && !row.Available
-                    ? " (already assigned)"
-                    : row.Kind == AgentCreationDirectoryRowKind.UseCurrent
-                        ? " → " + row.Path
-                        : "";
-                lines.Add(new StyledLine(marker + row.Label + suffix,
-                    dialog.SelectedIndex == index ? "\e[7m" : null));
+                root.AddNode(SelectedDirectoryLabel(row.Label, dialog.SelectedIndex == index));
+                directoryChildRowCount += DirectoryRowHeight(row.Label, contentWidth);
             }
+            directoryTree = root;
         }
 
         if (dialog.Error is { Length: > 0 } error)
             lines.Add(new StyledLine(error, "\e[33m"));
-        lines.Add(new StyledLine("↑/↓ move · Enter select · Esc cancel", DimAnsi));
+        lines.Add(new StyledLine(dialog.Stage == AgentCreationStage.Directory
+            ? "Up/Down move | Right enter | Left back | Enter select | Esc cancel"
+            : "↑/↓ move · Enter select · Esc cancel", DimAnsi));
 
         var widest = lines.Max(line => line.Text.GetCellWidth());
+        if (dialog.Stage == AgentCreationStage.Directory)
+            widest = Math.Max(widest, dialog.DirectoryRows.Max(row => row.Label.GetCellWidth() + 5));
         var panelWidth = Math.Min(width - 4, Math.Clamp(widest + 4, 42, 72));
-        var panelHeight = Math.Min(height - 4, Math.Max(8, lines.Count + 4));
-        var panel = PanelFor(lines);
+        Panel panel;
+        int panelHeight;
+        if (directoryTree is null)
+        {
+            panel = PanelFor(lines);
+            panelHeight = Math.Min(height - 4, Math.Max(8, lines.Count + 4));
+        }
+        else
+        {
+            var contentRows = new List<IRenderable>
+            {
+                new Markup(Markup.Escape(lines[0].Text)),
+                new Markup(Markup.Escape(lines[1].Text)),
+                directoryTree,
+            };
+            if (dialog.Error is { Length: > 0 } directoryError)
+                contentRows.Add(new Markup("[yellow]" + Markup.Escape(directoryError) + "[/]"));
+            contentRows.Add(new Markup("[dim]" + Markup.Escape(lines[^1].Text) + "[/]"));
+            panel = new Panel(new Rows(contentRows));
+            panelHeight = Math.Min(height - 4, Math.Max(8,
+                directoryFixedRows + 1 + directoryChildRowCount));
+        }
         panel.Header = new PanelHeader(
             dialog.Stage == AgentCreationStage.Backend ? "New Agent · Backend" : "New Agent · Directory",
             Justify.Left);
@@ -254,11 +291,71 @@ internal static class WorkspaceView
             var plain = StyledText.ToPlain(row);
             var cells = plain.GetCellWidth();
             if (cells > panelWidth)
-                row = TextFold.FoldLine(new StyledLine(plain), panelWidth)[0].Text;
+            {
+                var highlighted = row.Contains("\e[7m", StringComparison.Ordinal);
+                var folded = TextFold.FoldLine(new StyledLine(plain), panelWidth)[0].Text;
+                row = highlighted ? "\e[7m" + folded + "\e[0m" : folded;
+            }
             frame[top + index] = new string(' ', left) + row;
         }
 
         return frame;
+    }
+
+    private static string SelectedDirectoryLabel(string label, bool selected)
+    {
+        var escaped = Markup.Escape((selected ? "▸ " : "  ") + label);
+        return selected ? "[reverse]" + escaped + "[/]" : escaped;
+    }
+
+    private static int DirectoryRowHeight(string label, int contentWidth)
+        => Math.Max(1, (label.GetCellWidth() + 5 + contentWidth - 1) / contentWidth);
+
+    private static int TextRowHeight(string text, int contentWidth)
+        => Math.Max(1, (text.GetCellWidth() + contentWidth - 1) / contentWidth);
+
+    private static IReadOnlyList<int> VisibleDirectoryChildren(
+        IReadOnlyList<AgentCreationDirectoryRow> rows,
+        int selectedChildIndex,
+        int rowBudget,
+        int contentWidth)
+    {
+        var childCount = rows.Count - 1;
+        if (childCount <= 0 || rowBudget <= 0)
+            return [];
+
+        var selected = Math.Clamp(selectedChildIndex, 0, childCount - 1);
+        var start = selected;
+        var end = selected + 1;
+        var usedRows = DirectoryRowHeight(rows[selected + 1].Label, contentWidth);
+        while (usedRows <= rowBudget)
+        {
+            var added = false;
+            if (end < childCount)
+            {
+                var nextRows = DirectoryRowHeight(rows[end + 1].Label, contentWidth);
+                if (usedRows + nextRows <= rowBudget)
+                {
+                    usedRows += nextRows;
+                    end++;
+                    added = true;
+                }
+            }
+            if (start > 0)
+            {
+                var previousRows = DirectoryRowHeight(rows[start].Label, contentWidth);
+                if (usedRows + previousRows <= rowBudget)
+                {
+                    usedRows += previousRows;
+                    start--;
+                    added = true;
+                }
+            }
+            if (!added)
+                break;
+        }
+
+        return Enumerable.Range(start, end - start).ToArray();
     }
 
     /// <summary>

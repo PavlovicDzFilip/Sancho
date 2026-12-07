@@ -110,8 +110,25 @@ internal sealed class AgentCreationDialog
         var row = DirectoryRows[_selectedIndex];
         switch (row.Kind)
         {
-            case AgentCreationDirectoryRowKind.Parent:
             case AgentCreationDirectoryRowKind.Child:
+                if (!row.Available)
+                {
+                    Error = "This directory is already assigned to an agent.";
+                    return;
+                }
+
+                if (!_directoryExists(row.Path!))
+                {
+                    Error = "This directory no longer exists.";
+                    RefreshDirectoryRows();
+                    return;
+                }
+
+                Choice = _notesMode
+                    ? new AgentCreationChoice.NotesChoice(row.Path!)
+                    : new AgentCreationChoice.BackendChoice(_backends[_selectedBackendIndex], row.Path!);
+                return;
+            case AgentCreationDirectoryRowKind.Parent:
                 Navigate(row.Path!);
                 return;
             case AgentCreationDirectoryRowKind.UseCurrent:
@@ -135,6 +152,26 @@ internal sealed class AgentCreationDialog
             default:
                 throw new InvalidOperationException($"Unknown directory row: {row.Kind}.");
         }
+    }
+
+    internal void NavigateBack()
+    {
+        if (Stage != AgentCreationStage.Directory)
+            return;
+
+        var parent = Directory.GetParent(CurrentDirectory)?.FullName;
+        if (parent is not null)
+            Navigate(parent);
+    }
+
+    internal void NavigateForward()
+    {
+        if (Stage != AgentCreationStage.Directory || _selectedIndex < 0 || _selectedIndex >= DirectoryRows.Count)
+            return;
+
+        var row = DirectoryRows[_selectedIndex];
+        if (row.Kind == AgentCreationDirectoryRowKind.Child)
+            Navigate(row.Path!);
     }
 
     internal void Cancel()
@@ -225,17 +262,13 @@ internal sealed class AgentCreationDialog
                     !_occupiedDirectories.Contains(CurrentDirectory)),
             };
 
-            var parent = Directory.GetParent(CurrentDirectory)?.FullName;
-            if (parent is not null)
-                rows.Add(new AgentCreationDirectoryRow(AgentCreationDirectoryRowKind.Parent, "..", parent, true));
-
             rows.AddRange(_getDirectories(CurrentDirectory)
                 .OrderBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
                 .Select(path => new AgentCreationDirectoryRow(
                     AgentCreationDirectoryRowKind.Child,
                     Path.GetFileName(path),
                     path,
-                    true)));
+                    !_occupiedDirectories.Contains(NormalizeDirectory(path)))));
             Error = null;
             DirectoryRows = rows;
         }

@@ -20,10 +20,8 @@ public sealed class AgentCreationDialogTests
         Assert.Equal(1, dialog.SelectedIndex);
         dialog.Confirm();
         Assert.Equal(AgentCreationStage.Directory, dialog.Stage);
-        dialog.MoveSelection(2);
-        Assert.Equal("project", dialog.DirectoryRows[2].Label);
-        dialog.Confirm();
-        Assert.Equal(target, dialog.CurrentDirectory);
+        dialog.MoveSelection(1);
+        Assert.Equal("project", dialog.DirectoryRows[1].Label);
         dialog.Confirm();
 
         Assert.Equal(new AgentCreationChoice.BackendChoice("codex", target), dialog.Choice);
@@ -31,7 +29,7 @@ public sealed class AgentCreationDialogTests
     }
 
     [Fact]
-    public void CanChooseAnotherBackendAndReturnsToParentDirectory()
+    public void CanChooseAnotherBackendAndNavigateBackToParentDirectory()
     {
         using var root = new TempDir();
         var child = root.CreateDirectory("child");
@@ -40,9 +38,8 @@ public sealed class AgentCreationDialogTests
         dialog.MoveSelection(-1);
         Assert.Equal("claude", dialog.SelectedBackend);
         dialog.Confirm();
-        dialog.MoveSelection(1);
-        Assert.Equal(AgentCreationDirectoryRowKind.Parent, dialog.DirectoryRows[1].Kind);
-        dialog.Confirm();
+        Assert.All(dialog.DirectoryRows, row => Assert.NotEqual(AgentCreationDirectoryRowKind.Parent, row.Kind));
+        dialog.NavigateBack();
 
         Assert.Equal(root.Path, dialog.CurrentDirectory);
         dialog.Confirm();
@@ -50,20 +47,49 @@ public sealed class AgentCreationDialogTests
     }
 
     [Fact]
-    public void OccupiedDirectoryCannotBeConfirmedButChildCanBeChosen()
+    public void OccupiedDirectoryCannotBeConfirmedAndOccupiedChildIsUnavailable()
     {
         using var root = new TempDir();
         var child = root.CreateDirectory("available");
         var dialog = new AgentCreationDialog(
-            ["codex"], "codex", root.Path + Path.DirectorySeparatorChar, [root.Path],
+            ["codex"], "codex", root.Path + Path.DirectorySeparatorChar, [root.Path, child],
             getDirectories: _ => [child]);
         dialog.Confirm();
         dialog.Confirm();
 
         Assert.Null(dialog.Choice);
         Assert.Contains("already assigned", dialog.Error);
-        dialog.MoveSelection(2);
+        dialog.MoveSelection(1);
+        Assert.False(dialog.DirectoryRows[1].Available);
         dialog.Confirm();
+
+        Assert.Null(dialog.Choice);
+        Assert.Contains("already assigned", dialog.Error);
+    }
+
+    [Fact]
+    public void RightNavigatesIntoSelectedChildAndLeftReturnsToParent()
+    {
+        using var root = new TempDir();
+        var child = root.CreateDirectory("child");
+        var dialog = new AgentCreationDialog(["codex"], "codex", root.Path, [], getDirectories: _ => [child]);
+        dialog.Confirm();
+
+        dialog.MoveSelection(1);
+        dialog.NavigateForward();
+        Assert.Equal(child, dialog.CurrentDirectory);
+        dialog.NavigateBack();
+        Assert.Equal(root.Path, dialog.CurrentDirectory);
+    }
+
+    [Fact]
+    public void AvailableChildCanBeConfirmedDirectly()
+    {
+        using var root = new TempDir();
+        var child = root.CreateDirectory("child");
+        var dialog = new AgentCreationDialog(["codex"], "codex", root.Path, [], getDirectories: _ => [child]);
+        dialog.Confirm();
+        dialog.MoveSelection(1);
         dialog.Confirm();
 
         Assert.Equal(new AgentCreationChoice.BackendChoice("codex", child), dialog.Choice);

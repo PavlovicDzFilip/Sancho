@@ -126,8 +126,10 @@ public sealed class RuntimeAgentOrchestrationTests
         using var temp = new TempDir();
         var invalidDirectory = Path.Combine(temp.Path, "not-a-directory");
         File.WriteAllText(invalidDirectory, "file");
+        using var output = new StringWriter();
         using var display = new Display(
-            [], new StringWriter(), () => (80, 24), OutputMode.Plain, () => false, showRoster: true);
+            [], output, () => (80, 24), OutputMode.Interactive, () => true, showRoster: true);
+        display.Start([]);
         using var runLifetime = new CancellationTokenSource();
         var persistCalls = 0;
         var orchestrator = OrchestratorTestSeams.CreateWithWorkspaces(
@@ -165,6 +167,7 @@ public sealed class RuntimeAgentOrchestrationTests
         Assert.Equal(0, persistCalls);
         Assert.Equal(0, orchestrator.RuntimeStreamCountForTests);
         Assert.Contains("Could not create agent", orchestrator.AgentCreationDialogForTests?.Error);
+        Assert.Contains(display.LastFrame, row => row.Contains("Could not create agent"));
 
         await orchestrator.StopRuntimeAgentTestSeamAsync();
     }
@@ -341,9 +344,13 @@ public sealed class RuntimeAgentOrchestrationTests
     {
         using var temp = new TempDir();
         var otherDirectory = Path.Combine(temp.Path, "other-project");
+        var enterChildDirectory = Path.Combine(temp.Path, "enter-child");
         Directory.CreateDirectory(otherDirectory);
+        Directory.CreateDirectory(enterChildDirectory);
+        using var output = new StringWriter();
         using var display = new Display(
-            [], new StringWriter(), () => (80, 24), OutputMode.Plain, () => false, showRoster: true);
+            [], output, () => (80, 24), OutputMode.Interactive, () => true, showRoster: true);
+        display.Start([]);
         using var runLifetime = new CancellationTokenSource();
         var requested = new List<(string? Backend, string Directory)>();
         var persisted = new List<AgentRosterEntry[]>();
@@ -377,9 +384,31 @@ public sealed class RuntimeAgentOrchestrationTests
         orchestrator.PrepareRuntimeAgentTestSeam(runLifetime);
 
         CreateFromNewAgentAction(orchestrator, directory: temp.Path);
+        Assert.Null(orchestrator.AgentCreationDialogForTests);
         CreateFromNewAgentAction(orchestrator, directory: otherDirectory, backend: "claude");
+        Assert.Null(orchestrator.AgentCreationDialogForTests);
 
-        Assert.Equal([("codex", temp.Path), ("claude", otherDirectory)], requested);
+        orchestrator.HandleCommand(new InputCommand.OpenAgentCreationDialog());
+        SendKey(orchestrator, ConsoleKey.Enter, '\r');
+        var dialog = orchestrator.AgentCreationDialogForTests
+            ?? throw new InvalidOperationException("The directory picker did not open.");
+        var childIndex = dialog.DirectoryRows.ToList().FindIndex(row => row.Path is { } path
+            && AgentCreationDialog.DirectoriesEqual(path, enterChildDirectory));
+        Assert.True(childIndex > 0);
+        while (dialog.SelectedIndex < childIndex)
+        {
+            SendKey(orchestrator, ConsoleKey.DownArrow);
+            dialog = orchestrator.AgentCreationDialogForTests!;
+        }
+
+        Assert.Contains(display.LastFrame, row => row.Contains("▸ enter-child"));
+        SendKey(orchestrator, ConsoleKey.Enter, '\r');
+
+        Assert.Null(orchestrator.AgentCreationDialogForTests);
+        Assert.Equal(("codex", enterChildDirectory), requested[^1]);
+        Assert.Equal(enterChildDirectory, persisted[^1].Single(entry => entry.Name == "picker-3").Directory);
+
+        Assert.Equal([("codex", temp.Path), ("claude", otherDirectory), ("codex", enterChildDirectory)], requested);
         Assert.Equal("claude", Assert.Single(persisted[^1], entry => entry.Name == "picker-2").Backend);
         Assert.Equal(otherDirectory, persisted[^1].Single(entry => entry.Name == "picker-2").Directory);
         await orchestrator.StopRuntimeAgentTestSeamAsync();
@@ -482,6 +511,59 @@ public sealed class RuntimeAgentOrchestrationTests
         Assert.Equal(0, factoryCalls);
         Assert.Equal(0, persistCalls);
         Assert.Equal(0, orchestrator.RuntimeStreamCountForTests);
+        await orchestrator.StopRuntimeAgentTestSeamAsync();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EnterKeepsPickerOpenForOccupiedCurrentOrChildDirectory(bool chooseChild)
+    {
+        using var temp = new TempDir();
+        var occupiedChild = Path.Combine(temp.Path, "occupied-child");
+        Directory.CreateDirectory(occupiedChild);
+        using var output = new StringWriter();
+        var descriptor = new AgentDescriptor("existing", 1, "existing");
+        using var display = new Display(
+            [descriptor], output, () => (80, 24), OutputMode.Interactive, () => true, showRoster: true);
+        display.Start([]);
+        var existing = OrchestratorTestSeams.CreateWorkspace(
+            CliArgs.Parse([]), null, display, new AudioLevelMonitor(), null,
+            new DelegatingLoggerFactory(NullLogger<Orchestrator>.Instance),
+            directory: chooseChild ? occupiedChild : temp.Path, id: descriptor.Id);
+        var createCalls = 0;
+        var persistCalls = 0;
+        var orchestrator = OrchestratorTestSeams.CreateWithWorkspaces(
+            null!, null!, CliArgs.Parse([]), [existing], display, new AudioLevelMonitor(),
+            rosterEntries: [new AgentRosterEntry(
+                descriptor.Id, existing.Directory, "codex", false, false, null, null)],
+            createWorkspace: (_, _, _) =>
+            {
+                createCalls++;
+                throw new InvalidOperationException("Occupied directory must not reach creation.");
+            },
+            persistRoster: _ => persistCalls++,
+            installedBackends: ["codex"], defaultBackend: "codex", launchDirectory: temp.Path,
+            pickerGetDirectories: _ => [occupiedChild]);
+        orchestrator.PrepareRuntimeAgentTestSeam(new CancellationTokenSource());
+
+        orchestrator.HandleCommand(new InputCommand.OpenAgentCreationDialog());
+        SendKey(orchestrator, ConsoleKey.Enter, '\r');
+        if (chooseChild)
+        {
+            SendKey(orchestrator, ConsoleKey.DownArrow);
+            SendKey(orchestrator, ConsoleKey.Enter, '\r');
+        }
+        else
+            SendKey(orchestrator, ConsoleKey.Enter, '\r');
+
+        Assert.NotNull(orchestrator.AgentCreationDialogForTests);
+        Assert.Contains("already assigned", orchestrator.AgentCreationDialogForTests!.Error);
+        Assert.Contains(display.LastFrame, row => row.Contains("already assigned"));
+        Assert.Equal(0, createCalls);
+        Assert.Equal(0, persistCalls);
+        Assert.Single(orchestrator.Workspaces);
+
         await orchestrator.StopRuntimeAgentTestSeamAsync();
     }
 
@@ -612,7 +694,6 @@ public sealed class RuntimeAgentOrchestrationTests
 
     private static void OpenDialogAndChoose(Orchestrator orchestrator, string? directory, string? backend = null)
     {
-        orchestrator.HandleCommand(new InputCommand.OpenAgentCreationDialog());
         var dialog = orchestrator.AgentCreationDialogForTests
             ?? throw new InvalidOperationException("The New Agent picker did not open.");
         if (dialog.Stage == AgentCreationStage.Backend)
@@ -624,18 +705,16 @@ public sealed class RuntimeAgentOrchestrationTests
                 throw new InvalidOperationException($"Backend '{backend}' is not in the picker.");
             while (dialog.SelectedIndex < backendIndex)
             {
-                orchestrator.HandleCommand(new InputCommand.Scroll(
-                    ScrollTarget.Chat, ScrollUnit.Line, ScrollDirection.Newer));
+                SendKey(orchestrator, ConsoleKey.DownArrow);
                 dialog = orchestrator.AgentCreationDialogForTests!;
             }
             while (dialog.SelectedIndex > backendIndex)
             {
-                orchestrator.HandleCommand(new InputCommand.Scroll(
-                    ScrollTarget.Chat, ScrollUnit.Line, ScrollDirection.Older));
+                SendKey(orchestrator, ConsoleKey.UpArrow);
                 dialog = orchestrator.AgentCreationDialogForTests!;
             }
 
-            orchestrator.HandleCommand(new InputCommand.CommitDraft());
+            SendKey(orchestrator, ConsoleKey.Enter, '\r');
             dialog = orchestrator.AgentCreationDialogForTests
                 ?? throw new InvalidOperationException("The directory picker did not open.");
         }
@@ -654,36 +733,43 @@ public sealed class RuntimeAgentOrchestrationTests
                 if (desiredPath is null)
                     throw new InvalidOperationException($"Could not navigate to '{directory}'.");
 
+                if (parentStep)
+                {
+                    SendKey(orchestrator, ConsoleKey.LeftArrow);
+                    dialog = orchestrator.AgentCreationDialogForTests!;
+                    continue;
+                }
+
                 var rowIndex = dialog.DirectoryRows.ToList().FindIndex(row => row.Path is { } path
                     && AgentCreationDialog.DirectoriesEqual(path, desiredPath));
                 if (rowIndex < 0)
                     throw new InvalidOperationException($"Picker path '{desiredPath}' was not listed.");
                 while (dialog.SelectedIndex < rowIndex)
                 {
-                    orchestrator.HandleCommand(new InputCommand.Scroll(
-                        ScrollTarget.Chat, ScrollUnit.Line, ScrollDirection.Newer));
+                    SendKey(orchestrator, ConsoleKey.DownArrow);
                     dialog = orchestrator.AgentCreationDialogForTests!;
                 }
                 while (dialog.SelectedIndex > rowIndex)
                 {
-                    orchestrator.HandleCommand(new InputCommand.Scroll(
-                        ScrollTarget.Chat, ScrollUnit.Line, ScrollDirection.Older));
+                    SendKey(orchestrator, ConsoleKey.UpArrow);
                     dialog = orchestrator.AgentCreationDialogForTests!;
                 }
 
-                orchestrator.HandleCommand(new InputCommand.CommitDraft());
+                SendKey(orchestrator, ConsoleKey.RightArrow);
                 dialog = orchestrator.AgentCreationDialogForTests!;
             }
         }
 
         while (dialog.SelectedIndex > 0)
         {
-            orchestrator.HandleCommand(new InputCommand.Scroll(
-                ScrollTarget.Chat, ScrollUnit.Line, ScrollDirection.Older));
+            SendKey(orchestrator, ConsoleKey.UpArrow);
             dialog = orchestrator.AgentCreationDialogForTests!;
         }
-        orchestrator.HandleCommand(new InputCommand.CommitDraft());
+        SendKey(orchestrator, ConsoleKey.Enter, '\r');
     }
+
+    private static void SendKey(Orchestrator orchestrator, ConsoleKey key, char character = '\0')
+        => orchestrator.HandleCommand(KeyBindings.Map(new ConsoleKeyInfo(character, key, false, false, false)));
 
     private static async Task WaitUntilAsync(Func<bool> condition)
     {

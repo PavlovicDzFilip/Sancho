@@ -74,6 +74,13 @@ public class KeyBindingsTests
             KeyBindings.Map(Key(ConsoleKey.Delete, control: true)));
     }
 
+    [Fact]
+    public void LeftAndRightMapToDirectoryNavigation()
+    {
+        Assert.IsType<InputCommand.NavigateBack>(KeyBindings.Map(Key(ConsoleKey.LeftArrow)));
+        Assert.IsType<InputCommand.NavigateForward>(KeyBindings.Map(Key(ConsoleKey.RightArrow)));
+    }
+
     [Theory]
     [InlineData(ConsoleKey.UpArrow, false, ScrollTarget.Chat, ScrollUnit.Line, ScrollDirection.Older)]
     [InlineData(ConsoleKey.DownArrow, false, ScrollTarget.Chat, ScrollUnit.Line, ScrollDirection.Newer)]
@@ -173,8 +180,6 @@ public class KeyBindingsTests
                      Key(ConsoleKey.A, 'a', alt: true),
                      Key(ConsoleKey.Tab, '\t', control: true),
                      Key(ConsoleKey.Tab, '\t', alt: true),
-                     Key(ConsoleKey.LeftArrow),
-                     Key(ConsoleKey.RightArrow),
                      Key(ConsoleKey.Home),
                      Key(ConsoleKey.End),
                      Key(ConsoleKey.Delete),

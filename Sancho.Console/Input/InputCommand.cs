@@ -63,6 +63,12 @@ public abstract record InputCommand
     /// <summary>Remove the selected agent from this run and its roster.</summary>
     public sealed record RemoveSelectedAgent : InputCommand;
 
+    /// <summary>Move into the selected directory in a directory picker.</summary>
+    public sealed record NavigateForward : InputCommand;
+
+    /// <summary>Move to the parent directory in a directory picker.</summary>
+    public sealed record NavigateBack : InputCommand;
+
     /// <summary>
     /// No intent: an unbound key maps here so <see cref="KeyBindings"/> is
     /// total. The key reader skips it and never dispatches it.

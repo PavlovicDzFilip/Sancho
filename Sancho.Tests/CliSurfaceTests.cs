@@ -70,7 +70,7 @@ public class CliSurfaceTests
         var names = root.Options.Select(option => option.Name).OrderBy(name => name, StringComparer.Ordinal).ToArray();
 
         Assert.Equal(
-            ["--agent", "--dir", "--help", "--meeting", "--model", "--notes", "--version"],
+            ["--agent", "--dir", "--help", "--model", "--notes", "--version"],
             names);
     }
 
@@ -93,7 +93,6 @@ public class CliSurfaceTests
     [Theory]
     [InlineData("--dir")]
     [InlineData("--notes")]
-    [InlineData("--meeting")]
     public async Task RosterConflictsExitTwo(string flag)
     {
         var directory = Path.Combine(Path.GetTempPath(), "sancho-cli-roster-" + Guid.NewGuid());
@@ -113,12 +112,7 @@ public class CliSurfaceTests
             var result = await Run(directory, arguments);
             Assert.Equal(2, result.ExitCode);
 
-            // macOS rejects --meeting before the roster is read; the other
-            // cases reach the roster-conflict message.
-            var expected = flag == "--meeting" && OperatingSystem.IsMacOS()
-                ? "--meeting supports"
-                : "roster";
-            Assert.Contains(expected, result.Output, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("roster", result.Output, StringComparison.OrdinalIgnoreCase);
         }
         finally
         {

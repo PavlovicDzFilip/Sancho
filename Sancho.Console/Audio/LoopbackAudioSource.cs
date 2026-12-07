@@ -11,7 +11,7 @@ namespace Sancho.Console.Audio;
 /// 24000 Hz — the same format the mic source produces, so the transcription
 /// pipeline treats both streams identically.
 /// </summary>
-public sealed class LoopbackAudioSource : IAudioSource, IDisposable
+public sealed class LoopbackAudioSource : IAudioSource, ICaptureReadiness, IDisposable
 {
     private const int TargetSampleRate = 24000;
     private const int ChunkSamples = TargetSampleRate / 10; // 100 ms chunks, same cadence as the mic
@@ -23,6 +23,9 @@ public sealed class LoopbackAudioSource : IAudioSource, IDisposable
     private Queue<float[]>? _queue;
     private WdlResamplingSampleProvider? _resampler;
     private readonly List<float> _pendingSamples = new();
+    private readonly TaskCompletionSource _captureReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public Task CaptureReady => _captureReady.Task;
 
     public LoopbackAudioSource(ILogger<LoopbackAudioSource> logger, IAudioStatusSink status)
     {
@@ -77,6 +80,7 @@ public sealed class LoopbackAudioSource : IAudioSource, IDisposable
             _capture.WaveFormat.SampleRate, _capture.WaveFormat.Channels, TargetSampleRate);
 
         _capture.StartRecording();
+        _captureReady.TrySetResult();
         return tcs.Task;
     }
 

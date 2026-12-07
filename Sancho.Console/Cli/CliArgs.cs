@@ -13,8 +13,7 @@ public sealed record CliArgs(
     string[] CommandArgs,
     bool ShowHelp,
     bool ShowVersion,
-    bool Notes,
-    bool Meeting)
+    bool Notes)
 {
     /// <summary><c>--continue</c> is removed: every agent resumes its latest session automatically.</summary>
     internal const string ContinueRemovedMessage =
@@ -76,7 +75,7 @@ public sealed record CliArgs(
             : command.Name == "config" ? ["config"] : new[] { "config", command.Name };
 
         if (help || version)
-            return new CliArgs(null, null, null, [], help, version, false, false)
+            return new CliArgs(null, null, null, [], help, version, false)
             {
                 HelpCommandPath = commandPath
             };
@@ -99,7 +98,7 @@ public sealed record CliArgs(
 
         return new CliArgs(agent,
             parsed.GetValue<string?>("--model"), command == root ? null : "config", commandArgs,
-            help, version, notes, parsed.GetValue<bool>("--meeting"))
+            help, version, notes)
         {
             DirectoryPath = parsed.GetValue<string?>("--dir"),
             AgentArguments = agentArguments,

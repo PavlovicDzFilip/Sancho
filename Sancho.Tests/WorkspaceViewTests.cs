@@ -387,7 +387,7 @@ public class WorkspaceViewTests
     {
         var args = new CliArgs(
             Agent: "claude", Model: "small", Command: null, CommandArgs: [],
-            ShowHelp: false, ShowVersion: false, Notes: true, Meeting: true)
+            ShowHelp: false, ShowVersion: false, Notes: true)
         {
             DirectoryPath = "./project",
             AgentArguments = ["--dangerously-skip-permissions"],
@@ -399,7 +399,6 @@ public class WorkspaceViewTests
         Assert.Equal(Height, rows.Count);
         Assert.DoesNotContain(rows, row => row.Contains("Terminal too small"));
         Assert.Contains(rows, row => row.Contains("Sancho"));
-        Assert.Contains(rows, row => row.Contains("--meeting"));
         Assert.True(WorkspaceView.FoldLines(help, Width / 4 - 2).Count + 2 <= Height);
     }
 

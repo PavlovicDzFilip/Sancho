@@ -153,12 +153,6 @@ async Task<int> Run()
         return 2;
     }
 
-    if (cliArgs.Meeting && !OperatingSystem.IsWindows() && !OperatingSystem.IsLinux())
-    {
-        AnsiConsole.MarkupLine("[red]--meeting supports Windows and Linux (PulseAudio/PipeWire). macOS system audio capture is not supported yet.[/]");
-        return 2;
-    }
-
     // ── Resolve configuration (defaults < ~/.sancho/config.json < flags) ──
     var stored = ConfigStore.Load();
     var interactiveRun = !System.Console.IsInputRedirected
@@ -190,10 +184,10 @@ async Task<int> Run()
     if (roster is not null)
     {
         // With a roster, each entry owns its directory/mode/subscription.
-        if (cliArgs.DirectoryPath is not null || cliArgs.Notes || cliArgs.Meeting)
+        if (cliArgs.DirectoryPath is not null || cliArgs.Notes)
         {
             AnsiConsole.MarkupLine(
-                $"[red]--dir, --notes and --meeting cannot be used with an agent roster ('{Markup.Escape(SanchoPaths.AgentsFile)}'). Configure each agent in the roster file instead.[/]");
+                $"[red]--dir and --notes cannot be used with an agent roster ('{Markup.Escape(SanchoPaths.AgentsFile)}'). Configure each agent in the roster file instead.[/]");
             return 2;
         }
 
@@ -228,7 +222,7 @@ async Task<int> Run()
                 targetDir,
                 cliArgs.Notes ? null : globalBackend,
                 cliArgs.Notes,
-                cliArgs.Meeting,
+                false,
                 null,
                 Thread: null),
             new AgentDescriptor(targetDir, 1, displayName),
@@ -497,7 +491,7 @@ async Task<int> Run()
                 agent,
                 entry.Directory,
                 entry.Notes,
-                subscribesToOthers: roster is null ? cliArgs.Meeting : entry.Others,
+                subscribesToOthers: entry.Others,
                 plannedAgent.Session,
                 micMute,
                 othersMute,
@@ -538,7 +532,7 @@ async Task<int> Run()
             var meetingMode = choice switch
             {
                 AgentCreationChoice.BackendChoice selected => selected.MeetingMode,
-                AgentCreationChoice.NotesChoice => cliArgs.Meeting,
+                AgentCreationChoice.NotesChoice => false,
                 _ => throw new UnreachableException($"Unknown agent creation choice: {choice.GetType().Name}."),
             };
             var leaf = AgentRoster.DisplayNameFor(directory);

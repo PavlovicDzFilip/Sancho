@@ -263,7 +263,7 @@ internal sealed class AgentCreationDialog
     internal bool MeetingModeAvailable => _meetingModeAvailable;
     internal bool MeetingMode => _meetingMode;
     internal string MeetingModeUnavailableHint
-        => "Unavailable: start Sancho with --meeting on a supported platform.";
+        => "System audio capture is unavailable on this platform.";
 
     internal int BackendIndex => _backendIndex;
 

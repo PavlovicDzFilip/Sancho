@@ -11,23 +11,21 @@ using Xunit;
 namespace Sancho.Tests;
 
 /// <summary>
-/// The run's capture-source wiring, proved without a capture device: every run
-/// gets a raw microphone source, and loopback is created only when subscribed.
-/// Per-agent mutes are applied after capture. The factory double overrides only
-/// the two public creation seams; the platform builders stay private.
+/// Microphone startup wiring, proved without a capture device. Loopback is
+/// created on demand by the per-workspace capture session.
 /// </summary>
 public class MeetingSourceWiringTests
 {
     [Fact]
-    public void MeetingModeCreatesPlainSourcesAndKeepsPerAgentMutesDownstream()
+    public void MeetingWorkspaceKeepsPerAgentMutesDownstream()
     {
         var factory = new RecordingAudioSourceFactory();
-        var orchestrator = Create(factory, ["--meeting"], new DummyAgentService());
+        var orchestrator = Create(factory, [], new DummyAgentService(), subscribesToOthers: true);
 
-        var (mic, others) = orchestrator.CreateAudioSources();
+        var mic = orchestrator.CreateAudioSource();
 
         Assert.Same(factory.MicSource, mic);
-        Assert.Same(factory.OthersSource, others);
+        Assert.Equal(0, factory.LoopbackCalls);
         // Each intent reaches only its own stream, in either order.
         orchestrator.HandleCommand(new InputCommand.ToggleMicMute());
         Assert.True(orchestrator.MicMute.IsMuted);
@@ -60,41 +58,18 @@ public class MeetingSourceWiringTests
             var factory = new RecordingAudioSourceFactory();
             var orchestrator = Create(factory, args, agent);
 
-            var (mic, others) = orchestrator.CreateAudioSources();
+            var mic = orchestrator.CreateAudioSource();
 
             Assert.Same(factory.MicSource, mic);
-            Assert.Null(others);
             Assert.Equal(0, factory.LoopbackCalls);
         }
     }
 
-    [Fact]
-    public void MeetingNotesCreatesPlainLoopbackCapture()
-    {
-        var factory = new RecordingAudioSourceFactory();
-        var orchestrator = Create(factory, ["--meeting", "--notes"], agent: null);
-
-        var (mic, others) = orchestrator.CreateAudioSources();
-
-        Assert.Same(factory.MicSource, mic);
-        Assert.NotNull(others);
-        Assert.Equal(1, factory.LoopbackCalls);
-    }
-
-    [Fact]
-    public void LoopbackFailureDisposesTheMicSource()
-    {
-        var factory = new RecordingAudioSourceFactory(throwOnLoopback: true);
-        var orchestrator = Create(factory, ["--meeting"], new DummyAgentService());
-
-        Assert.Throws<InvalidOperationException>(() => orchestrator.CreateAudioSources());
-
-        Assert.NotNull(factory.MicSource);
-        Assert.True(factory.MicSource.Disposed);
-    }
-
     private static Orchestrator Create(
-        AudioSourceFactory factory, string[] args, AgentService? agent)
+        AudioSourceFactory factory,
+        string[] args,
+        AgentService? agent,
+        bool subscribesToOthers = false)
         => OrchestratorTestSeams.Create(
             audioSourceFactory: factory,
             transcriptionService: null!,
@@ -103,10 +78,11 @@ public class MeetingSourceWiringTests
             // Keep mute toggle history writes off the shared console.
             display: new Display(new StringWriter(), () => (80, 24), OutputMode.Plain, () => false),
             micMonitor: new AudioLevelMonitor(),
-            logger: NullLogger<Orchestrator>.Instance);
+            logger: NullLogger<Orchestrator>.Instance,
+            subscribesToOthers: subscribesToOthers);
 
     /// <summary>Records the mute handed to each creation seam; never opens a device.</summary>
-    private sealed class RecordingAudioSourceFactory(bool throwOnLoopback = false)
+    private sealed class RecordingAudioSourceFactory()
         : AudioSourceFactory(NullLoggerFactory.Instance, new DisplayAudioStatus(new Display()))
     {
         public RecordingSource? MicSource { get; private set; }
@@ -121,9 +97,6 @@ public class MeetingSourceWiringTests
 
         public override IAudioSource CreateLoopback()
         {
-            if (throwOnLoopback)
-                throw new InvalidOperationException("no loopback");
-
             LoopbackCalls++;
             OthersSource = new RecordingSource();
             return OthersSource;

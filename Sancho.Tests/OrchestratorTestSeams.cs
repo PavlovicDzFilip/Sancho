@@ -28,7 +28,8 @@ internal static class OrchestratorTestSeams
         AudioLevelMonitor micMonitor,
         ILocalCommandRunner? commandRunner = null,
         ILogger<Orchestrator>? logger = null,
-        ILoggerFactory? loggerFactory = null)
+        ILoggerFactory? loggerFactory = null,
+        bool subscribesToOthers = false)
     {
         var resolvedLogger = logger ?? NullLogger<Orchestrator>.Instance;
         var factory = loggerFactory ?? new DelegatingLoggerFactory(resolvedLogger);
@@ -36,7 +37,8 @@ internal static class OrchestratorTestSeams
             audioSourceFactory,
             transcriptionService,
             cliArgs,
-            [CreateWorkspace(cliArgs, agentService, display, micMonitor, commandRunner, factory)],
+            [CreateWorkspace(cliArgs, agentService, display, micMonitor, commandRunner, factory,
+                subscribesToOthers: subscribesToOthers)],
             display,
             micMonitor,
             resolvedLogger);
@@ -58,14 +60,15 @@ internal static class OrchestratorTestSeams
         string? id = null,
         int number = 1,
         string? displayName = null,
-        string? thread = null)
+        string? thread = null,
+        bool subscribesToOthers = false)
     {
         var workspace = new AgentWorkspace(
             new AgentDescriptor(id ?? display.SelectedAgentId, number, displayName ?? id ?? display.SelectedAgentId),
             agentService,
             directory ?? ResolveDirectory(cliArgs),
             notesMode: cliArgs.Notes,
-            subscribesToOthers: cliArgs.Meeting,
+            subscribesToOthers,
             thread,
             new StreamMute(),
             new StreamMute(),

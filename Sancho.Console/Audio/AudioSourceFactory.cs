@@ -56,7 +56,8 @@ public class AudioSourceFactory(
             var monitor = LinuxLoopbackDevices.ResolveDefaultSinkMonitor();
             return new FfmpegAudioSource($"🔊 System output: {monitor}",
                 ["-f", "pulse", "-i", monitor], fallbackInputArgs: null,
-                loggerFactory.CreateLogger<FfmpegAudioSource>(), status);
+                loggerFactory.CreateLogger<FfmpegAudioSource>(), status,
+                confirmCaptureReadiness: true);
         }
 
         throw new PlatformNotSupportedException(

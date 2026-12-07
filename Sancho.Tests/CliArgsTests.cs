@@ -62,7 +62,7 @@ public class CliArgsTests
     public void RootHelpIsGeneratedFromRegisteredOptions()
     {
         var help = HelpText.Render();
-        foreach (var option in new[] { "--agent", "--model", "--dir", "--notes", "--meeting", "--help", "--version" })
+        foreach (var option in new[] { "--agent", "--model", "--dir", "--notes", "--help", "--version" })
             Assert.Contains(option, help);
         Assert.DoesNotContain("--continue", help);
         Assert.Contains("config", help);
@@ -202,16 +202,14 @@ public class CliArgsTests
         Assert.False(a.ShowHelp);
         Assert.False(a.ShowVersion);
         Assert.False(a.Notes);
-        Assert.False(a.Meeting);
     }
 
     [Fact]
     public void BoolFlags_Parse()
     {
-        var a = CliArgs.Parse(["--notes", "--meeting"]);
+        var a = CliArgs.Parse(["--notes"]);
 
         Assert.True(a.Notes);
-        Assert.True(a.Meeting);
     }
 
     [Theory]

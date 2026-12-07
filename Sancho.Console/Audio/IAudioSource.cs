@@ -17,3 +17,9 @@ public interface IAudioSource
     /// <remarks>The writer is completed when capture ends, signalling downstream consumers to finalize.</remarks>
     Task CaptureAsync(ChannelWriter<byte[]> writer, CancellationToken cancellationToken = default);
 }
+
+/// <summary>Capture sources that can confirm startup expose a task that faults if startup fails.</summary>
+public interface ICaptureReadiness
+{
+    Task CaptureReady { get; }
+}

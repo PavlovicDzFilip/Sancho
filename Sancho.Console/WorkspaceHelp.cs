@@ -24,8 +24,6 @@ internal static class WorkspaceHelp
             // the lists render without section headers.
             lines.Add("Ctrl+C: interrupt/quit");
             lines.Add("F2: mute mic");
-            if (args.Meeting)
-                lines.Add("F3: mute Others");
             lines.Add("Arrows, PgUp/PgDn: chat");
             lines.Add("Shift+Arrows/PgUp/PgDn: queue");
             lines.Add("Type: message");
@@ -42,8 +40,6 @@ internal static class WorkspaceHelp
         var flags = new List<string>();
         if (args.Notes)
             flags.Add("--notes");
-        if (args.Meeting)
-            flags.Add("--meeting");
         if (args.Agent is not null)
             flags.Add($"--agent {args.Agent}");
         if (args.Model is not null)

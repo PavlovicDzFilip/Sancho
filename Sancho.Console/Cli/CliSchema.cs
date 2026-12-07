@@ -55,10 +55,6 @@ internal static class CliSchema
         {
             Description = "Append dictation to sancho-notes-YYYY-MM-DD.md in the working directory; no agent.", Recursive = true
         });
-        root.Options.Add(new Option<bool>("--meeting")
-        {
-            Description = "Transcribe mic and system audio, labeled Me/Others (Windows/Linux).", Recursive = true
-        });
         var config = new Command("config", "View or persist user configuration.");
         var get = new Command("get", "Show all configuration or a single key.")
         {

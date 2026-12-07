@@ -112,7 +112,14 @@ internal sealed class AgentWorkspace : IDisposable
     internal bool NotesMode { get; }
 
     /// <summary>True when this agent has an Others stream (meeting mode until P2 subscriptions).</summary>
-    internal bool SubscribesToOthers { get; }
+    internal bool SubscribesToOthers { get; private set; }
+
+    internal void SetOthersSubscription(bool subscribed)
+    {
+        SubscribesToOthers = subscribed;
+        SetHint(IdleHint, Display.HistoryColor.Dim);
+        UpdateTranscript();
+    }
 
     /// <summary>Raised on the consumer thread when a turn reaches its terminal event or Ready.</summary>
     internal event Action? TurnEnded;

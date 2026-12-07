@@ -27,31 +27,21 @@ public class WorkspaceHelpTests
     }
 
     [Fact]
-    public void MeetingHelpListsF3()
-    {
-        var text = string.Join('\n', WorkspaceHelp.Compose(
-            CliArgs.Parse(["--meeting"]), keyboardAvailable: true));
-
-        Assert.Contains("F2: mute mic", text);
-        Assert.Contains("F3: mute Others", text);
-    }
-
     [Fact]
-    public void NonMeetingHelpOmitsF3()
+    public void DefaultHelpOmitsF3()
     {
         var text = string.Join('\n', WorkspaceHelp.Compose(
             CliArgs.Parse([]), keyboardAvailable: true));
 
         Assert.DoesNotContain("F3", text);
-        Assert.DoesNotContain("Others", text);
     }
 
     [Fact]
-    public void RedirectedMeetingHelpOmitsF3()
+    public void RedirectedHelpOmitsF3()
     {
         // A redirected run lists no controls at all, so it lists no F3 line.
         var text = string.Join('\n', WorkspaceHelp.Compose(
-            CliArgs.Parse(["--meeting"]), keyboardAvailable: false));
+            CliArgs.Parse([]), keyboardAvailable: false));
 
         Assert.DoesNotContain("F3", text);
     }
@@ -120,7 +110,7 @@ public class WorkspaceHelpTests
     {
         var args = new CliArgs(
             Agent: "claude", Model: "small", Command: null, CommandArgs: [],
-            ShowHelp: false, ShowVersion: false, Notes: true, Meeting: true)
+            ShowHelp: false, ShowVersion: false, Notes: true)
         {
             DirectoryPath = "./project",
             AgentArguments = ["--dangerously-skip-permissions"],
@@ -129,7 +119,6 @@ public class WorkspaceHelpTests
         var text = string.Join('\n', WorkspaceHelp.Compose(args, keyboardAvailable: true));
 
         Assert.Contains("--notes", text);
-        Assert.Contains("--meeting", text);
         Assert.DoesNotContain("--continue", text);
         Assert.Contains("--agent claude", text);
         Assert.Contains("--model small", text);

@@ -64,6 +64,14 @@ Remedy: split into subtypes (e.g. `Accepted(text)` / `Rejected(text, reason)`), 
 
 Severity: **blocker** for a new or changed type with a reachable invalid state; **should-fix** for pre-existing code.
 
+### Always-valid states - reject defensive programming that hides invariants
+
+Apply this rule in both plan and code reviews. We work only with valid states; invalid states must be illegal and unrepresentable. Reject unjustified nullable or optional values that must always exist, fallback defaults that conceal broken invariants, and scattered null or validity checks that compensate for validation missing at its owning boundary.
+
+Validate untrusted input at the boundary that owns it. Reject invalid input there, or construct a type whose instances are always valid. Downstream code should rely on that contract instead of repeating checks or inventing fallbacks. Genuinely optional values and handling external failures remain legitimate; do not confuse them with missing invariants.
+
+Severity: **blocker** for violations introduced or changed by the plan or diff; **should-fix** for pre-existing, untouched violations. Every finding must name the violated invariant, show the concrete example, and identify the owning boundary or valid-state type that should enforce it. Do not prescribe more defensive guards as the remedy.
+
 ### Exhaustive dispatch over closed unions
 
 Every dispatch over a closed set — an enum or a sealed hierarchy — must handle every case; adding a case must fail the build or a test, never be silently ignored.

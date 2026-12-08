@@ -25,7 +25,10 @@ internal sealed class AgentStreamBuffer(int capacity, Sancho.Console.Transcripti
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _abort.Token);
         await foreach (var chunk in _channel.Reader.ReadAllAsync(linked.Token))
+        {
+            metrics?.ChunkConsumed();
             yield return chunk;
+        }
     }
 
     internal void Complete() => _channel.Writer.TryComplete();
@@ -35,8 +38,9 @@ internal sealed class AgentStreamBuffer(int capacity, Sancho.Console.Transcripti
         _abort.Cancel();
         lock (_gate)
         {
-            while (_channel.Reader.TryRead(out _))
+                while (_channel.Reader.TryRead(out _))
             {
+                    metrics?.ChunkConsumed();
             }
             _channel.Writer.TryComplete();
         }
@@ -46,13 +50,25 @@ internal sealed class AgentStreamBuffer(int capacity, Sancho.Console.Transcripti
     {
         lock (_gate)
         {
+            // Account before publishing: the consumer can read as soon as the
+            // channel accepts the chunk, without racing a later increment.
+            metrics?.ChunkQueued();
             if (_channel.Writer.TryWrite(chunk))
                 return true;
+            metrics?.ChunkConsumed();
             if (!_channel.Reader.TryRead(out _))
                 return false;
             Interlocked.Increment(ref _droppedChunks);
             metrics?.AddDroppedChunks();
-            return _channel.Writer.TryWrite(chunk);
+            metrics?.ChunkConsumed();
+            metrics?.ChunkQueued();
+            if (!_channel.Writer.TryWrite(chunk))
+            {
+                metrics?.ChunkConsumed();
+                return false;
+            }
+            // The queue count already includes this newly published chunk.
+            return true;
         }
     }
 

@@ -47,6 +47,13 @@ transcript line, agent turn or notes entry in any mode; real speech still passes
 **Why it is there:** Quiet-idle audio was emitting plausible phantom lines, which the
 agent acted on and notes recorded as if spoken.
 
+  ### hold-while-speaking - active
+  **What it does now:** Implementation is in progress: finalized speech waits for a per-stream four-second quiet
+  period and for queued capture and active decoding to clear; typed commits use
+  their own prioritized send lane.
+  **Why it is there:** A completed segment should not trigger an agent turn while
+  the speaker is continuing or captured audio is still awaiting transcription.
+
 ### typed-input — shipped
 **What it does now:** A single-line input row in the workspace; printable characters,
 Backspace, Enter to send and Esc to clear. A commit is handled exactly like one

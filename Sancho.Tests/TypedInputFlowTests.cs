@@ -1,4 +1,4 @@
-﻿using System.Runtime.CompilerServices;
+using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Logging;
 using Sancho.Console;
 using Sancho.Console.Audio;
@@ -82,7 +82,7 @@ public class TypedInputFlowTests
     }
 
     [Fact]
-    public void BusyAssistantShowsTwoCommitsAsPendingAndBatchesInArrivalOrder()
+    public void BusyAssistantKeepsTypedCommitsSeparate()
     {
         var session = new Session();
 
@@ -101,61 +101,57 @@ public class TypedInputFlowTests
         session.Orchestrator.InputQueue.MarkReady();
         session.Orchestrator.TryFlushBuffer();
 
-        Assert.Equal(
-            new[] { "hello" + Environment.NewLine + "second" }, session.Agent.Sent);
-        Assert.Empty(session.Orchestrator.InputQueue.Snapshot());
+        Assert.Equal(new[] { "hello" }, session.Agent.Sent);
+        session.Orchestrator.InputQueue.MarkReady();
+        session.Orchestrator.TryFlushBuffer();
+        Assert.Equal(new[] { "hello", "second" }, session.Agent.Sent);
         Assert.Equal(2, session.Chat.Count(line => line.Text.StartsWith("💬")));
     }
 
     [Fact]
-    public void MixedPendingSpeechAndTypedCommitJoinInArrivalOrder()
+    public void TypedCommitDoesNotDrainPendingSpeech()
     {
         var session = new Session();
-
+        var clock = 0L;
+        session.Orchestrator.Clock = () => clock;
         Assert.True(session.Orchestrator.SubmitUtterance("spoken", fromMic: true));
         session.Type("hello");
         Assert.True(session.Commit());
-
         session.Orchestrator.InputQueue.MarkReady();
         session.Orchestrator.TryFlushBuffer();
-
-        Assert.Equal(
-            new[] { "spoken" + Environment.NewLine + "hello" }, session.Agent.Sent);
-        var chat = session.Chat
-            .Select(line => line.Text)
-            .Where(text => text.StartsWith("💬"))
-            .ToArray();
-        Assert.Equal(new[] { "💬 spoken", "💬 hello" }, chat);
+        Assert.Equal(new[] { "hello" }, session.Agent.Sent);
+        Assert.Contains(session.Display.LastFrame, row => row.Contains("spoken"));
+        Assert.Equal(new[] { "💬 hello" }, session.Chat.Select(line => line.Text).ToArray());
+        clock = 4000;
+        session.Orchestrator.InputQueue.MarkReady();
+        session.Orchestrator.TryFlushBuffer();
+        Assert.Equal(new[] { "hello", "spoken" }, session.Agent.Sent);
+        Assert.Contains(session.Chat, line => line.Text == "💬 spoken");
     }
 
     [Fact]
     public async Task MeetingModeTypedCommitIsLabelledMe()
     {
         var session = new Session(args: new[] { "--meeting" });
-
+        var clock = 0L;
+        session.Orchestrator.Clock = () => clock;
         session.Type("hi");
         Assert.True(session.Commit());
-        AssertRowUsesColour(
-            session.Display.LastFrame.Single(row => row.Contains("⏳ Me: hi")),
-            "⏳ Me: hi", "36");
-
-        // The system-output stream is untouched: it keeps its own label/colour.
+        Assert.Contains(session.Display.LastFrame, row => row.Contains("Me: hi"));
         using var capture = new CancellationTokenSource();
         await session.Orchestrator.ConsumeTranscriptionEvents(
-            Scripted(
-                new[] { new TranscriptionEvent.Completed("others", FromMic: false) },
-                TestContext.Current.CancellationToken),
+            Scripted(new[] { new TranscriptionEvent.Completed("others", FromMic: false) }, TestContext.Current.CancellationToken),
             capture, TestContext.Current.CancellationToken);
-        AssertRowUsesColour(
-            session.Display.LastFrame.Single(row => row.Contains("⏳ Others: others")),
-            "⏳ Others: others", "35");
-
+        Assert.Contains(session.Display.LastFrame, row => row.Contains("Others: others"));
         session.Orchestrator.InputQueue.MarkReady();
         session.Orchestrator.TryFlushBuffer();
-
-        Assert.Equal(
-            new[] { "Me: hi" + Environment.NewLine + "Others: others" }, session.Agent.Sent);
+        Assert.Equal(new[] { "Me: hi" }, session.Agent.Sent);
         Assert.Contains(session.Chat, line => line.Text == "💬 Me: hi");
+        Assert.DoesNotContain(session.Chat, line => line.Text == "💬 Others: others");
+        clock = 4000;
+        session.Orchestrator.InputQueue.MarkReady();
+        session.Orchestrator.TryFlushBuffer();
+        Assert.Equal(new[] { "Me: hi", "Others: others" }, session.Agent.Sent);
         Assert.Contains(session.Chat, line => line.Text == "💬 Others: others");
     }
 

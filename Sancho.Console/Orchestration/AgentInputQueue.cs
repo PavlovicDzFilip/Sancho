@@ -126,4 +126,33 @@ internal sealed class AgentInputQueue
             return batch;
         }
     }
+
+    internal bool IsReady { get { lock (_gate) return _ready && !_stopped; } }
+
+    internal QueuedItem[]? TrySendTyped(Action<string> send)
+    {
+        lock (_gate)
+        {
+            if (!_ready || _stopped) return null;
+            var lane = _verbatim.Count > 0 ? _verbatim : _pending;
+            var index = lane.FindIndex(item => item is QueuedItem.Typed);
+            if (index < 0) return null;
+            var item = lane[index];
+            _ready = false;
+            send(item.Text);
+            lane.RemoveAt(index);
+            return [item];
+        }
+    }
+
+    internal bool TrySendSpeech(QueuedItem.Speech[] batch, Action<string> send)
+    {
+        lock (_gate)
+        {
+            if (!_ready || _stopped || batch.Length == 0) return false;
+            _ready = false;
+            send(string.Join(Environment.NewLine, batch.Select(item => item.Text)));
+            return true;
+        }
+    }
 }

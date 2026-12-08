@@ -984,10 +984,17 @@ public sealed class Orchestrator
 
     /// <summary>The shared speech/typed delivery funnel for the selected agent.</summary>
     internal bool SubmitUtterance(string text, bool fromMic)
-        => SelectedWorkspace.SubmitUtterance(text, fromMic);
+    {
+        SelectedWorkspace.SpeechClock = Clock;
+        return SelectedWorkspace.SubmitUtterance(text, fromMic);
+    }
 
     /// <summary>Sends the selected agent's pending batch on its Ready.</summary>
-    internal void TryFlushBuffer() => SelectedWorkspace.TryFlushBuffer();
+    internal void TryFlushBuffer()
+    {
+        SelectedWorkspace.SpeechClock = Clock;
+        SelectedWorkspace.TryFlushBuffer();
+    }
 
     /// <summary>Consumes one backend's event stream into that agent's state (test seam).</summary>
     internal Task ConsumeAgentEventsAsync(
@@ -1035,6 +1042,7 @@ public sealed class Orchestrator
         StreamFanOut othersFanOut)
     {
         var micMetrics = metrics.GetOrAdd((workspace.Id, true), _ => new TranscriptionStreamMetrics());
+        workspace.SetStreamMetrics(true, micMetrics);
         var micBuffer = new AgentStreamBuffer(
             BufferedAudioSeconds * 1000 / AudioChunkMilliseconds, micMetrics);
         AgentStreamBuffer? othersBuffer = null;
@@ -1044,6 +1052,7 @@ public sealed class Orchestrator
         if (workspace.SubscribesToOthers && hasLoopback)
         {
             var othersMetrics = metrics.GetOrAdd((workspace.Id, false), _ => new TranscriptionStreamMetrics());
+            workspace.SetStreamMetrics(false, othersMetrics);
             othersBuffer = new AgentStreamBuffer(
                 BufferedAudioSeconds * 1000 / AudioChunkMilliseconds, othersMetrics);
             othersFanOut.Subscribe(workspace.Id, new GatedAudioWriter(othersBuffer.Writer, workspace.OthersMute));
@@ -1193,15 +1202,20 @@ public sealed class Orchestrator
             if (evt is TranscriptionEvent.Connected or TranscriptionEvent.Failed or TranscriptionEvent.Reconnecting)
             {
                 foreach (var workspace in _roster.All.Where(workspace => !workspace.IsFailed))
+                {
+                    workspace.SpeechClock = Clock;
                     workspace.ApplyTranscriptionEvent(evt, captureCts);
+                }
             }
             else if (evt is IAgentTranscriptionEvent { AgentId: { } agentId }
                      && _roster.ById(agentId) is { } workspace)
             {
+                workspace.SpeechClock = Clock;
                 workspace.ApplyTranscriptionEvent(evt, captureCts);
             }
             else if (WorkspaceFor(_display.SelectedAgentId) is { } selected)
             {
+                selected.SpeechClock = Clock;
                 selected.ApplyTranscriptionEvent(evt, captureCts);
             }
         }
@@ -1214,6 +1228,11 @@ public sealed class Orchestrator
         {
             while (!ct.IsCancellationRequested)
             {
+                foreach (var workspace in _roster.All)
+                {
+                    workspace.SpeechClock = Clock;
+                    workspace.TickSpeechHold();
+                }
                 WorkspaceFor(_display.SelectedAgentId)?.RenderStatus();
                 await Task.Delay(100, ct);
             }

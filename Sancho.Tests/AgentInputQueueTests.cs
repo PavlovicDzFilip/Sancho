@@ -37,6 +37,19 @@ public class AgentInputQueueTests
     }
 
     [Fact]
+    public void TypedCommitUsesAnIndependentPrioritizedSend()
+    {
+        var queue = new AgentInputQueue();
+        queue.AddSpeech("speech awaiting hold", fromMic: true);
+        queue.AddTyped("typed commit");
+        queue.MarkReady();
+
+        Assert.True(queue.TrySendTyped(_ => { }) is not null);
+        Assert.Equal("speech awaiting hold", queue.Snapshot().Single().Text);
+        Assert.Null(queue.TrySend(_ => Assert.Fail("speech must remain pending")));
+    }
+
+    [Fact]
     public void TypedOnlyQueueHasNoSpeechCapacityLimit()
     {
         var queue = new AgentInputQueue();

@@ -12,7 +12,7 @@ namespace Sancho.Tests;
 public class AgentPaneDisplayTests
 {
     private static readonly IReadOnlyList<string> Help =
-        WorkspaceHelp.Compose(CliArgs.Parse([]), keyboardAvailable: true);
+        WorkspaceHelp.Compose(keyboardAvailable: true);
 
     [Fact]
     public void NextAgentSelectionWrapsAndIgnoresSingleAgent()

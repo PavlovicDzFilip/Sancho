@@ -114,7 +114,7 @@ if [ "$os" = "linux" ] && ! command -v pactl >/dev/null 2>&1; then
     elif command -v apk >/dev/null 2>&1; then
         apk add pulseaudio-utils
     else
-        echo "Install pactl for microphone selection and meeting mode. Default microphone capture remains available." >&2
+        echo "Install pactl for microphone selection and system-audio capture. Default microphone capture remains available." >&2
     fi
 fi
 

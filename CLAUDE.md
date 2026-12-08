@@ -8,7 +8,7 @@
   - `Warning` — timeouts, unexpected process exits, claude stderr
   - `Error` — connection failures, process crashes
   - `Debug` — diagnostics filtered out at the Information minimum; there is no verbosity switch
-- The only exceptions to the no-Console rule are `Console.ReadKey` for user input, the interactive microphone selector in `MicrophoneAudioSourceFactory.cs`, and `AnsiConsole` output from the CLI surface (`--help`, `--version`, `config get/set`, usage errors) which runs before the DI container exists.
+- The only exceptions to the no-Console rule are `Console.ReadKey` for user input, the interactive microphone selector in `MicrophoneAudioSourceFactory.cs`, and `AnsiConsole` output from the CLI surface (`--help`, `--version`, `--model`, usage errors) which runs before the DI container exists.
 
 ## Naming Rules
 - **Name for the behaviour, not the implementation or trigger.** A pause feature triggered by F2 produces `Pause`, `PauseRequested`, `TogglePause` — never `F2`, `F2Pressed` or `KeyF2`. A meeting capture is `MeetingCapture`, not `WASAPISource`.
@@ -25,28 +25,24 @@
 
 ## Project Structure
 - .NET 10 console app (`Sancho.Console.csproj`, exe name `sancho`)
-- Entry point: `Program.cs` — CLI parsing (`Cli\CliSchema.cs` + `Cli\CliArgs.cs`, System.CommandLine) and the early-exit commands (`--help`, `--version`, `config`) run before any services are built; the run path resolves config, then builds a plain `ServiceCollection` (no Generic Host, no ConfigurationBinder).
+- Entry point: `Program.cs` — the limited CLI surface (`--help`, `--version`, `--model`) is parsed before any services are built; the run path resolves config, then builds a plain `ServiceCollection` (no Generic Host, no ConfigurationBinder).
 - Config: `Config\SanchoPaths.cs` + `Config\ConfigStore.cs` — user config in `~/.sancho/config.json`, read via source-generated System.Text.Json (`SanchoConfigJsonContext`).
-- Audio capture: `IAudioSource` → `MicrophoneAudioSource` (NAudio, Windows) / `FfmpegAudioSource` (ffmpeg subprocess: avfoundation on macOS, pulse with ALSA fallback on Linux) / `LoopbackAudioSource` (WASAPI loopback, Windows — `--meeting` mode); on Linux `--meeting` captures the output monitor through `FfmpegAudioSource` (pulse)
+- Audio capture: `IAudioSource` → `MicrophoneAudioSource` (NAudio, Windows) / `FfmpegAudioSource` (ffmpeg subprocess: avfoundation on macOS, pulse with ALSA fallback on Linux) / `LoopbackAudioSource` (WASAPI loopback, Windows — meeting capture mode); on Linux every agent captures the output monitor through `FfmpegAudioSource` (pulse)
 - Transcription: `LocalTranscriptionService` (the only backend — on-device sherpa-onnx offline whisper .en int8 + silero VAD, size selectable via `--model`/`model` config key (tiny/base/small/medium, default small); utterances arrive as `Completed` events at utterance end, no live deltas; model files downloaded to `~/.sancho/models/<size>/` at startup (right after the size is resolved), before capture or transcription begin; `WhisperModels` holds the size→repo mapping, `LocalSttModels` handles provisioning). The OpenAI and record backends were removed — sancho is fully offline (ADR-0004). Engine choice: `docs/feature/local-stt/ADR-0003-offline-whisper-vad.md` (supersedes ADR-0002).
-- Agent integration: `Services\Agents\` — `AgentService` abstraction over the selected CLI, all backends emit the shared `AgentEvent` stream; `ClaudeCodeAgentService` drives any Claude-Code-protocol CLI (subprocess via `<agent> --print --input-format stream-json --output-format stream-json`); `CursorAgentService` runs one-shot `cursor-agent -p --output-format stream-json` per turn, chaining `--resume <session_id>`; `HermesAgentService` runs one-shot `hermes -z` per turn, discovering the session id for `--pass-session-id`; `CodexAgentService` runs one-shot `codex exec --json` per turn, chaining `codex exec resume <session_id>`; the `agent` config key (or `--agent` flag) selects the backend (claude, cursor, hermes, codex). The agent factory in Program.cs verifies the executable exists before the orchestrator starts; session pickers read each agent's own store (`SessionJson` handles the claude/cursor/codex line formats; hermes parsing is best-effort against its CLI output).
+- Agent integration: `Services\Agents\` — `AgentService` abstraction over the selected CLI, all backends emit the shared `AgentEvent` stream; `ClaudeCodeAgentService` drives any Claude-Code-protocol CLI (subprocess via `<agent> --print --input-format stream-json --output-format stream-json`); `CursorAgentService` runs one-shot `cursor-agent -p --output-format stream-json` per turn, chaining `--resume <session_id>`; `HermesAgentService` runs one-shot `hermes -z` per turn, discovering the session id for `--pass-session-id`; `CodexAgentService` runs one-shot `codex exec --json` per turn, chaining `codex exec resume <session_id>`; the New Agent picker selects a backend (claude, cursor, hermes, codex). The agent factory in Program.cs verifies the executable exists before the orchestrator starts; session pickers read each agent's own store (`SessionJson` handles the claude/cursor/codex line formats; hermes parsing is best-effort against its CLI output).
 - Pipeline: mic → Channel<byte[]> → `LocalTranscriptionService` → Channel<string> → Claude CLI
 
 ## Configuration
 - File: `~/.sancho/config.json` (`SANCHO_CONFIG_DIR` env var overrides the directory). Keys: `agent` (default `claude`), `model` (default `small`; `tiny`/`base`/`medium` also supported).
-- Precedence: defaults < config file < flags. Only `sancho config set` persists.
+- Model selection precedence: `--model` overrides the config file, which overrides the default. The `agent` key can provide the default for roster entries without a saved backend.
 - System prompt: `.sancho.md` in the current directory (the directory sancho is run from). If the file is missing, sancho creates it with a default prompt and prints a note that it can be edited.
 
 ## CLI Surface
-- `sancho` — start listening in the current directory
-- `sancho --notes` — dictation mode: transcriptions append to `sancho-notes-YYYY-MM-DD.md` in the current directory; Claude is never involved (no CLI check, no session, no `.sancho.md`)
-- `sancho --meeting` — meeting mode: transcribes the mic and the system output (other participants) as two whisper streams sharing one recognizer; output lines are labeled `Me:`/`Others:`; supported on Windows (WASAPI loopback) and Linux (Pulse/PipeWire output monitor); macOS is not supported yet
-- `sancho --agent <name>` — one-off agent override (default `claude`; `cursor`, `hermes` and `codex` supported); persisted via `sancho config set agent <name>`
-- `sancho --model <size>` — one-off whisper size override (default `small`; `tiny`, `base` and `medium` supported); persisted via `sancho config set model <size>`
-- `sancho --continue` / `-c` — session picker, resumes a prior Claude session
-- `sancho config get [key]` / `sancho config set <key> <value>` — view/persist config
+- `sancho` ? start listening; interactive runs let the user add an agent and choose its backend, then its working directory
+- Every agent captures microphone and system audio and labels speech `Me:` / `Others:`; system capture is supported on Windows and Linux
+- `sancho --model <size>` ? one-off whisper size override (default `small`; `tiny`, `base` and `medium` supported)
 - `sancho --help`, `sancho --version`
-- Arg parsing uses System.CommandLine: the command schema is defined explicitly in `Cli\CliSchema.cs` (shared with generated help) and parsed into `Cli\CliArgs.cs`. Keep the schema explicit — no reflection-based binding or hidden options. Usage errors exit 2.
+- No other startup flags or config subcommands are supported
 
 ## Publishing
 - `scripts\publish.ps1` (Windows) and `scripts\publish.sh` (macOS/Linux) publish framework-dependent single-file builds for all RIDs: `win-x64`, `linux-x64`, `linux-arm64`, `osx-arm64`, `osx-x64` (`artifacts/` is gitignored).

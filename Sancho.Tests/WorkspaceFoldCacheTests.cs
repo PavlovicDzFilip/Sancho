@@ -524,7 +524,7 @@ public class WorkspaceFoldCacheTests
         using var writer = new StringWriter();
         (int, int) size = (80, 24);
         using var display = new Display(writer, () => size, OutputMode.Interactive, () => true);
-        display.Start(WorkspaceHelp.Compose(CliArgs.Parse([]), keyboardAvailable: true));
+        display.Start(WorkspaceHelp.Compose(keyboardAvailable: true));
 
         var baseQueue = Enumerable.Range(0, 20)
             .Select(i => new Display.TranscriptLine($"q{i}"))
@@ -562,7 +562,7 @@ public class WorkspaceFoldCacheTests
         using var writer = new StringWriter();
         (int, int) size = (80, 24);
         using var display = new Display(writer, () => size, OutputMode.Interactive, () => true);
-        display.Start(WorkspaceHelp.Compose(CliArgs.Parse([]), keyboardAvailable: true));
+        display.Start(WorkspaceHelp.Compose(keyboardAvailable: true));
 
         for (var i = 0; i < 20; i++)
             display.History.AppendLine($"chat-{i}");
@@ -582,7 +582,7 @@ public class WorkspaceFoldCacheTests
         using var writer = new StringWriter();
         (int, int) size = (80, 24);
         using var display = new Display(writer, () => size, OutputMode.Interactive, () => true);
-        display.Start(WorkspaceHelp.Compose(CliArgs.Parse([]), keyboardAvailable: true));
+        display.Start(WorkspaceHelp.Compose(keyboardAvailable: true));
         display.History.AppendLine("one");
         display.History.AppendLine("two");
 

@@ -215,7 +215,7 @@ public class InterruptTurnTests
     {
         using var writer = new StringWriter();
         using var display = new Display(writer, () => (80, 24), OutputMode.Interactive, () => true);
-        display.Start(WorkspaceHelp.Compose(CliArgs.Parse([]), keyboardAvailable: true));
+        display.Start(WorkspaceHelp.Compose(keyboardAvailable: true));
         var agent = new ToolRunInterruptAgent();
         var orchestrator = OrchestratorTestSeams.Create(
             audioSourceFactory: null!,
@@ -304,20 +304,6 @@ public class InterruptTurnTests
         Assert.Equal(2, Count(session.Text, IdleLine));
     }
 
-    [Fact]
-    public async Task NotesModeInterruptNeverStartsAnAgent()
-    {
-        var clock = 0L;
-        await using var session = new Session(() => clock, withAgent: false, args: ["--notes"]);
-
-        Assert.True(session.Orchestrator.HandleCommand(new InputCommand.InterruptOrQuit()));
-        Assert.Contains(IdleLine, session.Text);
-
-        clock = 1_000;
-        Assert.False(session.Orchestrator.HandleCommand(new InputCommand.InterruptOrQuit()));
-        Assert.Null(session.Agent);
-        Assert.Equal(1, Count(session.HistoryText, StoppingLine));
-    }
 
     [Fact]
     public async Task MuteDoesNotConsumeTheInterruptWindow()
@@ -372,7 +358,7 @@ public class InterruptTurnTests
         var clock = 0L;
         using var writer = new StringWriter();
         using var display = new Display(writer, () => (80, 24), OutputMode.Interactive, () => true);
-        display.Start(WorkspaceHelp.Compose(CliArgs.Parse([]), keyboardAvailable: true));
+        display.Start(WorkspaceHelp.Compose(keyboardAvailable: true));
         var logger = new ListLogger<Orchestrator>();
         var orchestrator = OrchestratorTestSeams.Create(
             audioSourceFactory: null!,
@@ -483,8 +469,7 @@ public class InterruptTurnTests
                 audioSourceFactory: null!,
                 transcriptionService: null!,
                 cliArgs: CliArgs.Parse([]),
-                // A non-null agent keeps this out of notes mode, so an
-                // accidentally non-empty commit cannot hit a null notes writer.
+                // A non-null agent lets the input command reach its normal handler.
                 agentService: new ControllableAgentService(),
                 display: new Display(),
                 micMonitor: new AudioLevelMonitor(),

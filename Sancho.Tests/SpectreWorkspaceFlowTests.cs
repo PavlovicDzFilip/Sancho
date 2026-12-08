@@ -13,7 +13,7 @@ namespace Sancho.Tests;
 public class SpectreWorkspaceFlowTests
 {
     private static readonly IReadOnlyList<string> Help =
-        WorkspaceHelp.Compose(CliArgs.Parse([]), keyboardAvailable: true);
+        WorkspaceHelp.Compose(keyboardAvailable: true);
 
     private static Display Interactive(
         TextWriter writer, Func<(int Width, int Height)> size, Func<bool>? ansi = null)

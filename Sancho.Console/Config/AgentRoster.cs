@@ -13,8 +13,6 @@ public sealed record AgentRosterEntry(
     string Name,
     string Directory,
     string? Backend,
-    bool Notes,
-    bool Others,
     string? Model,
     string? Thread)
 {
@@ -46,8 +44,6 @@ public static class AgentRoster
                 Directory = entry.Directory,
                 Thread = entry.Thread,
                 Backend = entry.Backend,
-                Mode = entry.Notes ? "notes" : "agent",
-                Others = entry.Others,
                 Model = entry.Model,
                 PermissionMode = entry.PermissionMode,
                 AdditionalArguments = entry.AdditionalArguments.ToList(),
@@ -129,10 +125,7 @@ public static class AgentRoster
                 throw EntryError(index, name, $"invalid directory '{raw.Directory}': {ex.Message}");
             }
 
-            var notes = ParseMode(index, name, raw.Mode);
             var thread = string.IsNullOrWhiteSpace(raw.Thread) ? null : raw.Thread.Trim();
-            if (notes && thread is not null)
-                throw EntryError(index, name, "a notes entry cannot pin a thread.");
 
             var backend = ParseBackend(index, name, raw.Backend);
             var permissionMode = ParsePermissionMode(index, name, backend, raw.PermissionMode);
@@ -140,8 +133,6 @@ public static class AgentRoster
             if (rawArguments.Any(string.IsNullOrWhiteSpace))
                 throw EntryError(index, name, "'additionalArguments' cannot contain null or empty tokens.");
             var additionalArguments = rawArguments.Select(argument => argument!).ToArray();
-            if (notes && (permissionMode is not null || additionalArguments.Length > 0))
-                throw EntryError(index, name, "permission mode and additional arguments are only supported in agent mode.");
             if (backend == "dummy" && additionalArguments.Length > 0)
                 throw EntryError(index, name, "the dummy backend does not accept additional arguments.");
 
@@ -149,8 +140,6 @@ public static class AgentRoster
                 name,
                 directory,
                 backend,
-                notes,
-                raw.Others ?? false,
                 ParseModel(index, name, raw.Model),
                 thread,
                 permissionMode,
@@ -160,28 +149,21 @@ public static class AgentRoster
         var names = AssignNames(parsed);
         var entries = parsed
             .Select((entry, index) => new AgentRosterEntry(
-                names[index], entry.Directory, entry.Backend, entry.Notes,
-                entry.Others, entry.Model, entry.Thread)
+                names[index], entry.Directory, entry.Backend,
+                entry.Model, entry.Thread)
             {
                 PermissionMode = entry.PermissionMode,
                 AdditionalArguments = entry.AdditionalArguments,
             })
             .ToArray();
 
-        var warnings = entries
-            .Where(entry => entry.Notes && entry.Backend is not null)
-            .Select(entry =>
-                $"Agent '{entry.Name}': backend '{entry.Backend}' is ignored in notes mode.")
-            .ToArray();
-        return new AgentRosterLoadResult(entries, warnings);
+        return new AgentRosterLoadResult(entries, []);
     }
 
     private sealed record ParsedEntry(
         string? RawName,
         string Directory,
         string? Backend,
-        bool Notes,
-        bool Others,
         string? Model,
         string? Thread,
         string? PermissionMode,
@@ -225,14 +207,6 @@ public static class AgentRoster
             .ToArray();
 
     private static bool IsKnownBackend(string name) => AgentCatalog.IsKnownBackend(name);
-
-    private static bool ParseMode(int index, string? name, string? mode)
-        => mode?.Trim().ToLowerInvariant() switch
-        {
-            null or "" or "agent" => false,
-            "notes" => true,
-            _ => throw EntryError(index, name, $"unknown mode '{mode}' (use 'agent' or 'notes')."),
-        };
 
     private static string? ParseBackend(int index, string? name, string? backend)
     {
@@ -330,8 +304,6 @@ internal sealed class AgentRosterJsonEntry
     public string? Directory { get; set; }
     public string? Thread { get; set; }
     public string? Backend { get; set; }
-    public string? Mode { get; set; }
-    public bool? Others { get; set; }
     public string? Model { get; set; }
     public string? PermissionMode { get; set; }
     public List<string>? AdditionalArguments { get; set; }

@@ -48,7 +48,7 @@ catch (UsageError ex)
 
 if (cliArgs.ShowHelp)
 {
-    AnsiConsole.Write(HelpText.Render(cliArgs.HelpCommandPath));
+    AnsiConsole.Write(HelpText.Render());
     return 0;
 }
 
@@ -58,31 +58,18 @@ if (cliArgs.ShowVersion)
     return 0;
 }
 
-if (cliArgs.Command is "config")
-{
-    try
-    {
-        return ConfigCommand.Handle(cliArgs.CommandArgs);
-    }
-    catch (Exception ex) when (ex is UsageError or ConfigException)
-    {
-        AnsiConsole.MarkupLine($"[red]{Markup.Escape(ex.Message)}[/]");
-        return 2;
-    }
-}
-
 /// <summary>
 /// Resolves the global default agent CLI, with precedence
-/// <c>--agent</c> flag &gt; config file &gt; first-run PATH discovery.
+/// config file &gt; first-run PATH discovery.
 /// Discovery: exactly one installed CLI is picked and persisted to the
 /// config; several prompt the user with a selector (like the microphone
 /// picker); none fails with install hints. A roster with no backend inherits
 /// this one value, so detection runs once for the process. Returns
 /// <c>null</c> on fatal failure.
 /// </summary>
-static string? ResolveAgent(CliArgs cliArgs, SanchoConfig stored)
+static string? ResolveAgent(SanchoConfig stored)
 {
-    var explicitName = (cliArgs.Agent ?? stored.Agent)?.ToLowerInvariant();
+    var explicitName = stored.Agent?.ToLowerInvariant();
     if (explicitName is not null)
     {
         if (!AgentCatalog.IsKnownBackend(explicitName))
@@ -92,9 +79,6 @@ static string? ResolveAgent(CliArgs cliArgs, SanchoConfig stored)
         }
         return explicitName;
     }
-
-    if (cliArgs.Notes)
-        return null; // notes mode never involves an agent
 
     var available = AgentDetector.Supported
         .Where(a => a.Name switch
@@ -118,8 +102,7 @@ static string? ResolveAgent(CliArgs cliArgs, SanchoConfig stored)
             var only = available[0];
             ConfigStore.Save(stored with { Agent = only.Name });
             AnsiConsole.MarkupLine(
-                $"[grey]No agent configured — found {only.Name}; using it. " +
-                "Change it with 'sancho config set agent <name>'.[/]");
+                $"[grey]No agent configured — found {only.Name}; using it as the default.[/]");
             return only.Name;
         }
 
@@ -132,7 +115,7 @@ static string? ResolveAgent(CliArgs cliArgs, SanchoConfig stored)
                     .AddChoices(available));
             ConfigStore.Save(stored with { Agent = chosen.Name });
             AnsiConsole.MarkupLine(
-                $"[grey]Saved 'agent: {chosen.Name}' — change it with 'sancho config set agent <name>'.[/]");
+                $"[grey]Saved '{chosen.Name}' as the default agent.[/]");
             return chosen.Name;
         }
     }
@@ -145,17 +128,17 @@ async Task<int> Run()
     string targetDir;
     try
     {
-        targetDir = cliArgs.ResolveWorkingDirectory();
+        targetDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Directory.GetCurrentDirectory()));
     }
-    catch (UsageError ex)
+    catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException or UnauthorizedAccessException)
     {
         AnsiConsole.MarkupLine($"[red]{Markup.Escape(ex.Message)}[/]");
         return 2;
     }
 
-    if (cliArgs.Meeting && !OperatingSystem.IsWindows() && !OperatingSystem.IsLinux())
+    if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux())
     {
-        AnsiConsole.MarkupLine("[red]--meeting supports Windows and Linux (PulseAudio/PipeWire). macOS system audio capture is not supported yet.[/]");
+        AnsiConsole.MarkupLine("[red]Meeting capture is supported on Windows and Linux (PulseAudio/PipeWire); macOS system audio capture is not supported yet.[/]");
         return 2;
     }
 
@@ -165,7 +148,7 @@ async Task<int> Run()
         && !System.Console.IsOutputRedirected
         && WorkspaceView.IsTerminalAnsiCapable();
 
-    // The whisper model size: config key or --model flag; small is the default.
+    // The whisper model size: --model overrides config; small is the default.
     var modelName = (cliArgs.Model ?? stored.Model ?? WhisperModels.DefaultSize).ToLowerInvariant();
     var whisperSpec = WhisperModels.TryGet(modelName);
     if (whisperSpec is null)
@@ -189,14 +172,6 @@ async Task<int> Run()
 
     if (roster is not null)
     {
-        // With a roster, each entry owns its directory/mode/subscription.
-        if (cliArgs.DirectoryPath is not null || cliArgs.Notes || cliArgs.Meeting)
-        {
-            AnsiConsole.MarkupLine(
-                $"[red]--dir, --notes and --meeting cannot be used with an agent roster ('{Markup.Escape(SanchoPaths.AgentsFile)}'). Configure each agent in the roster file instead.[/]");
-            return 2;
-        }
-
         // Roster and model warnings print before the alternate screen.
         foreach (var warning in roster.Warnings)
             AnsiConsole.MarkupLine($"[grey]{Markup.Escape(warning)}[/]");
@@ -204,15 +179,15 @@ async Task<int> Run()
             AnsiConsole.MarkupLine($"[grey]{Markup.Escape(warning)}[/]");
     }
 
-    // A roster entry with no explicit backend inherits --agent > config >
-    // auto-detect, resolved once for the whole process.
+    // Existing roster entries may inherit the configured default backend.
+    // An empty interactive roster waits for the New Agent picker to choose one.
     var needsGlobalBackend = roster is null
-        ? !cliArgs.Notes
-        : roster.Entries.Any(entry => !entry.Notes && entry.Backend is null) || interactiveRun;
+        ? !interactiveRun
+        : roster.Entries.Any(entry => entry.Backend is null);
     string? globalBackend = null;
     if (needsGlobalBackend)
     {
-        globalBackend = ResolveAgent(cliArgs, stored);
+        globalBackend = ResolveAgent(stored);
         if (globalBackend is null)
             return 2;
     }
@@ -226,9 +201,7 @@ async Task<int> Run()
             new AgentRosterEntry(
                 displayName,
                 targetDir,
-                cliArgs.Notes ? null : globalBackend,
-                cliArgs.Notes,
-                cliArgs.Meeting,
+                globalBackend,
                 null,
                 Thread: null),
             new AgentDescriptor(targetDir, 1, displayName),
@@ -266,19 +239,6 @@ async Task<int> Run()
         return 2;
     }
 
-    var backendNames = planned
-        .Where(agent => !agent.Entry.Notes)
-        .Select(agent => agent.Entry.Backend ?? globalBackend)
-        .Where(backend => backend is not null)
-        .Distinct()
-        .ToArray();
-    if (cliArgs.AgentArguments.Length > 0
-        && (backendNames.Contains("dummy") || planned.Count == 0 && globalBackend == "dummy"))
-    {
-        AnsiConsole.MarkupLine("[red]The dummy assistant does not accept agent arguments.[/]");
-        return 2;
-    }
-
     // ffmpeg is the capture backend on Linux/macOS; Windows uses the bundled
     // NAudio package and needs nothing beyond the .NET runtime.
     if (!OperatingSystem.IsWindows())
@@ -294,12 +254,12 @@ async Task<int> Run()
         }
     }
 
-    // Notes entries and dummy need no system prompt; every agent-mode
+    // Dummy needs no system prompt; every agent
     // directory owns its .sancho.md.
     foreach (var agent in planned)
     {
-        var backend = agent.Entry.Notes ? null : agent.Entry.Backend ?? globalBackend;
-        if (agent.MissingDirectory || agent.Entry.Notes || backend is null || backend == "dummy")
+        var backend = agent.Entry.Backend ?? globalBackend;
+        if (agent.MissingDirectory || backend is null || backend == "dummy")
             continue;
 
         try
@@ -337,7 +297,6 @@ async Task<int> Run()
     services.AddSingleton<WhisperModelSpec>(whisperSpec); // resolved above: defaults < config < flags
     services.AddSingleton<LocalSttModels>();
     services.AddSingleton<LocalTranscriptionService>();
-    services.AddSingleton(cliArgs);
 
     try
     {
@@ -355,7 +314,6 @@ async Task<int> Run()
         var catalog = new AgentCatalog(loggerFactory, new AgentLaunchOptions
         {
             WorkingDirectory = targetDir,
-            AgentArguments = cliArgs.AgentArguments
         });
         var micMute = new StreamMute();
         var othersMute = new StreamMute();
@@ -380,7 +338,7 @@ async Task<int> Run()
         for (var index = 0; index < planned.Count; index++)
         {
             var plannedAgent = planned[index];
-            if (plannedAgent.Entry.Notes || plannedAgent.Entry.Thread is null
+            if (plannedAgent.Entry.Thread is null
                 || plannedAgent.MissingDirectory)
                 continue;
 
@@ -416,7 +374,7 @@ async Task<int> Run()
         for (var index = 0; index < planned.Count; index++)
         {
             var plannedAgent = planned[index];
-            if (plannedAgent.Entry.Notes || plannedAgent.Entry.Thread is not null
+            if (plannedAgent.Entry.Thread is not null
                 || plannedAgent.MissingDirectory)
                 continue;
 
@@ -440,7 +398,7 @@ async Task<int> Run()
             };
         }
 
-        // The planner owns the start/notes/errored-row decision; this only
+        // The planner owns the start/errored-row decision; this only
         // constructs the service once the decision is Start. No roster keeps
         // today's exit-2 on an unavailable explicit backend.
         (AgentService? Agent, string? Failure) CreateAgentFor(
@@ -481,9 +439,6 @@ async Task<int> Run()
                     (agent, failure) = CreateAgentFor(
                         entry, started.Backend, plannedAgent.Session);
                     break;
-                case AgentStartPlan.Notes:
-                    failure = null;
-                    break;
                 case AgentStartPlan.NotStarted notStarted:
                     failure = notStarted.Failure;
                     break;
@@ -496,8 +451,7 @@ async Task<int> Run()
                 plannedAgent.Descriptor,
                 agent,
                 entry.Directory,
-                entry.Notes,
-                subscribesToOthers: roster is null ? cliArgs.Meeting : entry.Others,
+                true,
                 plannedAgent.Session,
                 micMute,
                 othersMute,
@@ -526,7 +480,6 @@ async Task<int> Run()
             var backend = choice switch
             {
                 AgentCreationChoice.BackendChoice selected => selected.Backend,
-                AgentCreationChoice.NotesChoice => null,
                 _ => throw new UnreachableException($"Unknown agent creation choice: {choice.GetType().Name}."),
             };
             var permissionMode = choice is AgentCreationChoice.BackendChoice backendChoice
@@ -563,8 +516,6 @@ async Task<int> Run()
                 name,
                 directory,
                 backend,
-                cliArgs.Notes,
-                cliArgs.Meeting,
                 null,
                 thread)
             {
@@ -577,8 +528,7 @@ async Task<int> Run()
                 descriptor,
                 agent,
                 directory,
-                entry.Notes,
-                entry.Others,
+                true,
                 thread,
                 new StreamMute(),
                 new StreamMute(),
@@ -622,16 +572,13 @@ async Task<int> Run()
         var orchestrator = new Orchestrator(
             provider.GetRequiredService<AudioSourceFactory>(),
             provider.GetRequiredService<LocalTranscriptionService>(),
-            cliArgs,
             workspaces,
             display,
             micMonitor,
             provider.GetRequiredService<ILogger<Orchestrator>>(),
             runtimeEntries,
             persistRoster: PersistRuntimeRoster,
-            installedBackends: cliArgs.Notes
-                ? []
-                : AgentDetector.InstalledBackends(),
+            installedBackends: AgentDetector.InstalledBackends(),
             defaultBackend: globalBackend,
             launchDirectory: targetDir,
             createConfiguredWorkspace: CreateRuntimeWorkspace);

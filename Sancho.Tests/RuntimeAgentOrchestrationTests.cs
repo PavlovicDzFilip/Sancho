@@ -18,13 +18,12 @@ public sealed class RuntimeAgentOrchestrationTests
     public void CtrlRValidatesTrimsPersistsAndRenamesWithoutChangingSessionIdentity()
     {
         using var temp = new TempDir();
-        var entry = new AgentRosterEntry(
-            "Current", temp.Path, "codex", false, true, "base", "thread-7");
+        var entry = new AgentRosterEntry("Current", temp.Path, "codex", "base", "thread-7");
         var rosterPath = Path.Combine(temp.Path, "agents.json");
         using var harness = CreateRenameHarness([entry], persist: snapshot => AgentRoster.Save(snapshot, rosterPath));
         var workspace = Assert.Single(harness.Workspaces);
         var id = workspace.Id;
-        harness.Display.Start(WorkspaceHelp.Compose(CliArgs.Parse([]), keyboardAvailable: true));
+        harness.Display.Start(WorkspaceHelp.Compose(keyboardAvailable: true));
 
         Assert.True(harness.Orchestrator.HandleCommand(new InputCommand.OpenSessionRenameDialog()));
         var dialog = Assert.IsType<SessionRenameDialog>(harness.Orchestrator.SessionRenameDialogForTests);
@@ -37,21 +36,19 @@ public sealed class RuntimeAgentOrchestrationTests
         Assert.Equal("Renamed Session", workspace.Descriptor.DisplayName);
         Assert.Equal("thread-7", workspace.Thread);
         Assert.Equal(temp.Path, workspace.Directory);
-        Assert.False(workspace.NotesMode);
         Assert.True(workspace.SubscribesToOthers);
         Assert.Contains(harness.Display.LastFrame, row => row.Contains("▸Renamed Session"));
         Assert.DoesNotContain(harness.Display.LastFrame, row => row.Contains("▸Current"));
 
         var loaded = Assert.Single(AgentRoster.Load(temp.Path, rosterPath)!.Entries);
-        Assert.Equal(new AgentRosterEntry(
-            "Renamed Session", temp.Path, "codex", false, true, "base", "thread-7"), loaded);
+        Assert.Equal(new AgentRosterEntry("Renamed Session", temp.Path, "codex", "base", "thread-7"), loaded);
     }
 
     [Fact]
     public void CtrlREscapeLeavesCurrentAndPersistedNameUnchanged()
     {
         using var temp = new TempDir();
-        var entry = new AgentRosterEntry("Current", temp.Path, "codex", false, false, null, "thread-1");
+        var entry = new AgentRosterEntry("Current", temp.Path, "codex", null, "thread-1");
         using var harness = CreateRenameHarness([entry]);
 
         harness.Orchestrator.HandleCommand(new InputCommand.OpenSessionRenameDialog());
@@ -69,8 +66,8 @@ public sealed class RuntimeAgentOrchestrationTests
         using var temp = new TempDir();
         var entries = new[]
         {
-            new AgentRosterEntry("Current", temp.Path, "codex", false, false, null, null),
-            new AgentRosterEntry("Other", temp.Path, "claude", false, false, null, null),
+            new AgentRosterEntry("Current", temp.Path, "codex", null, null),
+            new AgentRosterEntry("Other", temp.Path, "claude", null, null),
         };
         using var harness = CreateRenameHarness(entries);
         harness.Orchestrator.HandleCommand(new InputCommand.OpenSessionRenameDialog());
@@ -97,10 +94,10 @@ public sealed class RuntimeAgentOrchestrationTests
     public void PersistenceFailureKeepsOldNameAndShowsDialogError()
     {
         using var temp = new TempDir();
-        var entry = new AgentRosterEntry("Current", temp.Path, "codex", false, false, null, null);
+        var entry = new AgentRosterEntry("Current", temp.Path, "codex", null, null);
         using var harness = CreateRenameHarness(
             [entry], persist: _ => throw new IOException("agents file is read-only"));
-        harness.Display.Start(WorkspaceHelp.Compose(CliArgs.Parse([]), keyboardAvailable: true));
+        harness.Display.Start(WorkspaceHelp.Compose(keyboardAvailable: true));
         harness.Orchestrator.HandleCommand(new InputCommand.OpenSessionRenameDialog());
         var dialog = harness.Orchestrator.SessionRenameDialogForTests!;
         ReplaceRenameBuffer(harness.Orchestrator, dialog, "Renamed");
@@ -125,7 +122,7 @@ public sealed class RuntimeAgentOrchestrationTests
             Assert.Null(empty.Orchestrator.SessionRenameDialogForTests);
         }
 
-        var entry = new AgentRosterEntry("Current", temp.Path, "codex", false, false, null, null);
+        var entry = new AgentRosterEntry("Current", temp.Path, "codex", null, null);
         using (var harness = CreateRenameHarness([entry], showRoster: false))
         {
             harness.Orchestrator.HandleCommand(new InputCommand.OpenSessionRenameDialog());
@@ -161,32 +158,12 @@ public sealed class RuntimeAgentOrchestrationTests
         }
     }
 
-    [Fact]
-    public void RenamingNotesSessionLeavesModeAndNotesFilePathUnchanged()
-    {
-        using var temp = new TempDir();
-        var entry = new AgentRosterEntry("Notes", temp.Path, null, true, false, null, null);
-        using var harness = CreateRenameHarness([entry], notesMode: true);
-        var workspace = Assert.Single(harness.Workspaces);
-        workspace.PrepareNotes();
-        var notesPath = Path.Combine(temp.Path, $"sancho-notes-{DateTime.Now:yyyy-MM-dd}.md");
-        harness.Orchestrator.HandleCommand(new InputCommand.OpenSessionRenameDialog());
-        ReplaceRenameBuffer(harness.Orchestrator, harness.Orchestrator.SessionRenameDialogForTests!, "Notes Renamed");
-        harness.Orchestrator.HandleCommand(new InputCommand.CommitDraft());
-        workspace.Notes.TryAppend("still the same file", out _);
-        workspace.Notes.Dispose();
-
-        Assert.True(workspace.NotesMode);
-        Assert.Equal(temp.Path, workspace.Directory);
-        Assert.Equal("Notes Renamed", workspace.Name);
-        Assert.Contains("still the same file", File.ReadAllText(notesPath));
-    }
 
     [Fact]
     public void RenamedWorkspaceCanStillBeRemovedByItsPersistedName()
     {
         using var temp = new TempDir();
-        var entry = new AgentRosterEntry("Current", temp.Path, "codex", false, false, null, "thread-3");
+        var entry = new AgentRosterEntry("Current", temp.Path, "codex", null, "thread-3");
         using var harness = CreateRenameHarness([entry]);
         harness.Orchestrator.HandleCommand(new InputCommand.OpenSessionRenameDialog());
         ReplaceRenameBuffer(harness.Orchestrator, harness.Orchestrator.SessionRenameDialogForTests!, "Renamed");
@@ -239,9 +216,8 @@ public sealed class RuntimeAgentOrchestrationTests
                 new AgentDescriptor($"worker-{number}", number, $"worker-{number}"),
                 service,
                 directory,
-                notesMode: false,
-                subscribesToOthers: false,
-                thread: null,
+                true,
+                null,
                 new StreamMute(),
                 new StreamMute(),
                 display,
@@ -249,8 +225,7 @@ public sealed class RuntimeAgentOrchestrationTests
                 NoLocalCommands.Instance,
                 NullLogger<AgentWorkspace>.Instance,
                 NullLogger<LocalLane>.Instance);
-            return (workspace, new AgentRosterEntry(
-                workspace.Id, directory, backend, false, false, null, null));
+            return (workspace, new AgentRosterEntry(workspace.Id, directory, backend, null, null));
         }
 
         void Persist(IReadOnlyList<AgentRosterEntry> entries) => AgentRoster.Save(entries, rosterPath);
@@ -326,57 +301,6 @@ public sealed class RuntimeAgentOrchestrationTests
         Assert.All(created, service => Assert.True(service.CancellationObserved));
     }
 
-    [Fact]
-    public async Task NotesOpenFailureDoesNotRegisterOrPersistAnAgent()
-    {
-        using var temp = new TempDir();
-        var invalidDirectory = Path.Combine(temp.Path, "not-a-directory");
-        File.WriteAllText(invalidDirectory, "file");
-        using var output = new StringWriter();
-        using var display = new Display(
-            [], output, () => (80, 24), OutputMode.Interactive, () => true, showRoster: true);
-        display.Start([]);
-        using var runLifetime = new CancellationTokenSource();
-        var persistCalls = 0;
-        var orchestrator = OrchestratorTestSeams.CreateWithWorkspaces(
-            null!, null!, CliArgs.Parse([]), [], display, new AudioLevelMonitor(),
-            rosterEntries: [],
-            createWorkspace: (number, backend, directory) =>
-            {
-                var workspace = new AgentWorkspace(
-                    new AgentDescriptor($"notes-{number}", number, $"notes-{number}"),
-                    null,
-                    directory,
-                    notesMode: true,
-                    subscribesToOthers: false,
-                    thread: null,
-                    new StreamMute(),
-                    new StreamMute(),
-                    display,
-                    new AudioLevelMonitor(),
-                    NoLocalCommands.Instance,
-                    NullLogger<AgentWorkspace>.Instance,
-                    NullLogger<LocalLane>.Instance);
-                return (workspace, new AgentRosterEntry(
-                    workspace.Id, directory, null, true, false, null, null));
-            },
-            persistRoster: _ => persistCalls++,
-            keyboard: new KeyboardInput(available: true),
-            installedBackends: ["codex"], defaultBackend: "codex", launchDirectory: invalidDirectory,
-            pickerDirectoryExists: _ => true, pickerGetDirectories: _ => []);
-        orchestrator.PrepareRuntimeAgentTestSeam(runLifetime);
-
-        CreateFromNewAgentAction(orchestrator);
-
-        Assert.Empty(orchestrator.Workspaces);
-        Assert.Empty(display.AgentIds);
-        Assert.Equal(0, persistCalls);
-        Assert.Equal(0, orchestrator.RuntimeStreamCountForTests);
-        Assert.Contains("Could not create agent", orchestrator.AgentCreationDialogForTests?.Error);
-        Assert.Contains(display.LastFrame, row => row.Contains("Could not create agent"));
-
-        await orchestrator.StopRuntimeAgentTestSeamAsync();
-    }
 
     [Fact]
     public async Task PersistenceFailureRestoresPreviousRosterWithoutRegisteringAgent()
@@ -397,9 +321,8 @@ public sealed class RuntimeAgentOrchestrationTests
                     new AgentDescriptor($"worker-{number}", number, $"worker-{number}"),
                     service,
                     temp.Path,
-                    notesMode: false,
-                    subscribesToOthers: false,
-                    thread: null,
+                        true,
+                    null,
                     new StreamMute(),
                     new StreamMute(),
                     display,
@@ -407,8 +330,7 @@ public sealed class RuntimeAgentOrchestrationTests
                     NoLocalCommands.Instance,
                     NullLogger<AgentWorkspace>.Instance,
                     NullLogger<LocalLane>.Instance);
-                return (workspace, new AgentRosterEntry(
-                    workspace.Id, temp.Path, "codex", false, false, null, null));
+                return (workspace, new AgentRosterEntry(workspace.Id, temp.Path, "codex", null, null));
             },
             persistRoster: entries =>
             {
@@ -451,9 +373,8 @@ public sealed class RuntimeAgentOrchestrationTests
                     new AgentDescriptor($"worker-{number}", number, $"worker-{number}"),
                     service,
                     temp.Path,
-                    notesMode: false,
-                    subscribesToOthers: false,
-                    thread: null,
+                        true,
+                    null,
                     new StreamMute(),
                     new StreamMute(),
                     display,
@@ -461,8 +382,7 @@ public sealed class RuntimeAgentOrchestrationTests
                     NoLocalCommands.Instance,
                     NullLogger<AgentWorkspace>.Instance,
                     NullLogger<LocalLane>.Instance);
-                return (workspace, new AgentRosterEntry(
-                    workspace.Id, temp.Path, "codex", false, false, null, null));
+                return (workspace, new AgentRosterEntry(workspace.Id, temp.Path, "codex", null, null));
             },
             persistRoster: entries =>
             {
@@ -498,7 +418,7 @@ public sealed class RuntimeAgentOrchestrationTests
         var launchDirectory = temp.Path;
         var newDirectory = Path.Combine(temp.Path, "new-agent");
         Directory.CreateDirectory(newDirectory);
-        var existingEntry = new AgentRosterEntry("existing", launchDirectory, "codex", false, false, null, null);
+        var existingEntry = new AgentRosterEntry("existing", launchDirectory, "codex", null, null);
         var persistSnapshots = new List<string[]>();
         var initialWorkspace = OrchestratorTestSeams.CreateWorkspace(
             CliArgs.Parse([]), null, display, new AudioLevelMonitor(), null,
@@ -513,9 +433,8 @@ public sealed class RuntimeAgentOrchestrationTests
                     descriptor,
                     null,
                     directory,
-                    notesMode: false,
-                    subscribesToOthers: false,
-                    thread: null,
+                        true,
+                    null,
                     new StreamMute(),
                     new StreamMute(),
                     display,
@@ -523,8 +442,7 @@ public sealed class RuntimeAgentOrchestrationTests
                     NoLocalCommands.Instance,
                     NullLogger<AgentWorkspace>.Instance,
                     NullLogger<LocalLane>.Instance);
-                return (workspace, new AgentRosterEntry(
-                    "existing", directory, backend, false, false, null, null));
+                return (workspace, new AgentRosterEntry("existing", directory, backend, null, null));
             },
             persistRoster: entries => persistSnapshots.Add(entries.Select(entry => entry.Name).ToArray()),
             keyboard: new KeyboardInput(available: true),
@@ -569,9 +487,8 @@ public sealed class RuntimeAgentOrchestrationTests
                     new AgentDescriptor($"picker-{number}", number, $"picker-{number}"),
                     new RuntimeAgentService(),
                     directory,
-                    notesMode: false,
-                    subscribesToOthers: false,
-                    thread: null,
+                        true,
+                    null,
                     new StreamMute(),
                     new StreamMute(),
                     display,
@@ -579,8 +496,7 @@ public sealed class RuntimeAgentOrchestrationTests
                     NoLocalCommands.Instance,
                     NullLogger<AgentWorkspace>.Instance,
                     NullLogger<LocalLane>.Instance);
-                return (workspace, new AgentRosterEntry(
-                    workspace.Id, directory, backend, false, false, null, null));
+                return (workspace, new AgentRosterEntry(workspace.Id, directory, backend, null, null));
             },
             persistRoster: entries => persisted.Add(entries.ToArray()),
             keyboard: new KeyboardInput(available: true),
@@ -599,7 +515,7 @@ public sealed class RuntimeAgentOrchestrationTests
         var dialog = orchestrator.AgentCreationDialogForTests
             ?? throw new InvalidOperationException("The directory picker did not open.");
         var childIndex = dialog.DirectoryRows.ToList().FindIndex(row => row.Path is { } path
-            && AgentCreationDialog.DirectoriesEqual(path, enterChildDirectory));
+            && Path.GetFullPath(path) == Path.GetFullPath(enterChildDirectory));
         Assert.True(childIndex > 0);
         while (dialog.SelectedIndex < childIndex)
         {
@@ -620,71 +536,6 @@ public sealed class RuntimeAgentOrchestrationTests
         await orchestrator.StopRuntimeAgentTestSeamAsync();
     }
 
-    [Fact]
-    public async Task NotesModeNewAgentSkipsBackendPickerAndCreatesNotesWorkspace()
-    {
-        using var temp = new TempDir();
-        var firstDirectory = Path.Combine(temp.Path, "notes-one");
-        var secondDirectory = Path.Combine(temp.Path, "notes-two");
-        Directory.CreateDirectory(firstDirectory);
-        Directory.CreateDirectory(secondDirectory);
-        using var display = new Display(
-            [], new StringWriter(), () => (80, 24), OutputMode.Plain, () => false, showRoster: true);
-        using var runLifetime = new CancellationTokenSource();
-        var requests = new List<string?>();
-        var persisted = new List<AgentRosterEntry[]>();
-        var orchestrator = OrchestratorTestSeams.CreateWithWorkspaces(
-            null!, null!, CliArgs.Parse(["--notes"]), [], display, new AudioLevelMonitor(),
-            createWorkspace: (number, backend, directory) =>
-            {
-                requests.Add(backend);
-                var name = $"notes-{number}";
-                var workspace = new AgentWorkspace(
-                    new AgentDescriptor(name, number, name),
-                    null,
-                    directory,
-                    notesMode: true,
-                    subscribesToOthers: false,
-                    thread: null,
-                    new StreamMute(),
-                    new StreamMute(),
-                    display,
-                    new AudioLevelMonitor(),
-                    NoLocalCommands.Instance,
-                    NullLogger<AgentWorkspace>.Instance,
-                    NullLogger<LocalLane>.Instance);
-                return (workspace, new AgentRosterEntry(
-                    name, directory, backend, true, false, null, null));
-            },
-            persistRoster: entries => persisted.Add(entries.ToArray()),
-            keyboard: new KeyboardInput(available: true),
-            installedBackends: ["codex"],
-            defaultBackend: "codex",
-            launchDirectory: temp.Path);
-        orchestrator.PrepareRuntimeAgentTestSeam(runLifetime);
-
-        CreateFromNewAgentAction(orchestrator, directory: firstDirectory);
-        Assert.Equal([firstDirectory], orchestrator.Workspaces.Select(workspace => workspace.Directory));
-        Assert.True(orchestrator.Workspaces[0].NotesMode);
-        Assert.Equal([null], requests);
-        Assert.Equal(firstDirectory, Assert.Single(persisted).Single().Directory);
-        Assert.True(persisted[0][0].Notes);
-        Assert.Null(persisted[0][0].Backend);
-
-        CreateFromNewAgentAction(orchestrator, directory: secondDirectory);
-        Assert.Equal([null, null], requests);
-        Assert.Equal([firstDirectory, secondDirectory], persisted[^1].Select(entry => entry.Directory));
-        Assert.All(orchestrator.Workspaces, workspace => Assert.True(workspace.NotesMode));
-
-        orchestrator.HandleCommand(new InputCommand.OpenAgentCreationDialog());
-        orchestrator.HandleCommand(new InputCommand.CommitDraft());
-        Assert.Equal(AgentCreationStage.Directory, orchestrator.AgentCreationDialogForTests?.Stage);
-        orchestrator.HandleCommand(new InputCommand.ClearDraft());
-        Assert.Null(orchestrator.AgentCreationDialogForTests);
-        Assert.Equal(2, requests.Count);
-        Assert.Equal(2, persisted[^1].Length);
-        await orchestrator.StopRuntimeAgentTestSeamAsync();
-    }
 
     [Fact]
     public async Task CancellingBackendPickerHasNoRuntimeOrPersistenceEffects()
@@ -741,8 +592,7 @@ public sealed class RuntimeAgentOrchestrationTests
         var persistCalls = 0;
         var orchestrator = OrchestratorTestSeams.CreateWithWorkspaces(
             null!, null!, CliArgs.Parse([]), [existing], display, new AudioLevelMonitor(),
-            rosterEntries: [new AgentRosterEntry(
-                descriptor.Id, existing.Directory, "codex", false, false, null, null)],
+            rosterEntries: [new AgentRosterEntry(descriptor.Id, existing.Directory, "codex", null, null)],
             createWorkspace: (_, _, _) =>
             {
                 createCalls++;
@@ -797,8 +647,8 @@ public sealed class RuntimeAgentOrchestrationTests
         };
         var entries = new[]
         {
-            new AgentRosterEntry("first", temp.Path, "codex", false, false, null, null),
-            new AgentRosterEntry("second", temp.Path, "codex", false, false, null, null),
+            new AgentRosterEntry("first", temp.Path, "codex", null, null),
+            new AgentRosterEntry("second", temp.Path, "codex", null, null),
         };
         var persisted = new List<string[]>();
         var orchestrator = OrchestratorTestSeams.CreateWithWorkspaces(
@@ -874,7 +724,7 @@ public sealed class RuntimeAgentOrchestrationTests
         var workspace = OrchestratorTestSeams.CreateWorkspace(
             CliArgs.Parse([]), null, display, new AudioLevelMonitor(), null, factory,
             directory: temp.Path, id: descriptor.Id);
-        var entry = new AgentRosterEntry("first", temp.Path, "codex", false, false, null, null);
+        var entry = new AgentRosterEntry("first", temp.Path, "codex", null, null);
         var orchestrator = OrchestratorTestSeams.CreateWithWorkspaces(
             null!, null!, CliArgs.Parse([]), [workspace], display, new AudioLevelMonitor(),
             rosterEntries: [entry],
@@ -901,12 +751,9 @@ public sealed class RuntimeAgentOrchestrationTests
     private static RenameHarness CreateRenameHarness(
         IReadOnlyList<AgentRosterEntry> entries,
         Action<IReadOnlyList<AgentRosterEntry>>? persist = null,
-        bool notesMode = false,
         bool showRoster = true)
     {
-        var cliArgs = notesMode
-            ? CliArgs.Parse(["--notes"])
-            : entries.Any(entry => entry.Others) ? CliArgs.Parse(["--meeting"]) : CliArgs.Parse([]);
+        var cliArgs = CliArgs.Parse([]);
         var display = new Display(
             entries.Select((entry, index) => new AgentDescriptor(
                 $"runtime-{index + 1}", index + 1, entry.Name)).ToArray(),
@@ -987,7 +834,7 @@ public sealed class RuntimeAgentOrchestrationTests
         }
         if (directory is not null)
         {
-            while (!AgentCreationDialog.DirectoriesEqual(dialog.CurrentDirectory, directory))
+            while (Path.GetFullPath(dialog.CurrentDirectory) != Path.GetFullPath(directory))
             {
                 var relative = Path.GetRelativePath(dialog.CurrentDirectory, directory);
                 var parentStep = relative == ".."
@@ -1008,7 +855,7 @@ public sealed class RuntimeAgentOrchestrationTests
                 }
 
                 var rowIndex = dialog.DirectoryRows.ToList().FindIndex(row => row.Path is { } path
-                    && AgentCreationDialog.DirectoriesEqual(path, desiredPath));
+                    && Path.GetFullPath(path) == Path.GetFullPath(desiredPath));
                 if (rowIndex < 0)
                     throw new InvalidOperationException($"Picker path '{desiredPath}' was not listed.");
                 while (dialog.SelectedIndex < rowIndex)

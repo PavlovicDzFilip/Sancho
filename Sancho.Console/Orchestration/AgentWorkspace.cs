@@ -9,8 +9,8 @@ using Sancho.Console.Transcription;
 namespace Sancho.Console.Orchestration;
 
 /// <summary>
-/// One agent's runtime: identity, directory, mode, backend, mic/Others gates,
-/// the pending queue, and the notes/local/turn leaves below. It owns no shared
+/// One agent's runtime: identity, directory, backend, mic/Others gates,
+/// the pending queue, and local/turn leaves below. It owns no shared
 /// process state; Program (via the orchestrator) owns the run lifetime, and
 /// disposing the workspace closes only its own leaves.
 /// </summary>
@@ -37,7 +37,6 @@ internal sealed class AgentWorkspace : IDisposable
     private string? _hintText;
     private Display.HistoryColor _hintColor = Display.HistoryColor.Dim;
     private AgentStatus _rowStatus = AgentStatus.Ready;
-    private string? _notesFileName;
     private readonly object _speechGate = new();
     private readonly SpeechHold _speechHold = new();
     private readonly Dictionary<bool, TranscriptionStreamMetrics> _speechMetrics = [];
@@ -48,7 +47,6 @@ internal sealed class AgentWorkspace : IDisposable
         AgentDescriptor descriptor,
         AgentService? agent,
         string directory,
-        bool notesMode,
         bool subscribesToOthers,
         string? thread,
         StreamMute micMute,
@@ -64,7 +62,6 @@ internal sealed class AgentWorkspace : IDisposable
         Name = descriptor.DisplayName;
         Agent = agent;
         Directory = directory;
-        NotesMode = notesMode;
         SubscribesToOthers = subscribesToOthers;
         Thread = thread;
         _display = display;
@@ -107,16 +104,12 @@ internal sealed class AgentWorkspace : IDisposable
     internal StreamMute MicMute { get; }
     internal StreamMute OthersMute { get; }
     internal TurnState TurnState { get; } = new();
-    internal NotesFile Notes { get; } = new();
     internal LocalLane LocalLane { get; }
 
     /// <summary>True once the backend failed or was unavailable at startup.</summary>
     internal bool IsFailed { get; private set; }
 
-    /// <summary>True for a roster notes entry: no backend, notes file instead of chat.</summary>
-    internal bool NotesMode { get; }
-
-    /// <summary>True when this agent has an Others stream (meeting mode until P2 subscriptions).</summary>
+    /// <summary>True for the default system-audio stream, received by every agent.</summary>
     internal bool SubscribesToOthers { get; }
 
     /// <summary>Raised on the consumer thread when a turn reaches its terminal event or Ready.</summary>
@@ -161,25 +154,6 @@ internal sealed class AgentWorkspace : IDisposable
         return Directory;
     }
 
-    /// <summary>Opens the dated notes file without touching the display.</summary>
-    internal void PrepareNotes()
-    {
-        var notesPath = Path.Combine(Directory, $"sancho-notes-{DateTime.Now:yyyy-MM-dd}.md");
-        Notes.Open(notesPath);
-        _notesFileName = Path.GetFileName(notesPath);
-    }
-
-    internal void AnnounceNotesOpened()
-        => AppendLine($"ðŸ“ Transcribing to {_notesFileName} â€” the assistant is not involved.");
-
-    /// <summary>Opens the dated notes file and announces it in chat.</summary>
-    internal void OpenNotes()
-    {
-        var notesPath = Path.Combine(Directory, $"sancho-notes-{DateTime.Now:yyyy-MM-dd}.md");
-        Notes.Open(notesPath);
-        AppendLine($"📝 Transcribing to {Path.GetFileName(notesPath)} — the assistant is not involved.");
-    }
-
     /// <summary>
     /// Prints the resumed session's prior messages into chat in order before
     /// live content. Internal so the display contract can prove the ordering.
@@ -205,8 +179,8 @@ internal sealed class AgentWorkspace : IDisposable
     }
 
     /// <summary>
-    /// Marks this agent unavailable: stop its queue and lane, close its notes
-    /// writer, refuse input and show an error row. Other agents keep running;
+    /// Marks this agent unavailable: stop its queue and lane, refuse input and
+    /// show an error row. Other agents keep running;
     /// the process does not restart it.
     /// </summary>
     internal void Fail(string message)
@@ -216,7 +190,6 @@ internal sealed class AgentWorkspace : IDisposable
         IsFailed = true;
         FailedEvent?.Invoke();
         LocalLane.Dispose();
-        Notes.Dispose();
         StopInput(AgentStatus.Error);
         SetStatus("assistant: stopped", Display.HistoryColor.Error);
         AppendLine($"🛑 {message}", Display.HistoryColor.Error);
@@ -299,7 +272,7 @@ internal sealed class AgentWorkspace : IDisposable
             // otherwise hide a typed commit that TryFlushBuffer did not send.
             UpdateTranscript();
         }
-        else if (!NotesMode)
+        else
         {
             SetInputAvailable(false);
         }
@@ -325,14 +298,10 @@ internal sealed class AgentWorkspace : IDisposable
 
     /// <summary>
     /// Delivers one typed <c>/</c> message to the unbatched agent lane. It is
-    /// never labelled, joined with speech or routed through the utterance
-    /// funnel; notes mode has no agent and shows a dim error instead.
+    /// never joined with speech or routed through the utterance funnel.
     /// </summary>
     private bool SubmitAgentCommand(string message)
     {
-        if (NotesMode)
-            return RenderPrefixError("⚠ No agent — this agent is in notes mode");
-
         if (!InputQueue.AddVerbatim(message))
             return false;
 
@@ -351,7 +320,7 @@ internal sealed class AgentWorkspace : IDisposable
 
     /// <summary>
     /// The single delivery funnel shared by a completed spoken utterance and an
-    /// ordinary typed commit. It owns meeting labelling, notes writing, queue
+    /// ordinary typed commit. It owns meeting labelling, queue
     /// insertion, the plain echo and the flush, and decides acceptance before
     /// any output. Assumes a non-empty trimmed line. Returns false when delivery
     /// was refused, so the caller can keep the user's text.
@@ -360,9 +329,6 @@ internal sealed class AgentWorkspace : IDisposable
     {
         if (SubscribesToOthers)
             text = (fromMic ? "Me: " : "Others: ") + text;
-
-        if (NotesMode)
-            return AppendNote(text);
 
         if (isTyped)
         {
@@ -382,8 +348,6 @@ internal sealed class AgentWorkspace : IDisposable
     private bool SubmitCompletedSpeech(string text, bool fromMic)
     {
         text = SubscribesToOthers ? (fromMic ? "Me: " : "Others: ") + text : text;
-        if (NotesMode) return AppendNote(text);
-
         lock (_speechGate)
         {
             _speechHold.Completed(fromMic, SpeechClock());
@@ -479,22 +443,6 @@ internal sealed class AgentWorkspace : IDisposable
             UpdateTranscript();
         }
     }
-
-    /// <summary>
-    /// Appends one transcribed utterance to the notes file (<c>--notes</c>
-    /// mode). One line per utterance; failures warn but never kill the run.
-    /// </summary>
-    private bool AppendNote(string text)
-    {
-        if (Notes.TryAppend(text, out var error))
-            return true;
-
-        _logger.LogError("Could not write notes: {Message}", error);
-        AppendLine($"⚠ Could not write notes: {error}", Display.HistoryColor.Error);
-        return false;
-    }
-
-    // ── Agent event consumer ───────────────────────────────────────
 
     internal async Task ConsumeAgentEventsAsync(
         IAsyncEnumerable<AgentEvent> events, CancellationTokenSource lifetime)
@@ -881,7 +829,6 @@ internal sealed class AgentWorkspace : IDisposable
 
     public void Dispose()
     {
-        Notes.Dispose();
         LocalLane.Dispose();
     }
 }

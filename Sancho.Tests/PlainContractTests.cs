@@ -12,58 +12,13 @@ using Xunit;
 namespace Sancho.Tests;
 
 /// <summary>
-/// Redirected runs: notes write one line per utterance and echo nothing, an
-/// utterance prints once at capture, and a redirected-stdin run starts,
+/// Redirected runs print each utterance once at capture, and a redirected-stdin run starts,
 /// transcribes and quits without offering a control that cannot work.
 /// </summary>
 [Collection("Console capture")]
 public class PlainContractTests
 {
-    [Fact]
-    public async Task NotesMode_CompletedWritesOneLineAndDoesNotEcho()
-    {
-        var path = Path.Combine(Path.GetTempPath(), "sancho-notes-" + Guid.NewGuid() + ".md");
-        var display = new Display();
-        var orchestrator = OrchestratorTestSeams.Create(
-            audioSourceFactory: null!,
-            transcriptionService: null!,
-            cliArgs: CliArgs.Parse(["--notes"]),
-            agentService: null,
-            display: display,
-            micMonitor: new AudioLevelMonitor(),
-            logger: NullLogger<Orchestrator>.Instance);
 
-        var writer = new StreamWriter(path, append: false) { AutoFlush = true };
-        var original = System.Console.Out;
-        using var output = new StringWriter();
-        try
-        {
-            OrchestratorTestSeams.SetNotes(orchestrator, writer);
-
-            System.Console.SetOut(output);
-            using var lifetime = new CancellationTokenSource();
-            await orchestrator.ConsumeTranscriptionEvents(
-                Scripted(
-                    [new TranscriptionEvent.Completed("hello"), new TranscriptionEvent.Completed("world")],
-                    TestContext.Current.CancellationToken),
-                lifetime, TestContext.Current.CancellationToken);
-        }
-        finally
-        {
-            System.Console.SetOut(original);
-        }
-
-        await writer.DisposeAsync();
-        try
-        {
-            Assert.Equal(["hello", "world"], File.ReadAllLines(path));
-            Assert.DoesNotContain("💬", output.ToString());
-        }
-        finally
-        {
-            File.Delete(path);
-        }
-    }
 
     [Fact]
     public async Task RedirectedStdinStartsTranscribesAndQuitsWithoutOfferingControls()
@@ -83,7 +38,7 @@ public class PlainContractTests
         try
         {
             System.Console.SetOut(output);
-            display.Start(WorkspaceHelp.Compose(CliArgs.Parse([]), keyboardAvailable: false));
+            display.Start(WorkspaceHelp.Compose(keyboardAvailable: false));
 
             using var lifetime = new CancellationTokenSource();
             await orchestrator.ConsumeTranscriptionEvents(

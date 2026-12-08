@@ -5,7 +5,7 @@ namespace Sancho.Console.Config;
 /// <summary>
 /// User configuration persisted in <c>~/.sancho/config.json</c>.
 /// A <c>null</c> value means "not set"; resolution happens with
-/// precedence in Program.cs (defaults &lt; file &lt; flags).
+/// precedence in Program.cs (`--model` &gt; file &gt; default).
 /// </summary>
 public sealed record SanchoConfig(string? Agent = null, string? Model = null);
 

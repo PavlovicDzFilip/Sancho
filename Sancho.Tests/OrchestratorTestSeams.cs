@@ -43,9 +43,8 @@ internal static class OrchestratorTestSeams
     }
 
     /// <summary>
-    /// Builds one workspace for the seam. The CLI's --notes flag, not a null
-    /// backend, decides notes mode: several display tests use a null agent to
-    /// avoid a backend while still writing transcription output.
+    /// Builds one workspace for the seam. A null backend remains a useful
+    /// display-only test seam; runtime agents receive both audio streams.
     /// </summary>
     internal static AgentWorkspace CreateWorkspace(
         CliArgs cliArgs,
@@ -64,8 +63,7 @@ internal static class OrchestratorTestSeams
             new AgentDescriptor(id ?? display.SelectedAgentId, number, displayName ?? id ?? display.SelectedAgentId),
             agentService,
             directory ?? ResolveDirectory(cliArgs),
-            notesMode: cliArgs.Notes,
-            subscribesToOthers: cliArgs.Meeting,
+            subscribesToOthers: true,
             thread,
             new StreamMute(),
             new StreamMute(),
@@ -95,19 +93,13 @@ internal static class OrchestratorTestSeams
         string? launchDirectory = null,
         Func<string, bool>? pickerDirectoryExists = null,
         Func<string, string[]>? pickerGetDirectories = null)
-        => new(audioSourceFactory, transcriptionService, cliArgs, workspaces, display, micMonitor,
+        => new(audioSourceFactory, transcriptionService, workspaces, display, micMonitor,
             logger ?? NullLogger<Orchestrator>.Instance, rosterEntries, createWorkspace, persistRoster,
             keyboard, installedBackends, defaultBackend, launchDirectory,
             pickerDirectoryExists, pickerGetDirectories);
 
     private static string ResolveDirectory(CliArgs cliArgs)
-        // Keep a missing --dir as missing: the local lane must give up, exactly
-        // as the old ResolveWorkingDirectory-based lane did.
-        => Path.TrimEndingDirectorySeparator(
-            Path.GetFullPath(cliArgs.DirectoryPath ?? Directory.GetCurrentDirectory()));
-
-    internal static void SetNotes(Orchestrator orchestrator, StreamWriter writer)
-        => orchestrator.Workspace.Notes.Attach(writer);
+        => Path.TrimEndingDirectorySeparator(Path.GetFullPath(Directory.GetCurrentDirectory()));
 
     /// <summary>The selected pane's history as one string, for assertions.</summary>
     internal static string History(Display display)

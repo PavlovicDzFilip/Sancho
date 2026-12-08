@@ -114,7 +114,7 @@ public sealed class SpeechHoldTests
         var display = new Display(new StringWriter(), () => (80, 24), OutputMode.Interactive, () => true);
         var agent = new RecordingAgent();
         var orchestrator = OrchestratorTestSeams.Create(null!, null!, cli, agent, display, new AudioLevelMonitor());
-        display.Start(WorkspaceHelp.Compose(cli, keyboardAvailable: true));
+        display.Start(WorkspaceHelp.Compose(keyboardAvailable: true));
         orchestrator.Workspace.SpeechClock = () => clock[0];
         return (orchestrator.Workspace, agent, new CancellationTokenSource(), value => clock[0] = value);
     }

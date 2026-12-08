@@ -171,7 +171,7 @@ public class MuteDisplayTests
     [Fact]
     public void MeetingMutedStatusKeepsTheOthersMeter()
     {
-        var (orchestrator, display) = Create(["--meeting"]);
+        var (orchestrator, display) = Create([]);
 
         orchestrator.HandleCommand(new InputCommand.ToggleMicMute());
 
@@ -183,7 +183,7 @@ public class MuteDisplayTests
     [Fact]
     public void ToggleOthersWritesExactlyOneHistoryLinePerPress()
     {
-        var (orchestrator, _) = Create(["--meeting"]);
+        var (orchestrator, _) = Create([]);
 
         var original = System.Console.Out;
         using var output = new StringWriter();
@@ -211,7 +211,7 @@ public class MuteDisplayTests
     public async Task MeetingMuteStatesComposeStatusAndHint(
         bool micMuted, bool othersMuted, string expectedHint)
     {
-        var (orchestrator, display) = Create(["--meeting"]);
+        var (orchestrator, display) = Create([]);
 
         // Render the live idle state first so the neither-muted row has a
         // status and hint to assert against.
@@ -233,7 +233,7 @@ public class MuteDisplayTests
     [Fact]
     public void MicMuteDoesNotChangeTheOthersStateAndViceVersa()
     {
-        var (orchestrator, display) = Create(["--meeting"]);
+        var (orchestrator, display) = Create([]);
 
         orchestrator.HandleCommand(new InputCommand.ToggleMicMute());
         Assert.Contains("others: [", display.Transcript.LastStatus!);
@@ -245,44 +245,6 @@ public class MuteDisplayTests
         Assert.Contains("me: [", display.Transcript.LastStatus!);
         Assert.DoesNotContain("me: 🔇 muted", display.Transcript.LastStatus!);
         Assert.Contains("🎤 Me still listening", display.Transcript.LastHint!);
-    }
-
-    [Fact]
-    public void F3IsANoOpOutsideMeetingMode()
-    {
-        foreach (var args in new[] { Array.Empty<string>(), new[] { "--notes" } })
-        {
-            var (orchestrator, display) = Create(args);
-            var statusBefore = display.Transcript.LastStatus;
-            var hintBefore = display.Transcript.LastHint;
-
-            var original = System.Console.Out;
-            using var output = new StringWriter();
-            try
-            {
-                System.Console.SetOut(output);
-                Assert.True(orchestrator.HandleCommand(new InputCommand.ToggleOthersMute()));
-            }
-            finally
-            {
-                System.Console.SetOut(original);
-            }
-
-            Assert.Equal("", output.ToString());
-            Assert.Equal(statusBefore, display.Transcript.LastStatus);
-            Assert.Equal(hintBefore, display.Transcript.LastHint);
-        }
-    }
-
-    [Fact]
-    public void MeetingNotesModeHonoursF3()
-    {
-        var (orchestrator, display) = Create(["--meeting", "--notes"]);
-
-        Assert.True(orchestrator.HandleCommand(new InputCommand.ToggleOthersMute()));
-
-        Assert.Contains(display.History.Snapshot(), line => line.Text == "🔇 Others muted");
-        Assert.Contains("others: 🔇 muted", display.Transcript.LastStatus!);
     }
 
     [Fact]
@@ -325,7 +287,7 @@ public class MuteDisplayTests
     [Fact]
     public async Task LateOthersActivityStillNamesOthersWhileMuted()
     {
-        var (orchestrator, display) = Create(["--meeting"]);
+        var (orchestrator, display) = Create([]);
         orchestrator.HandleCommand(new InputCommand.ToggleMicMute());
 
         await Drive(orchestrator, new TranscriptionEvent.SpeechDetected(false));

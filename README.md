@@ -7,8 +7,7 @@ Speech-to-text runs fully locally (sherpa-onnx whisper + silero VAD), so your vo
 ## What can you use it for?
 
 - **Hands-free agent sessions** — run `sancho` in a project and talk to your agent (Claude Code, Cursor, Hermes, or Codex) like a coworker: ask questions, request changes, talk through code while you keep your hands on the keyboard or away from it.
-- **Dictation** — `sancho --notes` skips the agent entirely and appends everything you say to a dated markdown file in the current directory (`sancho-notes-YYYY-MM-DD.md`). Good for docs, emails, commit messages, standup notes.
-- **Meeting transcripts** — `sancho --meeting` transcribes both your microphone and the system audio (the other participants on a call), labeling each line `Me:` / `Others:` (Windows and Linux).
+- **Meeting transcripts** - every agent receives microphone and system audio, labeled `Me:` / `Others:` (Windows and Linux).
 - **Private by design** — the transcription engine is fully offline and on-device. Audio is processed locally and discarded; nothing is uploaded for speech-to-text.
 
 ## How it works
@@ -52,7 +51,7 @@ Both installers:
 - install it for all users (`C:\Program Files\Sancho` on Windows, `/usr/local/bin` on macOS/Linux),
 - prompt for administrator/sudo rights.
 
-Requirements: an installed and authenticated CLI for your selected backend (`claude`, `codex`, `cursor-agent` or `agent`, or `hermes`), plus ffmpeg on macOS/Linux. Linux microphone selection and meeting mode also use `pactl` (Ubuntu package `pulseaudio-utils`); the installer installs it. Unset backend selection is auto-detected on first run. Sancho checks CLI availability before starting the assistant.
+Requirements: an installed and authenticated CLI for your selected backend (`claude`, `codex`, `cursor-agent` or `agent`, or `hermes`), plus ffmpeg on macOS/Linux. Linux microphone selection and system-audio capture also use `pactl` (Ubuntu package `pulseaudio-utils`); the installer installs it. Select an installed backend in the New Agent picker. Sancho checks CLI availability before starting the assistant.
 
 ### Codex backend
 
@@ -62,64 +61,58 @@ Install the official [Codex CLI](https://github.com/openai/codex) with Node.js/n
 npm install -g @openai/codex
 codex login
 codex login status
-sancho --agent codex
 ```
 
-Use `sancho config set agent codex` to make it the default, or `sancho --agent codex` for one run. Sancho passes `.sancho.md` as developer instructions and resumes the latest native Codex thread automatically.
+Choose Codex in **+ New Agent**, then choose the working directory. Sancho passes `.sancho.md` as developer instructions and resumes the latest native Codex thread automatically.
 
 Windows npm installations are supported: Sancho launches the official JavaScript entrypoint with Node directly rather than executing the command shim through a shell. Native Codex executables and executable Unix launchers are also supported. Node must remain installed and on your PATH for npm installations.
 
-**Permissions:** Sancho does not add approval-bypass or sandbox flags. The native CLI's defaults and configuration apply unless you explicitly pass options after `--`.
+**Permissions:** Sancho does not add approval-bypass or sandbox flags. The native CLI's defaults and configuration apply; choose permission and launch options for each agent in the New Agent flow.
 
 ## Usage
 
-CLI options and `config get` / `config set` are defined with System.CommandLine; run `sancho --help`, `sancho config --help`, or `sancho config set --help` for generated help. Usage errors exit with code 2. Repeated `--agent`, `--model`, and `--dir` options use the last value. Response-file expansion is disabled, so `@values` remain literal. Help/version requests short-circuit service startup; as with standard System.CommandLine help, a help request can suppress other parse errors.
+Only `--help`, `--version`, and `--model <size>` are accepted. Agent backends and working directories are chosen through **+ New Agent**: select a backend, then select a directory. Unknown options are rejected. Model size defaults to `small`; `--model` overrides the `model` setting in `~/.sancho/config.json`.
 
 ```bash
-sancho               # talk to your agent in the current directory
-sancho --notes       # dictation: append to sancho-notes-YYYY-MM-DD.md, no agent
-sancho --meeting     # transcribe mic + system audio, labeled Me:/Others: (Windows/Linux)
-sancho --agent codex # use a different agent for this run
+sancho
 sancho --model base  # smaller/faster transcription model for this run
-sancho --dir ./project # select a working directory (defaults to the current directory)
-sancho --agent claude --dir ./project -- --dangerously-skip-permissions
 sancho --help
+sancho --version
 ```
 
 ### Multiple agents
 
-Create `~/.sancho/agents.json` (or `$SANCHO_CONFIG_DIR/agents.json`) to host several agent workspaces in one process. Each entry has a working directory; names, backend, mode, session thread, and meeting Others subscription are optional. For example:
+Create `~/.sancho/agents.json` (or `$SANCHO_CONFIG_DIR/agents.json`) to host several agent workspaces in one process. Each entry has a working directory; names, backend, and session thread are optional. For example:
 
 ```json
 {
   "agents": [
     { "name": "api", "directory": "C:/work/api", "backend": "claude" },
-    { "name": "web", "directory": "C:/work/web", "backend": "codex", "others": true },
-    { "name": "notes", "directory": "C:/work/notes", "mode": "notes" }
+    { "name": "web", "directory": "C:/work/web", "backend": "codex" }
   ]
 }
 ```
 
-Relative directories resolve from the directory where Sancho starts. Each agent resumes its own latest unclaimed session, or starts fresh. A `thread` field pins a specific session. Tab and Shift+Tab move between Normal, Agents, and Help; selecting an agent routes typed input and local commands to it, while speech reaches every agent whose microphone gate is open. F2 toggles the selected agent's microphone gate; F3 toggles its Others gate when subscribed. `+ New Agent` creates an agent in the launch directory using the run's resolved backend and mode, then saves it to `agents.json` so it returns on the next launch. Redirected runs without a configured roster retain the implicit single-agent plain-output behavior.
+Relative directories resolve from the directory where Sancho starts. Each agent resumes its own latest unclaimed session, or starts fresh. A `thread` field pins a specific session. Tab and Shift+Tab move between Normal, Agents, and Help; selecting an agent routes typed input and local commands to it, while speech reaches each agent through its independent microphone and Others gates. F2 toggles the selected agent's microphone gate; F3 toggles its Others gate when subscribed. `+ New Agent` opens the backend picker followed by the directory picker, then saves the agent to `agents.json` so it returns on the next launch. Each agent receives both audio streams. Redirected runs without a configured roster retain the implicit single-agent plain-output behavior.
 
-While Sancho is listening, press **F2** to mute the microphone and again to unmute. In `--meeting` mode, press **F3** to mute the other participants' system audio the same way; the two mutes are independent and never affect each other.
+While Sancho is listening, press **F2** to mute the microphone and again to unmute. Press **F3** to mute the other participants' system audio the same way; the two mutes are independent and never affect each other.
 
-The interactive terminal is a workspace: a help/controls panel on the left lists the working keys and the flags in effect, a scrollable chat occupies most of the right side with the newest content at the bottom, and a queue panel beneath it shows pending `⏳` lines and the live `▶` partial. Scroll chat with the arrows or PgUp/PgDn; when queued lines outgrow the panel, scroll them with Shift+arrows or Shift+PgUp/PgDn. A pinned status line above the queue keeps the transcription state and live mic meter visible while you read back. A reserved input row at the bottom of the right column lets you type a message and press Enter to send it through the same path as a spoken utterance; Esc clears a draft, and a redirected-stdin run shows the row as unavailable. Redirected output is a plain one-line-per-event stream with no panes, cursor addressing or meter.
+The interactive terminal is a workspace: a help/controls panel on the left lists the working keys and the controls in effect, a scrollable chat occupies most of the right side with the newest content at the bottom, and a queue panel beneath it shows pending `⏳` lines and the live `▶` partial. Scroll chat with the arrows or PgUp/PgDn; when queued lines outgrow the panel, scroll them with Shift+arrows or Shift+PgUp/PgDn. A pinned status line above the queue keeps the transcription state and live mic meter visible while you read back. A reserved input row at the bottom of the right column lets you type a message and press Enter to send it through the same path as a spoken utterance; Esc clears a draft, and a redirected-stdin run shows the row as unavailable. Redirected output is a plain one-line-per-event stream with no panes, cursor addressing or meter.
 
-Typed lines can also start with a prefix. `!command` runs the rest of the line in the platform shell — PowerShell on Windows, `/bin/sh` on Unix — in the run's working directory, prints the command's merged output in chat, and never involves the agent. `!` commands run one at a time in the order you sent them, are capped at 500 lines / 64 KiB, and are not written to the notes file; a non-zero exit adds one dim `↳ exit <code>` line. `/message` is sent to the agent exactly as typed, as its own message, so slash commands and skills resolve first; `--notes` has no agent and shows an error instead. There is no escape syntax: a line whose first non-space character is `!` or `/` is always treated as a prefix. Only typed input is classified — speech is never treated as a command.
+Typed lines can also start with a prefix. `!command` runs the rest of the line in the platform shell — PowerShell on Windows, `/bin/sh` on Unix — in the run's working directory, prints the command's merged output in chat, and never involves the agent. `!` commands run one at a time in the order you sent them, are capped at 500 lines / 64 KiB; a non-zero exit adds one dim `↳ exit <code>` line. `/message` is sent to the agent exactly as typed, as its own message, so slash commands and skills resolve first. There is no escape syntax: a line whose first non-space character is `!` or `/` is always treated as a prefix. Only typed input is classified — speech is never treated as a command.
 
 Agents: `claude`, `cursor`, `hermes`, `codex` — on a fresh install Sancho auto-detects whichever are on your PATH (picking one automatically, or asking if there are several) and saves your choice to the config. The first run of each model size downloads it, so give it a minute.
 
-`--dir` applies to the agent process, `.sancho.md`, session selection, and notes files. The directory must already exist; relative paths resolve from the current directory. All existing Sancho options remain available before `--`. Everything after the first `--` is forwarded as individual arguments without shell interpretation, including flags named `--model` or `--help`; use your shell's normal quoting for values containing spaces. Passthrough is not accepted with `config`, `--notes`, or the dummy backend. Caller options are applied to agent turns, not availability or login checks. Do not override the streaming/input/session options Sancho needs for its protocol. Native CLI errors and permission denials remain the caller's responsibility.
+The directory picker chooses the working directory for the agent process, `.sancho.md`, and session selection. Relative directories in `agents.json` resolve from the directory where Sancho starts. Agent-native launch options are set for that individual agent in the New Agent flow.
 
-> **Note:** Linux microphone selection and meeting capture require PulseAudio/PipeWire and `pactl`. macOS meeting capture is not supported yet.
+> **Note:** Linux microphone selection and system audio capture require PulseAudio/PipeWire and `pactl`. macOS system audio capture is not supported yet.
 
 ## Ubuntu transcription test
 
 Test the real microphone and local speech recognition without installing an AI CLI:
 
 ```bash
-dotnet run --project Sancho.Console -- --agent dummy --model tiny
+dotnet run --project Sancho.Console -- --model tiny
 ```
 
 The dummy assistant repeats the recognized text through the normal display. It needs no login or API key and does not execute commands. Use an interactive desktop terminal and select your microphone in the startup picker. Setup, expected results, and troubleshooting are in [the Ubuntu test guide](docs/ubuntu-transcription-test.md).
@@ -137,20 +130,18 @@ Utterances arrive when you stop speaking (~1 s after), not word-by-word. The fir
 ## Configuration
 
 ```bash
-sancho config get [key]
-sancho config set model small
-sancho config set agent claude
+sancho --model small
 ```
 
-Config keys: `agent` (claude | cursor | hermes | codex | dummy; auto-detected from your PATH when unset), `model` (tiny | base | small | medium). Precedence: defaults < config file < flags.
+The model setting is stored in `~/.sancho/config.json` (or `$SANCHO_CONFIG_DIR/config.json`). Agent backends and directories are managed through the New Agent picker or `agents.json`.
 
-The system prompt is read from `.sancho.md` in the working directory (`--dir`, or the current directory when omitted). If the file is missing, Sancho creates it with a default prompt and tells you — edit it to customize how the agent behaves on your project.
+The system prompt is read from `.sancho.md` in the working directory (the directory selected for the agent). If the file is missing, Sancho creates it with a default prompt and tells you — edit it to customize how the agent behaves on your project.
 
-Speech spoken while the assistant is busy is queued and joined into the next turn when it is ready. Each backend reports replies, tools, and errors through the same display. Press **Ctrl+C once** to interrupt only the assistant's in-flight turn — including any command it started — and keep Sancho running: the reply already shown stays with one `⏹ Interrupted` line, and anything queued during the turn is sent as the next turn of the same session. Press **Ctrl+C twice within 2 s** (the second while that turn is still unresolved, or with no turn running) to quit; in `--notes` there is no agent turn, so quitting always needs the double press. While Sancho is running on macOS/Linux, Ctrl+Z and Ctrl+\ are read as plain keys instead of suspending or quitting. If the backend stops unexpectedly, Sancho stops capture and keeps unsent speech visible.
+Speech spoken while the assistant is busy is queued and joined into the next turn when it is ready. Each backend reports replies, tools, and errors through the same display. Press **Ctrl+C once** to interrupt only the assistant's in-flight turn — including any command it started — and keep Sancho running: the reply already shown stays with one `⏹ Interrupted` line, and anything queued during the turn is sent as the next turn of the same session. Press **Ctrl+C twice within 2 s** (the second while that turn is still unresolved, or with no turn running) to quit; While Sancho is running on macOS/Linux, Ctrl+Z and Ctrl+\ are read as plain keys instead of suspending or quitting. If the backend stops unexpectedly, Sancho stops capture and keeps unsent speech visible.
 
-Permission and sandbox policy is entirely caller-controlled. Sancho does not force YOLO mode, trust the workspace, or approve MCP servers automatically. If you choose unattended/bypass flags after `--`, use them only in a trusted workspace where you authorize those actions. Sancho does not implement interactive approval prompts; the native CLI may deny actions requiring approval. Authentication, available models, tools, and MCP configuration remain specific to each native CLI.
+Permission and sandbox policy is entirely caller-controlled. Sancho does not force YOLO mode, trust the workspace, or approve MCP servers automatically. Choose any unattended/bypass options in that agent's New Agent settings, and use them only in a trusted workspace where you authorize those actions. Sancho does not implement interactive approval prompts; the native CLI may deny actions requiring approval. Authentication, available models, tools, and MCP configuration remain specific to each native CLI.
 
-`.sancho.md` is appended to Claude's native system prompt, passed as Codex developer instructions, and prepended to each Cursor/Hermes turn. Native instruction precedence and context limits can differ. Session IDs belong to their backend: changing `--agent` starts or resumes that backend's own conversation, and does not transfer history between providers. Cursor's session picker combines native CLI chat metadata and local IDE transcripts. Native CLI conversations resume by ID, but their binary history is not displayed by Sancho; IDE JSONL transcripts can be displayed. Hermes session summaries and exports depend on its CLI output.
+`.sancho.md` is appended to Claude's native system prompt, passed as Codex developer instructions, and prepended to each Cursor/Hermes turn. Native instruction precedence and context limits can differ. Session IDs belong to their backend: choosing a different backend starts or resumes that backend's own conversation, and does not transfer history between providers. Cursor's session picker combines native CLI chat metadata and local IDE transcripts. Native CLI conversations resume by ID, but their binary history is not displayed by Sancho; IDE JSONL transcripts can be displayed. Hermes session summaries and exports depend on its CLI output.
 
 See [backend verification](docs/backend-verification.md) for tests and current live-check limits.
 

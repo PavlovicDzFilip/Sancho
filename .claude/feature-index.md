@@ -10,7 +10,7 @@ If a request contradicts an existing entry, surface the conflict instead of dive
 ## Features
 
 ### multi-agent — shipped
-**What it does now:** One process hosts independent agent workspaces with shared capture/recognition and per-agent sessions, queues, mutes, input, and UI state. New Agent lets backend agents share working directories while keeping separate sessions and runtime state; Notes-mode workspaces retain unique-directory enforcement. `--agent` remains the default.
+**What it does now:** One process hosts independent agent workspaces with shared capture/recognition and per-agent sessions, queues, mutes, input, and UI state. New Agent selects a backend and then a working directory; agents can share directories while keeping separate sessions and runtime state. Every agent receives microphone and system audio.
 **Why it is there:** Running one process per project duplicated capture/model memory and forced manual terminal switching; agents should be available on demand without editing a roster and restarting.
 
 ### agent-navigation — shipped
@@ -18,7 +18,7 @@ If a request contradicts an existing entry, surface the conflict instead of dive
 **Why it is there:** Panel focus was modal and obscured the selected agent; direct agent cycling and removal make roster management available from the keyboard while Ctrl+N retains agent creation.
 
 ### same-directory-agents — shipped
-**What it does now:** Backend-backed workspaces can use the same working directory while retaining distinct names, backend sessions, and runtime state. Notes-mode workspaces still require an unassigned directory.
+**What it does now:** Backend-backed workspaces can use the same working directory while retaining distinct names, backend sessions, and runtime state. New Agent chooses a backend and then any working directory.
 **Why it is there:** Multiple agents can work in the same project directory without sharing session history or runtime state.
 
 ### agent-launch-settings — shipped
@@ -106,9 +106,9 @@ keyboard thread (~548 ms at capacity), so scrolling stalled and worsened with se
 length. Extends spectre-workspace; must preserve chat-scroll-indicator's row totals.
 
 ### meeting-others-mute — shipped
-**What it does now:** In `--meeting`, F3 mutes the Others/system-output stream at the
+**What it does now:** F3 mutes the Others/system-output stream at the
 capture boundary, independent of F2 on the microphone. Either or both streams can be
-muted; status and hints show all four states; outside meeting mode F3 is a no-op.
+muted; status and hints show all four states; F3 controls the system-output stream for every agent.
 **Why it is there:** The far side of a meeting could not be silenced without stopping
 Sancho, so their audio stayed in the transcript and queue.
 
@@ -122,7 +122,7 @@ burying the assistant's actual reply.
 ### typed-commands — shipped
 **What it does now:** In typed input, a trimmed draft beginning with `!` runs the
 remainder in PowerShell (Windows) or `sh -c` (Unix) in the run directory; its sanitised,
-capped output renders in chat only, never sent to the agent or the notes file, with a dim
+capped output renders in chat only, never sent to the agent, with a dim
 exit line on failure. A draft beginning with `/` is forwarded byte-for-byte to the agent
 as its own unbatched message. Prefixes are typed-only, so ASR text can never run a
 command.

@@ -241,19 +241,14 @@ internal static class WorkspaceView
         }
         else
         {
-            lines.Add(new StyledLine(dialog.NotesMode ? "Mode: notes" : "Backend: " + dialog.SelectedBackend));
+            lines.Add(new StyledLine("Backend: " + dialog.SelectedBackend));
             lines.Add(new StyledLine("Directory: " + dialog.CurrentDirectory));
-            if (!dialog.NotesMode)
-            {
-                lines.Add(new StyledLine("Permission: " + dialog.PermissionLabel));
-                lines.Add(new StyledLine("Additional argv: " + (dialog.AdditionalArguments.Count == 0
-                    ? "(none)"
-                    : string.Join(" | ", dialog.AdditionalArguments))));
-                lines.Add(new StyledLine("Raw argv is appended last and may override the permission choice."));
-            }
-            var rootLabel = dialog.DirectoryRows[0].Available
-                ? "Use this directory"
-                : "Use this directory (already assigned)";
+            lines.Add(new StyledLine("Permission: " + dialog.PermissionLabel));
+            lines.Add(new StyledLine("Additional argv: " + (dialog.AdditionalArguments.Count == 0
+                ? "(none)"
+                : string.Join(" | ", dialog.AdditionalArguments))));
+            lines.Add(new StyledLine("Raw argv is appended last and may override the permission choice."));
+            var rootLabel = "Use this directory";
             var root = new Tree(SelectedDirectoryLabel(rootLabel, dialog.SelectedIndex == 0));
             var panelHeightLimit = Math.Max(0, height - 4);
             var contentWidth = Math.Max(1, Math.Min(width - 8, 68));

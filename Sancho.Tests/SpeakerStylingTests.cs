@@ -84,7 +84,7 @@ public class SpeakerStylingTests
         var orchestrator = OrchestratorTestSeams.Create(
             audioSourceFactory: null!,
             transcriptionService: null!,
-            cliArgs: CliArgs.Parse(["--meeting"]),
+            cliArgs: CliArgs.Parse([]),
             agentService: agent,
             display: display,
             micMonitor: new AudioLevelMonitor(),

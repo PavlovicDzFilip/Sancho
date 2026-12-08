@@ -52,7 +52,7 @@ public class MeetingMeterTests
     [Fact]
     public void OthersSignalHasItsOwnMeter()
     {
-        var (orchestrator, display, _) = Create(["--meeting"]);
+        var (orchestrator, display, _) = Create([]);
 
         Publish(orchestrator.OthersMonitor, SignalChunk());
         orchestrator.RenderStatus();
@@ -65,7 +65,7 @@ public class MeetingMeterTests
     [Fact]
     public void MicrophoneSignalLeavesOthersMeterEmpty()
     {
-        var (orchestrator, display, mic) = Create(["--meeting"]);
+        var (orchestrator, display, mic) = Create([]);
 
         Publish(mic, SignalChunk());
         orchestrator.RenderStatus();
@@ -78,7 +78,7 @@ public class MeetingMeterTests
     [Fact]
     public void MeetingStatusUsesMeAndOthersLabels()
     {
-        var (orchestrator, display, _) = Create(["--meeting"]);
+        var (orchestrator, display, _) = Create([]);
 
         orchestrator.RenderStatus();
 

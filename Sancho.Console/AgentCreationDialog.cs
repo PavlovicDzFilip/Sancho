@@ -20,8 +20,7 @@ internal enum AgentCreationDirectoryRowKind
 internal sealed record AgentCreationDirectoryRow(
     AgentCreationDirectoryRowKind Kind,
     string Label,
-    string? Path,
-    bool Available);
+    string? Path);
 
 internal abstract record AgentCreationChoice(string Directory)
 {
@@ -34,20 +33,16 @@ internal abstract record AgentCreationChoice(string Directory)
         internal BackendChoice(string backend, string directory)
             : this(backend, directory, "default", Array.Empty<string>()) { }
     }
-    internal sealed record NotesChoice(string Directory) : AgentCreationChoice(Directory);
 }
 
 /// <summary>State and navigation rules for the modal New Agent picker.</summary>
 internal sealed class AgentCreationDialog
 {
     private readonly string[] _backends;
-    private readonly bool _notesMode;
     private readonly List<string> _additionalArguments = [];
     private readonly StringBuilder _rawArgumentBuffer = new();
-    private readonly HashSet<string> _occupiedDirectories;
     private readonly Func<string, bool> _directoryExists;
     private readonly Func<string, string[]> _getDirectories;
-    private readonly StringComparer _pathComparer;
     private int _selectedIndex;
     private int _selectedPermissionIndex;
 
@@ -55,30 +50,21 @@ internal sealed class AgentCreationDialog
         IReadOnlyList<string> backends,
         string? defaultBackend,
         string launchDirectory,
-        IEnumerable<string> occupiedDirectories,
         Func<string, bool>? directoryExists = null,
-        Func<string, string[]>? getDirectories = null,
-        bool notesMode = false)
+        Func<string, string[]>? getDirectories = null)
     {
         _backends = backends.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        _notesMode = notesMode;
         _directoryExists = directoryExists ?? Directory.Exists;
         _getDirectories = getDirectories ?? Directory.GetDirectories;
-        _pathComparer = OperatingSystem.IsWindows()
-            ? StringComparer.OrdinalIgnoreCase
-            : StringComparer.Ordinal;
-        _occupiedDirectories = occupiedDirectories
-            .Select(NormalizeDirectory)
-            .ToHashSet(_pathComparer);
         CurrentDirectory = NormalizeDirectory(launchDirectory);
-        Stage = notesMode ? AgentCreationStage.Directory : AgentCreationStage.Backend;
+        Stage = AgentCreationStage.Backend;
         _selectedIndex = Array.FindIndex(
             _backends,
             backend => string.Equals(backend, defaultBackend, StringComparison.OrdinalIgnoreCase));
         if (_selectedIndex < 0)
             _selectedIndex = 0;
         RefreshDirectoryRows();
-        if (!_notesMode && _backends.Length == 0)
+        if (_backends.Length == 0)
             Error = "No supported agent CLIs were found on PATH.";
     }
 
@@ -86,7 +72,6 @@ internal sealed class AgentCreationDialog
     internal int SelectedIndex => _selectedIndex;
     internal string CurrentDirectory { get; private set; }
     internal string? Error { get; private set; }
-    internal bool NotesMode => _notesMode;
     internal AgentCreationChoice? Choice { get; private set; }
     internal bool IsCancelled { get; private set; }
     internal IReadOnlyList<string> Backends => _backends;
@@ -160,12 +145,6 @@ internal sealed class AgentCreationDialog
         switch (row.Kind)
         {
             case AgentCreationDirectoryRowKind.Child:
-                if (!row.Available)
-                {
-                    Error = "This directory is already assigned to an agent.";
-                    return;
-                }
-
                 if (!_directoryExists(row.Path!))
                 {
                     Error = "This directory no longer exists.";
@@ -173,20 +152,12 @@ internal sealed class AgentCreationDialog
                     return;
                 }
 
-                Choice = _notesMode
-                    ? new AgentCreationChoice.NotesChoice(row.Path!)
-                    : CreateBackendChoice(row.Path!);
+                Choice = CreateBackendChoice(row.Path!);
                 return;
             case AgentCreationDirectoryRowKind.Parent:
                 Navigate(row.Path!);
                 return;
             case AgentCreationDirectoryRowKind.UseCurrent:
-                if (!row.Available)
-                {
-                    Error = "This directory is already assigned to an agent.";
-                    return;
-                }
-
                 if (!_directoryExists(CurrentDirectory))
                 {
                     Error = "This directory no longer exists.";
@@ -194,9 +165,7 @@ internal sealed class AgentCreationDialog
                     return;
                 }
 
-                Choice = _notesMode
-                    ? new AgentCreationChoice.NotesChoice(CurrentDirectory)
-                    : CreateBackendChoice(CurrentDirectory);
+                Choice = CreateBackendChoice(CurrentDirectory);
                 return;
             default:
                 throw new InvalidOperationException($"Unknown directory row: {row.Kind}.");
@@ -211,7 +180,7 @@ internal sealed class AgentCreationDialog
         var parent = Directory.GetParent(CurrentDirectory)?.FullName;
         if (parent is not null)
             Navigate(parent);
-        else if (!_notesMode)
+        else
         {
             Stage = AgentCreationStage.Permission;
             _selectedIndex = _selectedPermissionIndex;
@@ -237,8 +206,8 @@ internal sealed class AgentCreationDialog
     internal void PrepareRetry(string error)
     {
         Choice = null;
-        Stage = _notesMode ? AgentCreationStage.Directory : AgentCreationStage.Backend;
-        _selectedIndex = _notesMode ? 0 : _backendIndex;
+        Stage = AgentCreationStage.Backend;
+        _selectedIndex = _backendIndex;
         Error = error;
     }
 
@@ -246,7 +215,7 @@ internal sealed class AgentCreationDialog
         => _selectedBackendIndex >= 0 ? _backends[_selectedBackendIndex] : "";
 
     internal IReadOnlyList<AgentPermissionChoice> PermissionChoices
-        => _notesMode ? Array.Empty<AgentPermissionChoice>() : AgentPermissionModes.ForBackend(SelectedBackend);
+        => AgentPermissionModes.ForBackend(SelectedBackend);
 
     internal int SelectedPermissionIndex => _selectedPermissionIndex;
     internal string PermissionMode => PermissionChoices[SelectedPermissionChoiceIndex].Value;
@@ -271,26 +240,6 @@ internal sealed class AgentCreationDialog
             _rawArgumentBuffer.Length--;
         else if (Stage == AgentCreationStage.Permission && _additionalArguments.Count > 0)
             _additionalArguments.RemoveAt(_additionalArguments.Count - 1);
-    }
-
-    internal bool IsDirectoryAvailable(string directory)
-    {
-        try
-        {
-            return !_notesMode || !_occupiedDirectories.Contains(NormalizeDirectory(directory));
-        }
-        catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException)
-        {
-            return false;
-        }
-    }
-
-    internal static bool DirectoriesEqual(string first, string second)
-    {
-        var comparer = OperatingSystem.IsWindows()
-            ? StringComparer.OrdinalIgnoreCase
-            : StringComparer.Ordinal;
-        return comparer.Equals(NormalizeDirectory(first), NormalizeDirectory(second));
     }
 
     private int _selectedBackendIndex => Stage == AgentCreationStage.Backend
@@ -331,7 +280,7 @@ internal sealed class AgentCreationDialog
             if (!_directoryExists(CurrentDirectory))
             {
                 DirectoryRows = [new AgentCreationDirectoryRow(
-                    AgentCreationDirectoryRowKind.UseCurrent, "Use this directory", CurrentDirectory, false)];
+                    AgentCreationDirectoryRowKind.UseCurrent, "Use this directory", CurrentDirectory)];
                 Error = $"Directory '{CurrentDirectory}' does not exist.";
                 return;
             }
@@ -341,8 +290,7 @@ internal sealed class AgentCreationDialog
                 new(
                     AgentCreationDirectoryRowKind.UseCurrent,
                     "Use this directory",
-                    CurrentDirectory,
-                    IsDirectoryAvailable(CurrentDirectory)),
+                    CurrentDirectory),
             };
 
             rows.AddRange(_getDirectories(CurrentDirectory)
@@ -350,8 +298,7 @@ internal sealed class AgentCreationDialog
                 .Select(path => new AgentCreationDirectoryRow(
                     AgentCreationDirectoryRowKind.Child,
                     Path.GetFileName(path),
-                    path,
-                    IsDirectoryAvailable(path))));
+                    path)));
             Error = null;
             DirectoryRows = rows;
         }
@@ -361,8 +308,7 @@ internal sealed class AgentCreationDialog
             DirectoryRows = [new AgentCreationDirectoryRow(
                 AgentCreationDirectoryRowKind.UseCurrent,
                 "Use this directory",
-                CurrentDirectory,
-                IsDirectoryAvailable(CurrentDirectory))];
+                CurrentDirectory)];
         }
     }
 

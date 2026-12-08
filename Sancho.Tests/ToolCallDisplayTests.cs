@@ -334,7 +334,7 @@ public class ToolCallDisplayTests
         public Workspace(OutputMode mode = OutputMode.Interactive)
         {
             Display = new Display(Writer, () => _size, mode, () => mode == OutputMode.Interactive);
-            Display.Start(WorkspaceHelp.Compose(CliArgs.Parse([]), keyboardAvailable: true));
+            Display.Start(WorkspaceHelp.Compose(keyboardAvailable: true));
         }
 
         public StringWriter Writer { get; } = new();

@@ -85,7 +85,7 @@ public class PlainOutputTests
     {
         using var writer = new StringWriter();
         var display = new Display(writer, () => (80, 24), OutputMode.Plain, () => false);
-        var orchestrator = Create(display, ["--meeting"]);
+        var orchestrator = Create(display, []);
 
         orchestrator.HandleCommand(new InputCommand.ToggleOthersMute());
 

@@ -22,7 +22,7 @@ public class MeetingSourceWiringTests
     public void MeetingModeCreatesPlainSourcesAndKeepsPerAgentMutesDownstream()
     {
         var factory = new RecordingAudioSourceFactory();
-        var orchestrator = Create(factory, ["--meeting"], new DummyAgentService());
+        var orchestrator = Create(factory, [], new DummyAgentService());
 
         var (mic, others) = orchestrator.CreateAudioSources();
 
@@ -47,45 +47,24 @@ public class MeetingSourceWiringTests
     }
 
     [Fact]
-    public void NonMeetingRunsCreateNoLoopback()
-    {
-        // A non-null agent makes the [] row a genuine default run; --notes is
-        // the notes run. Both must build only the microphone source.
-        foreach (var (args, agent) in new (string[], AgentService?)[]
-                 {
-                     ([], new DummyAgentService()),
-                     (["--notes"], null),
-                 })
-        {
-            var factory = new RecordingAudioSourceFactory();
-            var orchestrator = Create(factory, args, agent);
-
-            var (mic, others) = orchestrator.CreateAudioSources();
-
-            Assert.Same(factory.MicSource, mic);
-            Assert.Null(others);
-            Assert.Equal(0, factory.LoopbackCalls);
-        }
-    }
-
-    [Fact]
-    public void MeetingNotesCreatesPlainLoopbackCapture()
+    public void DefaultRunCreatesMicrophoneAndLoopbackSources()
     {
         var factory = new RecordingAudioSourceFactory();
-        var orchestrator = Create(factory, ["--meeting", "--notes"], agent: null);
+        var orchestrator = Create(factory, [], new DummyAgentService());
 
         var (mic, others) = orchestrator.CreateAudioSources();
 
         Assert.Same(factory.MicSource, mic);
-        Assert.NotNull(others);
+        Assert.Same(factory.OthersSource, others);
         Assert.Equal(1, factory.LoopbackCalls);
     }
+
 
     [Fact]
     public void LoopbackFailureDisposesTheMicSource()
     {
         var factory = new RecordingAudioSourceFactory(throwOnLoopback: true);
-        var orchestrator = Create(factory, ["--meeting"], new DummyAgentService());
+        var orchestrator = Create(factory, [], new DummyAgentService());
 
         Assert.Throws<InvalidOperationException>(() => orchestrator.CreateAudioSources());
 

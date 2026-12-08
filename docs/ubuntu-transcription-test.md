@@ -13,10 +13,16 @@ git clone --branch master https://github.com/PavlovicDzFilip/Sancho.git
 cd Sancho
 dotnet --list-sdks
 ffmpeg -version
-dotnet run --project Sancho.Console -- --agent dummy --model tiny
+dotnet run --project Sancho.Console -- --model tiny
 ```
 
-Use an ordinary interactive desktop terminal. When multiple inputs are available, Sancho offers a microphone picker, including connected headset microphones. Select your intended microphone and check the displayed device name. Disconnected analog ports and system-output monitors are excluded. The first run restores dependencies and downloads the tiny English Whisper model and VAD model. Wait for that to finish before speaking. Tiny is a fast initial check; repeat with `--model small` if recognition accuracy is poor. Both models are English-only. Audio decoding and transcription run locally after the downloads.
+Before running, create `~/.sancho/agents.json` with one dummy-backed workspace so the diagnostic does not need an authenticated agent:
+
+```json
+{ "agents": [{ "name": "transcription-test", "directory": ".", "backend": "dummy" }] }
+```
+
+Use an ordinary interactive desktop terminal. Every agent now captures microphone and system audio. When multiple microphone inputs are available, Sancho offers a picker, including connected headset microphones. Select your intended microphone and check the displayed device name. Disconnected analog ports and system-output monitors are excluded. The first run restores dependencies and downloads the tiny English Whisper model and VAD model. Wait for that to finish before speaking. Tiny is a fast initial check; repeat with `--model small` if recognition accuracy is poor. Both models are English-only. Audio decoding and transcription run locally after the downloads.
 
 If you already cloned the repository:
 
@@ -24,7 +30,7 @@ If you already cloned the repository:
 git fetch origin
 git switch master
 git pull --ff-only
-dotnet run --project Sancho.Console -- --agent dummy --model tiny
+dotnet run --project Sancho.Console -- --model tiny
 ```
 
 Use the source checkout for the latest changes; the normal release installer downloads the released version, which may lag behind master.
@@ -36,19 +42,7 @@ Use the source checkout for the latest changes; the normal release installer dow
 3. Say two or three different sentences, pausing between them. Each should appear once as an input and once as the dummy reply, in order. There should be no invented replies during silence.
 4. Press Ctrl+C. Sancho should exit cleanly and stop microphone capture.
 
-The important result is real speech appearing correctly. A dummy reply is only a check that the recognized text reaches the normal assistant display; it does not validate a real AI backend on Ubuntu. `--continue` is unavailable for the dummy assistant because it has no persistent sessions. The explicit `--agent dummy` overrides any saved backend selection without changing it.
-
-As a second check without the assistant display, run transcription-only notes mode:
-
-```bash
-dotnet run --project Sancho.Console -- --notes --model tiny
-```
-
-Recognized utterances are appended to `sancho-notes-YYYY-MM-DD.md` in the current directory.
-
-## Test meeting mode after microphone selection
-
-Run `sancho-transcription-test --meeting` on the configured laptop, or add `--meeting` to the source command above. Select your microphone, speak, and confirm your words are labeled `Me`. Play spoken audio through the desktop's default output (headphones recommended) and confirm those words are labeled `Others`. Stop with Ctrl+C and check capture stops. Linux meeting mode captures the default output's PulseAudio/PipeWire monitor; it does not substitute a microphone if no output monitor exists. Restart after changing the default output device.
+The important result is real speech appearing correctly. A dummy reply is only a check that the recognized text reaches the normal assistant display; it does not validate a real AI backend on Ubuntu. `--continue` is unavailable for the dummy assistant because it has no persistent sessions. The explicit roster entry selects the dummy backend without requiring a login or changing the configured agent CLI.
 
 ## If it fails
 

@@ -4,7 +4,6 @@ using System.Collections.Concurrent;
 using Microsoft.Extensions.Logging;
 using Sancho.Console.Agents;
 using Sancho.Console.Audio;
-using Sancho.Console.Cli;
 using Sancho.Console.Config;
 using Sancho.Console.Input;
 using Sancho.Console.LocalCommands;
@@ -47,7 +46,6 @@ public sealed class Orchestrator
     private readonly WorkspaceRoster _roster;
     private readonly AudioSourceFactory _audioSourceFactory;
     private readonly LocalTranscriptionService _transcriptionService;
-    private readonly CliArgs _cliArgs;
     private readonly Display _display;
     private readonly AudioLevelMonitor _micMonitor;
     private readonly ILogger<Orchestrator> _logger;
@@ -97,7 +95,6 @@ public sealed class Orchestrator
     internal Orchestrator(
         AudioSourceFactory audioSourceFactory,
         LocalTranscriptionService transcriptionService,
-        CliArgs cliArgs,
         IReadOnlyList<AgentWorkspace> workspaces,
         Display display,
         AudioLevelMonitor micMonitor,
@@ -115,7 +112,6 @@ public sealed class Orchestrator
     {
         _audioSourceFactory = audioSourceFactory;
         _transcriptionService = transcriptionService;
-        _cliArgs = cliArgs;
         _roster = new WorkspaceRoster(workspaces);
         _display = display;
         _micMonitor = micMonitor;
@@ -135,8 +131,8 @@ public sealed class Orchestrator
             workspace.TurnEnded += () => OnWorkspaceTurnEnded(workspace.Id);
     }
 
-    /// <summary>True when <c>--meeting</c> was passed: mic + system output.</summary>
-    private bool MeetingMode => _cliArgs.Meeting || _roster.All.Any(workspace => workspace.SubscribesToOthers);
+    /// <summary>True for the default mic + system output capture.</summary>
+    private bool MeetingMode => true;
 
     /// <summary>The selected workspace, or the first entry if the id is unknown.</summary>
     internal AgentWorkspace SelectedWorkspace
@@ -293,14 +289,11 @@ public sealed class Orchestrator
         var active = _roster.All.Where(workspace => !workspace.IsFailed).ToArray();
         foreach (var workspace in active)
             workspace.SetInputAvailable(_keyboard.IsAvailable);
-        _display.Start(WorkspaceHelp.Compose(_cliArgs, _keyboard.IsAvailable));
+        _display.Start(WorkspaceHelp.Compose(_keyboard.IsAvailable));
 
         foreach (var workspace in active)
         {
-            if (workspace.NotesMode)
-                workspace.OpenNotes();
-            else
-                workspace.AppendLine("🎤 Live transcription + assistant started.");
+            workspace.AppendLine("🎤 Live transcription + assistant started.");
 
             if (workspace.SubscribesToOthers)
                 workspace.AppendLine("🎤 Me + 🔊 Others — meeting mode, lines labeled Me/Others.");
@@ -592,10 +585,8 @@ public sealed class Orchestrator
             _installedBackends,
             _defaultBackend,
             _launchDirectory,
-            _roster.All.Select(workspace => workspace.Directory),
             _pickerDirectoryExists,
-            _pickerGetDirectories,
-            notesMode: _cliArgs.Notes);
+            _pickerGetDirectories);
         _display.SetCreationDialog(_agentCreationDialog);
     }
 
@@ -716,24 +707,15 @@ public sealed class Orchestrator
         var rosterAdded = false;
         try
         {
-            if (choice is AgentCreationChoice.NotesChoice
-                && _roster.All.Any(workspace => AgentCreationDialog.DirectoriesEqual(workspace.Directory, choice.Directory)))
-                throw new InvalidOperationException("Choose a directory that is not already assigned to an agent.");
-
-            var backend = choice switch
-            {
-                AgentCreationChoice.BackendChoice selected => selected.Backend,
-                AgentCreationChoice.NotesChoice => null,
-                _ => throw new UnreachableException($"Unknown agent creation choice: {choice.GetType().Name}.")
-            };
+            var backend = choice is AgentCreationChoice.BackendChoice selected
+                ? selected.Backend
+                : throw new UnreachableException($"Unknown agent creation choice: {choice.GetType().Name}.");
             var (created, entry) = _createConfiguredWorkspace is { } createConfiguredWorkspace
                 ? createConfiguredWorkspace(_roster.All.Count + 1, choice)
                 : _createWorkspace!(_roster.All.Count + 1, backend, choice.Directory);
             workspace = created;
             if (!_display.CanAddAgent(workspace.Id) || !_roster.CanAdd(workspace))
                 throw new InvalidOperationException($"Agent '{workspace.Id}' is already registered.");
-            if (workspace.NotesMode)
-                workspace.PrepareNotes();
             persistenceAttempted = true;
             _persistRoster(previousEntries.Append(entry).ToArray());
 
@@ -747,10 +729,7 @@ public sealed class Orchestrator
             unregisterStreams = RegisterWorkspaceStreams(
                 workspace, MeetingMode, null, _streamMetrics, _micFanOut, _othersFanOut);
             _workspaceStreamUnregister[workspace.Id] = unregisterStreams;
-            if (workspace.NotesMode)
-                workspace.AnnounceNotesOpened();
-            else
-                workspace.AppendLine("🎤 Live transcription + assistant started.");
+            workspace.AppendLine("🎤 Live transcription + assistant started.");
             if (workspace.SubscribesToOthers)
                 workspace.AppendLine("🎤 Me + 🔊 Others — meeting mode, lines labeled Me/Others.");
             workspace.SetStatus(_transcriptionConnected

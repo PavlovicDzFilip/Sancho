@@ -72,8 +72,8 @@ public class AgentRosterTests
         var path = Path.Combine(temp.Path, "agents.json");
         var entries = new[]
         {
-            new AgentRosterEntry("one", temp.Path, "codex", false, true, "base", "thread-1"),
-            new AgentRosterEntry("two", Path.Combine(temp.Path, "notes"), null, true, false, null, null),
+            new AgentRosterEntry("one", temp.Path, "codex", "base", "thread-1"),
+            new AgentRosterEntry("two", Path.Combine(temp.Path, "aux"), null, null, null),
         };
 
         AgentRoster.Save(entries, path);
@@ -88,7 +88,7 @@ public class AgentRosterTests
         using var temp = new TempDir();
         var entries = new[]
         {
-            new AgentRosterEntry("one", temp.Path, "codex", false, false, null, null),
+            new AgentRosterEntry("one", temp.Path, "codex", null, null),
         };
 
         var exception = Record.Exception(() => AgentRoster.Save(entries, temp.Path));
@@ -119,9 +119,9 @@ public class AgentRosterTests
         Assert.Equal("project", entry.Name);
         Assert.Equal(Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(temp.Path, "project"))),
             entry.Directory);
-        Assert.False(entry.Notes);
+        
         Assert.Null(entry.Backend);
-        Assert.False(entry.Others);
+        
         Assert.Null(entry.Model);
         Assert.Empty(result.Warnings);
     }
@@ -220,17 +220,6 @@ public class AgentRosterTests
         Assert.Equal("session-1", entry.Thread);
     }
 
-    [Fact]
-    public void ThreadOnNotesEntryIsAnError()
-    {
-        using var temp = new TempDir();
-        var path = temp.WriteEntries(
-            Entry("one", name: "api", mode: "notes", thread: "session-1"));
-
-        var error = Assert.Throws<RosterException>(() => AgentRoster.Load(temp.Path, path));
-        Assert.Contains("thread", error.Message);
-        Assert.Contains("api", error.Message);
-    }
 
     [Theory]
     [InlineData("backend", "not-a-backend")]
@@ -274,28 +263,15 @@ public class AgentRosterTests
         Assert.Contains("line", error.Message);
     }
 
-    [Fact]
-    public void NotesWithBackendWarnsOnceAndIgnoresIt()
-    {
-        using var temp = new TempDir();
-        var path = temp.WriteEntries(Entry("notes", name: "notes", mode: "notes", backend: "claude"));
-
-        var result = AgentRoster.Load(temp.Path, path)!;
-
-        var warning = Assert.Single(result.Warnings);
-        Assert.Contains("notes", warning);
-        Assert.Contains("claude", warning);
-        Assert.True(result.Entries[0].Notes);
-    }
 
     [Fact]
     public void ModelMismatchWarnsOncePerDifferingEntry()
     {
         var entries = new[]
         {
-            new AgentRosterEntry("one", "/one", "dummy", false, false, "small", null),
-            new AgentRosterEntry("two", "/two", "dummy", false, false, "medium", null),
-            new AgentRosterEntry("three", "/three", "dummy", false, false, null, null),
+            new AgentRosterEntry("one", "/one", "dummy", "small", null),
+            new AgentRosterEntry("two", "/two", "dummy", "medium", null),
+            new AgentRosterEntry("three", "/three", "dummy", null, null),
         };
 
         var warnings = AgentRoster.ModelWarnings(entries, "small");
@@ -327,7 +303,7 @@ public class AgentRosterTests
 
         var entry = Assert.Single(AgentRoster.Load(temp.Path, path)!.Entries);
 
-        Assert.True(entry.Others);
+        
         Assert.Equal("base", entry.Model);
         Assert.Equal("s1", entry.Thread);
     }

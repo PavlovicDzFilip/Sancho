@@ -28,7 +28,8 @@ internal static class OrchestratorTestSeams
         AudioLevelMonitor micMonitor,
         ILocalCommandRunner? commandRunner = null,
         ILogger<Orchestrator>? logger = null,
-        ILoggerFactory? loggerFactory = null)
+        ILoggerFactory? loggerFactory = null,
+        bool subscribesToOthers = false)
     {
         var resolvedLogger = logger ?? NullLogger<Orchestrator>.Instance;
         var factory = loggerFactory ?? new DelegatingLoggerFactory(resolvedLogger);
@@ -36,16 +37,16 @@ internal static class OrchestratorTestSeams
             audioSourceFactory,
             transcriptionService,
             cliArgs,
-            [CreateWorkspace(cliArgs, agentService, display, micMonitor, commandRunner, factory)],
+            [CreateWorkspace(cliArgs, agentService, display, micMonitor, commandRunner, factory,
+                subscribesToOthers: subscribesToOthers)],
             display,
             micMonitor,
             resolvedLogger);
     }
 
     /// <summary>
-    /// Builds one workspace for the seam. The CLI's --notes flag, not a null
-    /// backend, decides notes mode: several display tests use a null agent to
-    /// avoid a backend while still writing transcription output.
+    /// Builds one workspace for the seam. Several display tests use a null
+    /// agent to avoid starting a backend.
     /// </summary>
     internal static AgentWorkspace CreateWorkspace(
         CliArgs cliArgs,
@@ -58,14 +59,14 @@ internal static class OrchestratorTestSeams
         string? id = null,
         int number = 1,
         string? displayName = null,
-        string? thread = null)
+        string? thread = null,
+        bool subscribesToOthers = false)
     {
         var workspace = new AgentWorkspace(
             new AgentDescriptor(id ?? display.SelectedAgentId, number, displayName ?? id ?? display.SelectedAgentId),
             agentService,
             directory ?? ResolveDirectory(cliArgs),
-            notesMode: cliArgs.Notes,
-            subscribesToOthers: cliArgs.Meeting,
+            subscribesToOthers,
             thread,
             new StreamMute(),
             new StreamMute(),
@@ -105,9 +106,6 @@ internal static class OrchestratorTestSeams
         // as the old ResolveWorkingDirectory-based lane did.
         => Path.TrimEndingDirectorySeparator(
             Path.GetFullPath(cliArgs.DirectoryPath ?? Directory.GetCurrentDirectory()));
-
-    internal static void SetNotes(Orchestrator orchestrator, StreamWriter writer)
-        => orchestrator.Workspace.Notes.Attach(writer);
 
     /// <summary>The selected pane's history as one string, for assertions.</summary>
     internal static string History(Display display)

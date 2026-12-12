@@ -20,8 +20,7 @@ internal enum AgentCreationDirectoryRowKind
 internal sealed record AgentCreationDirectoryRow(
     AgentCreationDirectoryRowKind Kind,
     string Label,
-    string? Path,
-    bool Available);
+    string? Path);
 
 internal abstract record AgentCreationChoice(string Directory)
 {
@@ -29,56 +28,50 @@ internal abstract record AgentCreationChoice(string Directory)
         string Backend,
         string Directory,
         string PermissionMode,
-        IReadOnlyList<string> AdditionalArguments) : AgentCreationChoice(Directory)
+        IReadOnlyList<string> AdditionalArguments,
+        bool MeetingMode = false) : AgentCreationChoice(Directory)
     {
         internal BackendChoice(string backend, string directory)
             : this(backend, directory, "default", Array.Empty<string>()) { }
     }
-    internal sealed record NotesChoice(string Directory) : AgentCreationChoice(Directory);
 }
 
 /// <summary>State and navigation rules for the modal New Agent picker.</summary>
 internal sealed class AgentCreationDialog
 {
     private readonly string[] _backends;
-    private readonly bool _notesMode;
+    private readonly bool _meetingModeAvailable;
     private readonly List<string> _additionalArguments = [];
     private readonly StringBuilder _rawArgumentBuffer = new();
-    private readonly HashSet<string> _occupiedDirectories;
     private readonly Func<string, bool> _directoryExists;
     private readonly Func<string, string[]> _getDirectories;
-    private readonly StringComparer _pathComparer;
     private int _selectedIndex;
     private int _selectedPermissionIndex;
+    private bool _meetingMode;
 
     internal AgentCreationDialog(
         IReadOnlyList<string> backends,
         string? defaultBackend,
         string launchDirectory,
-        IEnumerable<string> occupiedDirectories,
         Func<string, bool>? directoryExists = null,
         Func<string, string[]>? getDirectories = null,
-        bool notesMode = false)
+        bool meetingModeAvailable = false,
+        bool meetingModeDefault = false)
     {
         _backends = backends.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        _notesMode = notesMode;
+        _meetingModeAvailable = meetingModeAvailable;
+        _meetingMode = _meetingModeAvailable && meetingModeDefault;
         _directoryExists = directoryExists ?? Directory.Exists;
         _getDirectories = getDirectories ?? Directory.GetDirectories;
-        _pathComparer = OperatingSystem.IsWindows()
-            ? StringComparer.OrdinalIgnoreCase
-            : StringComparer.Ordinal;
-        _occupiedDirectories = occupiedDirectories
-            .Select(NormalizeDirectory)
-            .ToHashSet(_pathComparer);
         CurrentDirectory = NormalizeDirectory(launchDirectory);
-        Stage = notesMode ? AgentCreationStage.Directory : AgentCreationStage.Backend;
+        Stage = AgentCreationStage.Backend;
         _selectedIndex = Array.FindIndex(
             _backends,
             backend => string.Equals(backend, defaultBackend, StringComparison.OrdinalIgnoreCase));
         if (_selectedIndex < 0)
             _selectedIndex = 0;
         RefreshDirectoryRows();
-        if (!_notesMode && _backends.Length == 0)
+        if (_backends.Length == 0)
             Error = "No supported agent CLIs were found on PATH.";
     }
 
@@ -86,7 +79,6 @@ internal sealed class AgentCreationDialog
     internal int SelectedIndex => _selectedIndex;
     internal string CurrentDirectory { get; private set; }
     internal string? Error { get; private set; }
-    internal bool NotesMode => _notesMode;
     internal AgentCreationChoice? Choice { get; private set; }
     internal bool IsCancelled { get; private set; }
     internal IReadOnlyList<string> Backends => _backends;
@@ -133,14 +125,19 @@ internal sealed class AgentCreationDialog
         {
             if (_rawArgumentBuffer.Length > 0)
             {
-                var argument = _rawArgumentBuffer.ToString();
-                if (string.IsNullOrWhiteSpace(argument))
+                if (!TryTokenizeOptions(_rawArgumentBuffer.ToString(), out var arguments, out var error))
                 {
-                    Error = "An additional argument cannot be empty.";
+                    Error = error;
                     return;
                 }
 
-                _additionalArguments.Add(argument);
+                if (arguments.Length == 0)
+                {
+                    Error = "Enter one or more backend options.";
+                    return;
+                }
+
+                _additionalArguments.AddRange(arguments);
                 _rawArgumentBuffer.Clear();
                 Error = null;
                 return;
@@ -160,12 +157,6 @@ internal sealed class AgentCreationDialog
         switch (row.Kind)
         {
             case AgentCreationDirectoryRowKind.Child:
-                if (!row.Available)
-                {
-                    Error = "This directory is already assigned to an agent.";
-                    return;
-                }
-
                 if (!_directoryExists(row.Path!))
                 {
                     Error = "This directory no longer exists.";
@@ -173,20 +164,12 @@ internal sealed class AgentCreationDialog
                     return;
                 }
 
-                Choice = _notesMode
-                    ? new AgentCreationChoice.NotesChoice(row.Path!)
-                    : CreateBackendChoice(row.Path!);
+                Choice = CreateBackendChoice(row.Path!);
                 return;
             case AgentCreationDirectoryRowKind.Parent:
                 Navigate(row.Path!);
                 return;
             case AgentCreationDirectoryRowKind.UseCurrent:
-                if (!row.Available)
-                {
-                    Error = "This directory is already assigned to an agent.";
-                    return;
-                }
-
                 if (!_directoryExists(CurrentDirectory))
                 {
                     Error = "This directory no longer exists.";
@@ -194,9 +177,7 @@ internal sealed class AgentCreationDialog
                     return;
                 }
 
-                Choice = _notesMode
-                    ? new AgentCreationChoice.NotesChoice(CurrentDirectory)
-                    : CreateBackendChoice(CurrentDirectory);
+                Choice = CreateBackendChoice(CurrentDirectory);
                 return;
             default:
                 throw new InvalidOperationException($"Unknown directory row: {row.Kind}.");
@@ -211,7 +192,7 @@ internal sealed class AgentCreationDialog
         var parent = Directory.GetParent(CurrentDirectory)?.FullName;
         if (parent is not null)
             Navigate(parent);
-        else if (!_notesMode)
+        else
         {
             Stage = AgentCreationStage.Permission;
             _selectedIndex = _selectedPermissionIndex;
@@ -237,8 +218,8 @@ internal sealed class AgentCreationDialog
     internal void PrepareRetry(string error)
     {
         Choice = null;
-        Stage = _notesMode ? AgentCreationStage.Directory : AgentCreationStage.Backend;
-        _selectedIndex = _notesMode ? 0 : _backendIndex;
+        Stage = AgentCreationStage.Backend;
+        _selectedIndex = _backendIndex;
         Error = error;
     }
 
@@ -246,13 +227,17 @@ internal sealed class AgentCreationDialog
         => _selectedBackendIndex >= 0 ? _backends[_selectedBackendIndex] : "";
 
     internal IReadOnlyList<AgentPermissionChoice> PermissionChoices
-        => _notesMode ? Array.Empty<AgentPermissionChoice>() : AgentPermissionModes.ForBackend(SelectedBackend);
+        => AgentPermissionModes.ForBackend(SelectedBackend);
 
     internal int SelectedPermissionIndex => _selectedPermissionIndex;
     internal string PermissionMode => PermissionChoices[SelectedPermissionChoiceIndex].Value;
     internal string PermissionLabel => PermissionChoices[SelectedPermissionChoiceIndex].Label;
     internal IReadOnlyList<string> AdditionalArguments => _additionalArguments;
     internal string RawArgumentBuffer => _rawArgumentBuffer.ToString();
+    internal bool MeetingModeAvailable => _meetingModeAvailable;
+    internal bool MeetingMode => _meetingMode;
+    internal string MeetingModeUnavailableHint
+        => "System audio capture is unavailable on this platform.";
 
     internal int BackendIndex => _backendIndex;
 
@@ -265,24 +250,18 @@ internal sealed class AgentCreationDialog
             _rawArgumentBuffer.Append(character);
     }
 
+    internal void ToggleMeetingMode()
+    {
+        if (Stage == AgentCreationStage.Directory && _meetingModeAvailable)
+            _meetingMode = !_meetingMode;
+    }
+
     internal void RemoveRawArgumentCharacter()
     {
         if (Stage == AgentCreationStage.Permission && _rawArgumentBuffer.Length > 0)
             _rawArgumentBuffer.Length--;
         else if (Stage == AgentCreationStage.Permission && _additionalArguments.Count > 0)
             _additionalArguments.RemoveAt(_additionalArguments.Count - 1);
-    }
-
-    internal bool IsDirectoryAvailable(string directory)
-    {
-        try
-        {
-            return !_notesMode || !_occupiedDirectories.Contains(NormalizeDirectory(directory));
-        }
-        catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException)
-        {
-            return false;
-        }
     }
 
     internal static bool DirectoriesEqual(string first, string second)
@@ -300,7 +279,74 @@ internal sealed class AgentCreationDialog
     private int _backendIndex;
 
     private AgentCreationChoice.BackendChoice CreateBackendChoice(string directory)
-        => new(_backends[_backendIndex], directory, PermissionMode, _additionalArguments.ToArray());
+        => new(_backends[_backendIndex], directory, PermissionMode, _additionalArguments.ToArray(), _meetingMode);
+
+    private static bool TryTokenizeOptions(string text, out string[] arguments, out string? error)
+    {
+        var parsed = new List<string>();
+        var argument = new StringBuilder();
+        var quote = '\0';
+        var started = false;
+        for (var index = 0; index < text.Length; index++)
+        {
+            var character = text[index];
+            if (quote != '\0')
+            {
+                if (character == quote)
+                {
+                    quote = '\0';
+                    continue;
+                }
+
+                if (character == '\\' && index + 1 < text.Length
+                    && (text[index + 1] == quote || text[index + 1] == '\\'))
+                    character = text[++index];
+
+                argument.Append(character);
+                continue;
+            }
+
+            if (character is '\'' or '"')
+            {
+                quote = character;
+                started = true;
+            }
+            else if (char.IsWhiteSpace(character))
+            {
+                if (started)
+                {
+                    parsed.Add(argument.ToString());
+                    argument.Clear();
+                    started = false;
+                }
+            }
+            else
+            {
+                argument.Append(character);
+                started = true;
+            }
+        }
+
+        if (quote != '\0')
+        {
+            arguments = [];
+            error = "Close the quote in the backend options.";
+            return false;
+        }
+
+        if (started)
+            parsed.Add(argument.ToString());
+        if (parsed.Any(string.IsNullOrWhiteSpace))
+        {
+            arguments = [];
+            error = "Backend options cannot contain an empty argument.";
+            return false;
+        }
+
+        arguments = parsed.ToArray();
+        error = null;
+        return true;
+    }
 
     private void Navigate(string directory)
     {
@@ -331,7 +377,7 @@ internal sealed class AgentCreationDialog
             if (!_directoryExists(CurrentDirectory))
             {
                 DirectoryRows = [new AgentCreationDirectoryRow(
-                    AgentCreationDirectoryRowKind.UseCurrent, "Use this directory", CurrentDirectory, false)];
+                    AgentCreationDirectoryRowKind.UseCurrent, "Use this directory", CurrentDirectory)];
                 Error = $"Directory '{CurrentDirectory}' does not exist.";
                 return;
             }
@@ -341,8 +387,7 @@ internal sealed class AgentCreationDialog
                 new(
                     AgentCreationDirectoryRowKind.UseCurrent,
                     "Use this directory",
-                    CurrentDirectory,
-                    IsDirectoryAvailable(CurrentDirectory)),
+                    CurrentDirectory),
             };
 
             rows.AddRange(_getDirectories(CurrentDirectory)
@@ -350,8 +395,7 @@ internal sealed class AgentCreationDialog
                 .Select(path => new AgentCreationDirectoryRow(
                     AgentCreationDirectoryRowKind.Child,
                     Path.GetFileName(path),
-                    path,
-                    IsDirectoryAvailable(path))));
+                    path)));
             Error = null;
             DirectoryRows = rows;
         }
@@ -361,8 +405,7 @@ internal sealed class AgentCreationDialog
             DirectoryRows = [new AgentCreationDirectoryRow(
                 AgentCreationDirectoryRowKind.UseCurrent,
                 "Use this directory",
-                CurrentDirectory,
-                IsDirectoryAvailable(CurrentDirectory))];
+                CurrentDirectory)];
         }
     }
 

@@ -11,23 +11,21 @@ using Xunit;
 namespace Sancho.Tests;
 
 /// <summary>
-/// The run's capture-source wiring, proved without a capture device: every run
-/// gets a raw microphone source, and loopback is created only when subscribed.
-/// Per-agent mutes are applied after capture. The factory double overrides only
-/// the two public creation seams; the platform builders stay private.
+/// Microphone startup wiring, proved without a capture device. Loopback is
+/// created on demand by the per-workspace capture session.
 /// </summary>
 public class MeetingSourceWiringTests
 {
     [Fact]
-    public void MeetingModeCreatesPlainSourcesAndKeepsPerAgentMutesDownstream()
+    public void MeetingWorkspaceKeepsPerAgentMutesDownstream()
     {
         var factory = new RecordingAudioSourceFactory();
-        var orchestrator = Create(factory, ["--meeting"], new DummyAgentService());
+        var orchestrator = Create(factory, [], new DummyAgentService(), subscribesToOthers: true);
 
-        var (mic, others) = orchestrator.CreateAudioSources();
+        var mic = orchestrator.CreateAudioSource();
 
         Assert.Same(factory.MicSource, mic);
-        Assert.Same(factory.OthersSource, others);
+        Assert.Equal(0, factory.LoopbackCalls);
         // Each intent reaches only its own stream, in either order.
         orchestrator.HandleCommand(new InputCommand.ToggleMicMute());
         Assert.True(orchestrator.MicMute.IsMuted);
@@ -49,52 +47,64 @@ public class MeetingSourceWiringTests
     [Fact]
     public void NonMeetingRunsCreateNoLoopback()
     {
-        // A non-null agent makes the [] row a genuine default run; --notes is
-        // the notes run. Both must build only the microphone source.
+        // Both default and explicitly selected backend runs must build only the
+        // microphone source.
         foreach (var (args, agent) in new (string[], AgentService?)[]
                  {
                      ([], new DummyAgentService()),
-                     (["--notes"], null),
                  })
         {
             var factory = new RecordingAudioSourceFactory();
             var orchestrator = Create(factory, args, agent);
 
-            var (mic, others) = orchestrator.CreateAudioSources();
+            var mic = orchestrator.CreateAudioSource();
 
             Assert.Same(factory.MicSource, mic);
-            Assert.Null(others);
             Assert.Equal(0, factory.LoopbackCalls);
         }
     }
 
     [Fact]
-    public void MeetingNotesCreatesPlainLoopbackCapture()
-    {
-        var factory = new RecordingAudioSourceFactory();
-        var orchestrator = Create(factory, ["--meeting", "--notes"], agent: null);
-
-        var (mic, others) = orchestrator.CreateAudioSources();
-
-        Assert.Same(factory.MicSource, mic);
-        Assert.NotNull(others);
-        Assert.Equal(1, factory.LoopbackCalls);
-    }
-
-    [Fact]
-    public void LoopbackFailureDisposesTheMicSource()
+    public async Task LoopbackFailureLeavesTheMicRunningAndDisablesOthers()
     {
         var factory = new RecordingAudioSourceFactory(throwOnLoopback: true);
-        var orchestrator = Create(factory, ["--meeting"], new DummyAgentService());
+        var display = new Display(new StringWriter(), () => (80, 24), OutputMode.Plain, () => false);
+        var cliArgs = CliArgs.Parse([]);
+        var logger = NullLogger<Orchestrator>.Instance;
+        var loggerFactory = new DelegatingLoggerFactory(logger);
+        var workspace = OrchestratorTestSeams.CreateWorkspace(
+            cliArgs, new DummyAgentService(), display, new AudioLevelMonitor(), null,
+            loggerFactory, subscribesToOthers: true);
+        var orchestrator = OrchestratorTestSeams.CreateWithWorkspaces(
+            factory, null!, cliArgs, [workspace], display, new AudioLevelMonitor(), logger,
+            keyboard: new KeyboardInput(available: false));
+        using var lifetime = new CancellationTokenSource();
+        var run = orchestrator.RunAsync(lifetime.Token);
 
-        Assert.Throws<InvalidOperationException>(() => orchestrator.CreateAudioSources());
+        await factory.MicSource!.CaptureStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
-        Assert.NotNull(factory.MicSource);
-        Assert.True(factory.MicSource.Disposed);
+        Assert.False(factory.MicSource.Disposed);
+        Assert.False(workspace.SubscribesToOthers);
+        Assert.Contains(display.History.Snapshot(), line =>
+            line.Text.Contains("System audio capture unavailable", StringComparison.Ordinal));
+        Assert.Equal(1, factory.LoopbackCalls);
+
+        await lifetime.CancelAsync();
+        try
+        {
+            await run;
+        }
+        catch (NullReferenceException)
+        {
+            // This wiring test does not construct the heavyweight transcription service.
+        }
     }
 
     private static Orchestrator Create(
-        AudioSourceFactory factory, string[] args, AgentService? agent)
+        AudioSourceFactory factory,
+        string[] args,
+        AgentService? agent,
+        bool subscribesToOthers = false)
         => OrchestratorTestSeams.Create(
             audioSourceFactory: factory,
             transcriptionService: null!,
@@ -103,7 +113,8 @@ public class MeetingSourceWiringTests
             // Keep mute toggle history writes off the shared console.
             display: new Display(new StringWriter(), () => (80, 24), OutputMode.Plain, () => false),
             micMonitor: new AudioLevelMonitor(),
-            logger: NullLogger<Orchestrator>.Instance);
+            logger: NullLogger<Orchestrator>.Instance,
+            subscribesToOthers: subscribesToOthers);
 
     /// <summary>Records the mute handed to each creation seam; never opens a device.</summary>
     private sealed class RecordingAudioSourceFactory(bool throwOnLoopback = false)
@@ -121,10 +132,9 @@ public class MeetingSourceWiringTests
 
         public override IAudioSource CreateLoopback()
         {
-            if (throwOnLoopback)
-                throw new InvalidOperationException("no loopback");
-
             LoopbackCalls++;
+            if (throwOnLoopback)
+                throw new InvalidOperationException("loopback unavailable");
             OthersSource = new RecordingSource();
             return OthersSource;
         }
@@ -134,8 +144,19 @@ public class MeetingSourceWiringTests
     {
         public bool Disposed { get; private set; }
 
-        public Task CaptureAsync(ChannelWriter<byte[]> writer, CancellationToken cancellationToken = default)
-            => Task.CompletedTask;
+        public TaskCompletionSource CaptureStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task CaptureAsync(ChannelWriter<byte[]> writer, CancellationToken cancellationToken = default)
+        {
+            CaptureStarted.TrySetResult();
+            try
+            {
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+            }
+        }
 
         public void Dispose() => Disposed = true;
     }

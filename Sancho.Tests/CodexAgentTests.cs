@@ -102,7 +102,7 @@ public class CodexAgentTests
         steps.AddRange(lines.Select(value => (object)new { kind = "stdout", value }));
         await File.WriteAllLinesAsync(script, steps.Select(step => JsonSerializer.Serialize(step)), TestContext.Current.CancellationToken);
         var options = new AgentLaunchOptions { Executable = "dotnet", WorkingDirectory = dir, Instructions = "keep \"quotes\"\nnext line", PrefixArguments = new[] { Path.Combine(AppContext.BaseDirectory, "process-test-host", "Sancho.ProcessTestHost.dll"), "script", script } };
-        options = options with { AgentArguments = agentArguments ?? [] };
+        options = options with { AdditionalAgentArguments = agentArguments ?? [] };
         var service = new CodexAgentService(resumed, NullLogger<CodexAgentService>.Instance, options);
         using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var events = new List<AgentEvent>();

@@ -5,14 +5,14 @@ namespace Sancho.Tests;
 
 /// <summary>
 /// The startup decision Program applies per entry: missing directory and
-/// unavailable known backend become errored rows, notes needs no backend, and
+/// unavailable known backend become errored rows, and
 /// the no-roster path keeps VerifyAvailable's exit-2 contract.
 /// </summary>
 public class AgentStartPlannerTests
 {
     private static AgentRosterEntry Entry(
-        string? backend = null, bool notes = false, string? directory = null)
-        => new("api", directory ?? Directory.GetCurrentDirectory(), backend, notes, false, null, null);
+        string? backend = null, string? directory = null)
+        => new("api", directory ?? Directory.GetCurrentDirectory(), backend, false, null, null);
 
     [Fact]
     public void MissingDirectoryBecomesAnErroredRow()
@@ -48,15 +48,6 @@ public class AgentStartPlannerTests
         Assert.Equal("claude", Assert.IsType<AgentStartPlan.Started>(plan).Backend);
     }
 
-    [Fact]
-    public void NotesEntryStartsWithoutCheckingAvailability()
-    {
-        var plan = AgentStartPlanner.Plan(
-            Entry(backend: "claude", notes: true),
-            globalBackend: null, rosterRun: true, directoryExists: true, _ => false);
-
-        Assert.IsType<AgentStartPlan.Notes>(plan);
-    }
 
     [Fact]
     public void MissingGlobalBackendIsReported()
@@ -80,5 +71,5 @@ public class AgentStartPlannerTests
 
     [Fact]
     public void PlanCasesAreExactlyTheHandledSet()
-        => ClosedUnionAssertions.AssertCases<AgentStartPlan>("Notes", "NotStarted", "Started");
+        => ClosedUnionAssertions.AssertCases<AgentStartPlan>("NotStarted", "Started");
 }

@@ -11,7 +11,7 @@ namespace Sancho.Console.Audio;
 /// ffmpeg on PATH — the installer scripts install it. The channel writer is
 /// completed when capture ends so downstream consumers can finalize.
 /// </summary>
-public sealed class FfmpegAudioSource : IAudioSource, IDisposable
+public sealed class FfmpegAudioSource : IAudioSource, ICaptureReadiness, IDisposable
 {
     private const int SampleRate = 24000;
     private const int ChunkBytes = 4800; // 100 ms at 24 kHz, 16-bit mono
@@ -22,22 +22,28 @@ public sealed class FfmpegAudioSource : IAudioSource, IDisposable
     private readonly string[]? _fallbackInputArgs;
     private readonly ILogger<FfmpegAudioSource> _logger;
     private readonly IAudioStatusSink _status;
+    private readonly bool _confirmCaptureReadiness;
 
     private Process? _process;
     private Task? _stderrTask;
+    private readonly TaskCompletionSource _captureReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public Task CaptureReady => _captureReady.Task;
 
     public FfmpegAudioSource(
         string deviceDescription,
         string[] inputArgs,
         string[]? fallbackInputArgs,
         ILogger<FfmpegAudioSource> logger,
-        IAudioStatusSink status)
+        IAudioStatusSink status,
+        bool confirmCaptureReadiness = false)
     {
         _deviceDescription = deviceDescription;
         _inputArgs = inputArgs;
         _fallbackInputArgs = fallbackInputArgs;
         _logger = logger;
         _status = status;
+        _confirmCaptureReadiness = confirmCaptureReadiness;
     }
 
     /// <summary>
@@ -100,15 +106,24 @@ public sealed class FfmpegAudioSource : IAudioSource, IDisposable
             }
 
             if (!captured)
+            {
+                if (_confirmCaptureReadiness)
+                    _captureReady.TrySetException(new InvalidOperationException(
+                        "ffmpeg could not start system audio capture. Check that ffmpeg is installed and the selected audio source is available."));
                 _logger.LogError(
                     "ffmpeg capture failed. Check that ffmpeg is installed and the selected audio source is available.");
+            }
         }
         catch (OperationCanceledException)
         {
+            if (_confirmCaptureReadiness)
+                _captureReady.TrySetCanceled(ct);
             _logger.LogDebug("Audio capture cancelled");
         }
         catch (Exception ex)
         {
+            if (_confirmCaptureReadiness)
+                _captureReady.TrySetException(ex);
             _logger.LogError(ex, "Audio capture failed: {Message}", ex.Message);
         }
         finally
@@ -189,6 +204,9 @@ public sealed class FfmpegAudioSource : IAudioSource, IDisposable
 
             if (read == 0)
                 break; // ffmpeg closed stdout
+
+            if (_confirmCaptureReadiness)
+                _captureReady.TrySetResult();
 
             var chunk = new byte[read];
             Buffer.BlockCopy(buffer, 0, chunk, 0, read);

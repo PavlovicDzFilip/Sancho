@@ -85,7 +85,7 @@ public class PlainOutputTests
     {
         using var writer = new StringWriter();
         var display = new Display(writer, () => (80, 24), OutputMode.Plain, () => false);
-        var orchestrator = Create(display, ["--meeting"]);
+        var orchestrator = Create(display, [], subscribesToOthers: true);
 
         orchestrator.HandleCommand(new InputCommand.ToggleOthersMute());
 
@@ -95,14 +95,18 @@ public class PlainOutputTests
         Assert.False(text.Contains('\e'), text);
     }
 
-    private static Orchestrator Create(Display display, string[] args) => OrchestratorTestSeams.Create(
+    private static Orchestrator Create(
+        Display display,
+        string[] args,
+        bool subscribesToOthers = false) => OrchestratorTestSeams.Create(
         audioSourceFactory: null!,
         transcriptionService: null!,
         cliArgs: CliArgs.Parse(args),
         agentService: null,
         display: display,
         micMonitor: new AudioLevelMonitor(),
-        logger: NullLogger<Orchestrator>.Instance);
+        logger: NullLogger<Orchestrator>.Instance,
+        subscribesToOthers: subscribesToOthers);
 
     [Fact]
     public void PendingAndLiveTextAreNeverPrinted()

@@ -15,9 +15,8 @@ namespace Sancho.Tests;
 /// process path needs a downloaded whisper model and a capture device, so the
 /// run-path cases drive the same workspace/orchestrator seams in-process; the
 /// backend-availability case runs before model download and stays a real
-/// process test. The key-press case proves the press sequence and that a
-/// failed workspace closes its notes writer; it does not drive RunAsync's
-/// awaited shutdown of real backend processes.
+/// process test. The key-press case proves the press sequence without driving
+/// RunAsync's awaited shutdown of real backend processes.
 /// </summary>
 public class MultiAgentProcessTests
 {
@@ -61,7 +60,7 @@ public class MultiAgentProcessTests
         // The same decision and state Program reaches for a known-but-
         // unavailable backend: the planner marks it, the workspace fails it.
         var plan = AgentStartPlanner.Plan(
-            new AgentRosterEntry("api", Directory.GetCurrentDirectory(), "hermes", false, false, null, null),
+            new AgentRosterEntry("api", Directory.GetCurrentDirectory(), "hermes", false, null, null),
             globalBackend: null, rosterRun: true, directoryExists: true, _ => false);
         workspace.Fail(Assert.IsType<AgentStartPlan.NotStarted>(plan).Failure);
 
@@ -176,53 +175,7 @@ public class MultiAgentProcessTests
         }
     }
 
-    [Fact]
-    public async Task SecondPressRequestsQuitAndFailClosesTheNotesWriter()
-    {
-        var root = Path.Combine(Path.GetTempPath(), "sancho-shutdown-" + Guid.NewGuid());
-        try
-        {
-            Directory.CreateDirectory(root);
-            var display = new Display(
-                [new AgentDescriptor("notes", 1, "notes"), new AgentDescriptor("api", 2, "api")],
-                new StringWriter(), () => (80, 24), OutputMode.Plain, () => false, showRoster: true);
-            var factory = new DelegatingLoggerFactory(NullLogger<Orchestrator>.Instance);
-            var notes = OrchestratorTestSeams.CreateWorkspace(
-                CliArgs.Parse(["--notes"]), null, display, new AudioLevelMonitor(), null, factory,
-                directory: root, id: "notes", number: 1, displayName: "notes");
-            var agent = new ReadySignalAgent();
-            var api = OrchestratorTestSeams.CreateWorkspace(
-                CliArgs.Parse([]), agent, display, new AudioLevelMonitor(), null, factory,
-                directory: root, id: "api", number: 2, displayName: "api");
-            var orchestrator = OrchestratorTestSeams.CreateWithWorkspaces(
-                null!, null!, CliArgs.Parse([]), [notes, api], display, new AudioLevelMonitor(),
-                NullLogger<Orchestrator>.Instance);
 
-            notes.OpenNotes();
-            Assert.True(notes.SubmitUtterance("hello", fromMic: true));
-
-            var clock = 0L;
-            orchestrator.Clock = () => clock;
-            Assert.False(orchestrator.HandleCancelKeyPress()); // arm
-            clock = 500;
-            Assert.False(orchestrator.HandleCancelKeyPress()); // quit request
-            Assert.True(orchestrator.HandleCancelKeyPress()); // escape hatch
-
-            // The failure path (also used by startup-unavailable entries)
-            // closes the notes writer: the file can be reopened exclusively.
-            notes.Fail("run stopped");
-            var notesFile = Assert.Single(Directory.GetFiles(root, "sancho-notes-*.md"));
-            using (new FileStream(notesFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
-            {
-            }
-
-            Assert.Contains("hello", await File.ReadAllTextAsync(notesFile, TestContext.Current.CancellationToken));
-        }
-        finally
-        {
-            if (Directory.Exists(root)) Directory.Delete(root, true);
-        }
-    }
 
     /// <summary>A Unix ffmpeg shim that satisfies the preflight check without capture.</summary>
     private static string CreateFfmpegShim(string root)

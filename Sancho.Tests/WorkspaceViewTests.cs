@@ -64,13 +64,15 @@ public class WorkspaceViewTests
     public void AgentCreationDialogRendersAsCenteredModalAndSwitchesToDirectoryStage()
     {
         var dialog = new AgentCreationDialog(
-            ["codex"], "codex", Directory.GetCurrentDirectory(), []);
+            ["codex"], "codex", Directory.GetCurrentDirectory());
         var backendRows = Render(State() with { CreationDialog = dialog });
         Assert.Equal(Height, backendRows.Count);
         Assert.Contains("New Agent", string.Join('\n', backendRows));
         Assert.Contains("codex", string.Join('\n', backendRows));
         Assert.Contains("↑/↓ move · Enter select · Esc cancel", string.Join('\n', backendRows));
 
+        dialog.Confirm();
+        Assert.Equal(AgentCreationStage.Permission, dialog.Stage);
         dialog.Confirm();
         var directoryRows = Render(State() with { CreationDialog = dialog });
         Assert.Contains("Directory", string.Join('\n', directoryRows));
@@ -112,7 +114,7 @@ public class WorkspaceViewTests
         Assert.Contains($"▸ folder-{selectedChild:D2}", frame);
         Assert.Contains("Right enter", frame);
         Assert.Contains("Esc cancel", frame);
-        Assert.True(frame.Split("folder-", StringSplitOptions.None).Length - 1 >= 14);
+        Assert.True(frame.Split("folder-", StringSplitOptions.None).Length - 1 >= 14, frame);
     }
 
     [Fact]
@@ -130,23 +132,22 @@ public class WorkspaceViewTests
     }
 
     [Fact]
-    public void DirectoryPickerReservesRowsForInlineErrorsAndFillsRemainingListSpace()
+    public void DirectoryPickerFillsRemainingListSpace()
     {
-        var dialog = DirectoryDialog(30, notesMode: true, occupyCurrent: true);
-        dialog.Confirm();
+        var dialog = DirectoryDialog(30);
 
         var rows = Render(State() with { CreationDialog = dialog });
         var frame = string.Join('\n', rows);
 
         Assert.Equal(Height, rows.Count);
-        Assert.Contains("already assigned", frame);
         Assert.Contains("▸ Use this directory", frame);
         Assert.Contains("folder-12", frame);
+        Assert.Contains("Meeting", frame);
         Assert.Contains("Left back", frame);
     }
 
     private static AgentCreationDialog DirectoryDialog(
-        int childCount, string? firstLabel = null, bool notesMode = false, bool occupyCurrent = false)
+        int childCount, string? firstLabel = null)
     {
         var directory = Directory.GetCurrentDirectory();
         var paths = Enumerable.Range(0, childCount)
@@ -155,8 +156,9 @@ public class WorkspaceViewTests
                 : $"folder-{index:D2}"))
             .ToArray();
         var dialog = new AgentCreationDialog(
-            ["codex"], "codex", directory, occupyCurrent ? [directory] : [],
-            getDirectories: _ => paths, notesMode: notesMode);
+            ["codex"], "codex", directory, getDirectories: _ => paths);
+        dialog.Confirm();
+        Assert.Equal(AgentCreationStage.Permission, dialog.Stage);
         dialog.Confirm();
         return dialog;
     }
@@ -387,7 +389,7 @@ public class WorkspaceViewTests
     {
         var args = new CliArgs(
             Agent: "claude", Model: "small", Command: null, CommandArgs: [],
-            ShowHelp: false, ShowVersion: false, Notes: true, Meeting: true)
+            ShowHelp: false, ShowVersion: false)
         {
             DirectoryPath = "./project",
             AgentArguments = ["--dangerously-skip-permissions"],
@@ -399,7 +401,6 @@ public class WorkspaceViewTests
         Assert.Equal(Height, rows.Count);
         Assert.DoesNotContain(rows, row => row.Contains("Terminal too small"));
         Assert.Contains(rows, row => row.Contains("Sancho"));
-        Assert.Contains(rows, row => row.Contains("--meeting"));
         Assert.True(WorkspaceView.FoldLines(help, Width / 4 - 2).Count + 2 <= Height);
     }
 

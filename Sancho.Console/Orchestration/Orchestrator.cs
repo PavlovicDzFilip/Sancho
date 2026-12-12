@@ -64,9 +64,11 @@ public sealed class Orchestrator
     private readonly ConcurrentDictionary<string, (CancellationTokenSource Lifetime, Task Task)> _agentRuns = [];
     private readonly ConcurrentDictionary<string, (CancellationTokenSource Lifetime, Task Task)> _laneRuns = [];
     private readonly Dictionary<string, Action> _workspaceStreamUnregister = [];
+    private readonly Dictionary<string, Action> _workspaceOthersUnregister = [];
     private readonly ConcurrentDictionary<(string ParentId, string ThreadId), byte> _dismissedCodexChildren = [];
     private readonly ConcurrentDictionary<(string ParentId, string ParentThreadId), byte> _closedCodexParents = [];
     private readonly object _codexChildGate = new();
+    private readonly SemaphoreSlim _loopbackLifecycleGate = new(1, 1);
     private StreamFanOut? _micFanOut;
     private StreamFanOut? _othersFanOut;
     private ChannelWriter<(string AgentId, bool FromMic, IAsyncEnumerable<byte[]> Audio)>? _streamWriter;
@@ -75,6 +77,7 @@ public sealed class Orchestrator
     private CancellationTokenSource? _activeCts;
     private CancellationTokenSource? _captureCts;
     private bool _transcriptionConnected;
+    private LoopbackCaptureSession? _loopbackSession;
     private AgentCreationDialog? _agentCreationDialog;
     private SessionRenameDialog? _sessionRenameDialog;
 
@@ -144,8 +147,6 @@ public sealed class Orchestrator
         }
     }
 
-    /// <summary>True when <c>--meeting</c> was passed: mic + system output.</summary>
-    private bool MeetingMode => _cliArgs.Meeting || _roster.All.Any(workspace => workspace.SubscribesToOthers);
 
     /// <summary>The selected workspace, or the first entry if the id is unknown.</summary>
     internal AgentWorkspace SelectedWorkspace
@@ -171,8 +172,7 @@ public sealed class Orchestrator
             throw new InvalidOperationException("Runtime workspace tests are not initialized.");
 
         _workspaceStreamUnregister[workspace.Id] = RegisterWorkspaceStreams(
-            workspace, hasLoopback: false, initialStreams: null,
-            _streamMetrics, _micFanOut, _othersFanOut);
+            workspace, initialStreams: null, _streamMetrics, _micFanOut);
         StartWorkspace(workspace, _activeCts.Token);
     }
 
@@ -233,28 +233,10 @@ public sealed class Orchestrator
     internal AgentWorkspace Workspace => SelectedWorkspace;
 
     /// <summary>
-    /// Creates this run's capture sources: always the microphone, plus the
-    /// system-output loopback with its own mute in meeting mode. A loopback
-    /// creation failure disposes the already-built mic so a missing loopback
-    /// never leaves a running microphone behind. The platform builders stay
-    /// private; this is the seam a device-free test drives.
+    /// Creates the microphone source. System output starts only when a
+    /// workspace opts into Others audio.
     /// </summary>
-    internal (IAudioSource Mic, IAudioSource? Others) CreateAudioSources()
-    {
-        var mic = _audioSourceFactory.CreateCapture();
-        if (!MeetingMode)
-            return (mic, null);
-
-        try
-        {
-            return (mic, _audioSourceFactory.CreateLoopbackCapture());
-        }
-        catch
-        {
-            (mic as IDisposable)?.Dispose();
-            throw;
-        }
-    }
+    internal IAudioSource CreateAudioSource() => _audioSourceFactory.CreateCapture();
 
     public async Task RunAsync(CancellationToken ct)
     {
@@ -262,11 +244,8 @@ public sealed class Orchestrator
         if (_roster.FirstHealthy is { } firstWorkspace)
             _display.SelectAgent(firstWorkspace.Id);
 
-        var (audioSource, loopback) = CreateAudioSources();
-        // Both sources are owned here, immediately after creation, so an
-        // exception during the remaining setup still releases both.
+        var audioSource = CreateAudioSource();
         using var audioSourceOwnership = audioSource as IDisposable;
-        using var loopbackOwnership = loopback as IDisposable;
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         _runCts = cts;
@@ -282,18 +261,6 @@ public sealed class Orchestrator
         // independently, but linked to it so shutdown cancels capture too.
         using var captureCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
 
-        Channel<byte[]>? loopbackChannel = null;
-        if (loopback is not null)
-        {
-            loopbackChannel = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(
-                BufferedAudioSeconds * 1000 / AudioChunkMilliseconds)
-            {
-                FullMode = BoundedChannelFullMode.DropOldest,
-                SingleWriter = true,
-                SingleReader = true,
-            });
-        }
-
         // The workspaces start after source creation so the interactive
         // microphone picker paints in the normal terminal, never inside the
         // alternate screen. Their help lists only the controls and flags this
@@ -306,13 +273,7 @@ public sealed class Orchestrator
 
         foreach (var workspace in active)
         {
-            if (workspace.NotesMode)
-                workspace.OpenNotes();
-            else
-                workspace.AppendLine("🎤 Live transcription + assistant started.");
-
-            if (workspace.SubscribesToOthers)
-                workspace.AppendLine("🎤 Me + 🔊 Others — meeting mode, lines labeled Me/Others.");
+            workspace.AppendLine("🎤 Live transcription + assistant started.");
 
             if (workspace.Agent is { ContinueSession: true })
                 workspace.PrintContinuedSession();
@@ -351,8 +312,44 @@ public sealed class Orchestrator
         _streamWriter = streamRegistrations.Writer;
         _streamReader = streamRegistrations.Reader;
         foreach (var workspace in active)
+        {
             _workspaceStreamUnregister[workspace.Id] = RegisterWorkspaceStreams(
-                workspace, loopback is not null, streams, streamMetrics, micFanOut, othersFanOut);
+                workspace, streams, streamMetrics, micFanOut);
+        }
+
+        await _loopbackLifecycleGate.WaitAsync(cts.Token).ConfigureAwait(false);
+        try
+        {
+            var requestedOthers = active.Where(workspace => workspace.SubscribesToOthers).ToArray();
+            if (requestedOthers.Length > 0)
+            {
+                try
+                {
+                    var session = await EnsureLoopbackSessionAsync(cts.Token).ConfigureAwait(false);
+                    foreach (var workspace in requestedOthers)
+                    {
+                        RegisterOthersStreamUnderGate(workspace, session, streamMetrics, othersFanOut);
+                        workspace.AppendLine("🎤 Me + 🔊 Others — meeting mode, lines labeled Me/Others.");
+                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    foreach (var workspace in requestedOthers)
+                    {
+                        if (_workspaceOthersUnregister.Remove(workspace.Id, out var unregister))
+                            unregister();
+                        workspace.SetOthersSubscription(false);
+                        workspace.AppendLine($"System audio capture unavailable: {ex.Message}", Display.HistoryColor.Warn);
+                    }
+
+                    await ReconcileLoopbackSessionUnderGateAsync().ConfigureAwait(false);
+                }
+            }
+        }
+        finally
+        {
+            _loopbackLifecycleGate.Release();
+        }
         foreach (var stream in streams)
             streamRegistrations.Writer.TryWrite(stream);
 
@@ -360,18 +357,7 @@ public sealed class Orchestrator
         // must not leave an already-running microphone.
         var captureTask = audioSource.CaptureAsync(
             new LevelTrackedWriter(channel.Writer, _micMonitor), captureCts.Token);
-        var loopbackTask = loopback is null
-            ? null
-            : loopback.CaptureAsync(
-                new MultiLevelTrackedWriter(
-                    loopbackChannel!.Writer,
-                    () => _roster.All.Select(workspace => workspace.OthersMonitor)),
-                captureCts.Token);
-
         var micFanOutTask = PumpFanOutAsync(channel.Reader, micFanOut, captureCts.Token);
-        var othersFanOutTask = loopbackChannel is null
-            ? null
-            : PumpFanOutAsync(loopbackChannel.Reader, othersFanOut, captureCts.Token);
 
         _activeCts = cts;
         _captureCts = captureCts;
@@ -431,8 +417,6 @@ public sealed class Orchestrator
                 workspace.LocalLane.Complete();
 
             var shutdownTasks = new List<Task> { captureTask, transcribeTask, micTask, micFanOutTask };
-            if (loopbackTask is not null) shutdownTasks.Add(loopbackTask);
-            if (othersFanOutTask is not null) shutdownTasks.Add(othersFanOutTask);
             shutdownTasks.AddRange(_agentRuns.Values.Select(run => run.Task));
             shutdownTasks.AddRange(_laneRuns.Values.Select(run => run.Task));
             await Task.WhenAll(shutdownTasks);
@@ -442,6 +426,22 @@ public sealed class Orchestrator
         }
         finally
         {
+            await _loopbackLifecycleGate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                foreach (var unregister in _workspaceOthersUnregister.Values)
+                    unregister();
+                _workspaceOthersUnregister.Clear();
+                if (_loopbackSession is { } session)
+                {
+                    _loopbackSession = null;
+                    await session.DisposeAsync().ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                _loopbackLifecycleGate.Release();
+            }
             System.Console.CancelKeyPress -= OnCancelKeyPress;
             foreach (var run in _agentRuns.Values.Concat(_laneRuns.Values))
                 run.Lifetime.Dispose();
@@ -552,7 +552,10 @@ public sealed class Orchestrator
                 _display.SetCreationDialog(dialog);
                 return true;
             case InputCommand.InsertCharacter insert:
-                dialog.InsertRawArgumentCharacter(insert.Character);
+                if (dialog.Stage == AgentCreationStage.Directory && insert.Character == ' ')
+                    dialog.ToggleMeetingMode();
+                else
+                    dialog.InsertRawArgumentCharacter(insert.Character);
                 _display.SetCreationDialog(dialog);
                 return true;
             case InputCommand.RemoveLastCharacter:
@@ -610,10 +613,10 @@ public sealed class Orchestrator
             _installedBackends,
             _defaultBackend,
             _launchDirectory,
-            _roster.All.Select(workspace => workspace.Directory),
             _pickerDirectoryExists,
             _pickerGetDirectories,
-            notesMode: _cliArgs.Notes);
+            meetingModeAvailable: true,
+            meetingModeDefault: false);
         _display.SetCreationDialog(_agentCreationDialog);
     }
 
@@ -732,16 +735,12 @@ public sealed class Orchestrator
         var persistenceAttempted = false;
         var paneAdded = false;
         var rosterAdded = false;
+        var loopbackGateHeld = false;
         try
         {
-            if (choice is AgentCreationChoice.NotesChoice
-                && _roster.All.Any(workspace => AgentCreationDialog.DirectoriesEqual(workspace.Directory, choice.Directory)))
-                throw new InvalidOperationException("Choose a directory that is not already assigned to an agent.");
-
             var backend = choice switch
             {
                 AgentCreationChoice.BackendChoice selected => selected.Backend,
-                AgentCreationChoice.NotesChoice => null,
                 _ => throw new UnreachableException($"Unknown agent creation choice: {choice.GetType().Name}.")
             };
             var (created, entry) = _createConfiguredWorkspace is { } createConfiguredWorkspace
@@ -750,8 +749,8 @@ public sealed class Orchestrator
             workspace = created;
             if (!_display.CanAddAgent(workspace.Id) || !_roster.CanAdd(workspace))
                 throw new InvalidOperationException($"Agent '{workspace.Id}' is already registered.");
-            if (workspace.NotesMode)
-                workspace.PrepareNotes();
+            _loopbackLifecycleGate.Wait();
+            loopbackGateHeld = true;
             persistenceAttempted = true;
             _persistRoster(previousEntries.Append(entry).ToArray());
 
@@ -764,12 +763,23 @@ public sealed class Orchestrator
             workspace.TurnCompleted += () => OnWorkspaceTurnCompleted(workspace.Id);
             workspace.SetInputAvailable(_keyboard.IsAvailable);
             unregisterStreams = RegisterWorkspaceStreams(
-                workspace, MeetingMode, null, _streamMetrics, _micFanOut, _othersFanOut);
+                workspace, null, _streamMetrics, _micFanOut);
             _workspaceStreamUnregister[workspace.Id] = unregisterStreams;
-            if (workspace.NotesMode)
-                workspace.AnnounceNotesOpened();
-            else
-                workspace.AppendLine("🎤 Live transcription + assistant started.");
+            if (workspace.SubscribesToOthers)
+            {
+                try
+                {
+                    var session = EnsureLoopbackSessionAsync(_activeCts.Token).GetAwaiter().GetResult();
+                    RegisterOthersStreamUnderGate(workspace, session, _streamMetrics, _othersFanOut);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    workspace.SetOthersSubscription(false);
+                    workspace.AppendLine($"System audio capture unavailable: {ex.Message}", Display.HistoryColor.Warn);
+                    ReconcileLoopbackSessionUnderGateAsync().GetAwaiter().GetResult();
+                }
+            }
+            workspace.AppendLine("🎤 Live transcription + assistant started.");
             if (workspace.SubscribesToOthers)
                 workspace.AppendLine("🎤 Me + 🔊 Others — meeting mode, lines labeled Me/Others.");
             workspace.SetStatus(_transcriptionConnected
@@ -787,6 +797,14 @@ public sealed class Orchestrator
         catch (Exception ex) when (
             ex is InvalidOperationException or IOException or UnauthorizedAccessException or ArgumentException)
         {
+            if (_workspaceOthersUnregister.Remove(workspace?.Id ?? "", out var unregisterOthers))
+            {
+                try { unregisterOthers(); }
+                catch (Exception cleanupError) when (cleanupError is InvalidOperationException or IOException or ObjectDisposedException)
+                {
+                    _logger.LogWarning(cleanupError, "Could not fully unregister failed agent Others stream.");
+                }
+            }
             try
             {
                 unregisterStreams?.Invoke();
@@ -816,6 +834,8 @@ public sealed class Orchestrator
                     _logger.LogWarning(cleanupError, "Could not fully dispose the failed agent workspace.");
                 }
             }
+            if (loopbackGateHeld)
+                ReconcileLoopbackSessionUnderGateAsync().GetAwaiter().GetResult();
             if (persistenceAttempted)
             {
                 try
@@ -832,6 +852,11 @@ public sealed class Orchestrator
             _rosterEntries.AddRange(previousEntries);
             _logger.LogError("Could not create agent workspace: {Message}", ex.Message);
             return $"Could not create agent: {ex.Message}";
+        }
+        finally
+        {
+            if (loopbackGateHeld)
+                _loopbackLifecycleGate.Release();
         }
     }
 
@@ -905,50 +930,67 @@ public sealed class Orchestrator
 
     private void RemoveWorkspace(AgentWorkspace workspace, string fallbackId)
     {
-        var id = workspace.Id;
-        if (workspace.Descriptor.ParentId is null
-            && _workspaceStreamUnregister.Remove(id, out var unregisterStreams))
-        {
-            unregisterStreams();
-        }
-
-        var hasAgentRun = _agentRuns.TryRemove(id, out var agentRun);
-        var hasLaneRun = _laneRuns.TryRemove(id, out var laneRun);
-        workspace.LocalLane.Stop();
-        workspace.LocalLane.Complete();
-        if (hasAgentRun)
-            agentRun.Lifetime.Cancel();
-        if (hasLaneRun)
-            laneRun.Lifetime.Cancel();
-
+        _loopbackLifecycleGate.Wait();
         try
         {
-            Task.WhenAll(new[]
-                {
-                    hasAgentRun ? agentRun.Task : null,
-                    hasLaneRun ? laneRun.Task : null,
-                }.OfType<Task>())
-                .GetAwaiter().GetResult();
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "An agent task failed while removing workspace {AgentId}.", id);
+            var id = workspace.Id;
+            if (_workspaceOthersUnregister.Remove(id, out var unregisterOthers))
+                unregisterOthers();
+            if (workspace.Descriptor.ParentId is null
+                && _workspaceStreamUnregister.Remove(id, out var unregisterStreams))
+            {
+                unregisterStreams();
+            }
+
+            var hasAgentRun = _agentRuns.TryRemove(id, out var agentRun);
+            var hasLaneRun = _laneRuns.TryRemove(id, out var laneRun);
+            workspace.LocalLane.Stop();
+            workspace.LocalLane.Complete();
+            if (hasAgentRun)
+                agentRun.Lifetime.Cancel();
+            if (hasLaneRun)
+                laneRun.Lifetime.Cancel();
+
+            try
+            {
+                Task.WhenAll(new[]
+                    {
+                        hasAgentRun ? agentRun.Task : null,
+                        hasLaneRun ? laneRun.Task : null,
+                    }.OfType<Task>())
+                    .GetAwaiter().GetResult();
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "An agent task failed while removing workspace {AgentId}.", id);
+            }
+            finally
+            {
+                _roster.Remove(id);
+                _display.RemoveAgent(id, fallbackId);
+                if (hasAgentRun)
+                    agentRun.Lifetime.Dispose();
+                if (hasLaneRun)
+                    laneRun.Lifetime.Dispose();
+                workspace.Dispose();
+            }
+
         }
         finally
         {
-            _roster.Remove(id);
-            _display.RemoveAgent(id, fallbackId);
-            if (hasAgentRun)
-                agentRun.Lifetime.Dispose();
-            if (hasLaneRun)
-                laneRun.Lifetime.Dispose();
-            workspace.Dispose();
+            try
+            {
+                ReconcileLoopbackSessionUnderGateAsync().GetAwaiter().GetResult();
+            }
+            finally
+            {
+                _loopbackLifecycleGate.Release();
+            }
         }
     }
-
     /// <summary>
     /// The one Ctrl+C path for both the intercepted key and SIGINT. Take the
     /// quit-arm gate, briefly read the selection, then release the gate before
@@ -1176,26 +1218,15 @@ public sealed class Orchestrator
 
     private Action RegisterWorkspaceStreams(
         AgentWorkspace workspace,
-        bool hasLoopback,
         List<(string AgentId, bool FromMic, IAsyncEnumerable<byte[]> Audio)>? initialStreams,
         ConcurrentDictionary<(string AgentId, bool FromMic), TranscriptionStreamMetrics> metrics,
-        StreamFanOut micFanOut,
-        StreamFanOut othersFanOut)
+        StreamFanOut micFanOut)
     {
         var micMetrics = metrics.GetOrAdd((workspace.Id, true), _ => new TranscriptionStreamMetrics());
         var micBuffer = new AgentStreamBuffer(
             BufferedAudioSeconds * 1000 / AudioChunkMilliseconds, micMetrics);
-        AgentStreamBuffer? othersBuffer = null;
         micFanOut.Subscribe(workspace.Id, new GatedAudioWriter(micBuffer.Writer, workspace.MicMute));
         var micStream = (workspace.Id, true, micBuffer.ReadAllAsync());
-
-        if (workspace.SubscribesToOthers && hasLoopback)
-        {
-            var othersMetrics = metrics.GetOrAdd((workspace.Id, false), _ => new TranscriptionStreamMetrics());
-            othersBuffer = new AgentStreamBuffer(
-                BufferedAudioSeconds * 1000 / AudioChunkMilliseconds, othersMetrics);
-            othersFanOut.Subscribe(workspace.Id, new GatedAudioWriter(othersBuffer.Writer, workspace.OthersMute));
-        }
 
         var cleaned = 0;
         void Unregister()
@@ -1203,11 +1234,8 @@ public sealed class Orchestrator
             if (Interlocked.Exchange(ref cleaned, 1) != 0)
                 return;
             micFanOut.Unsubscribe(workspace.Id);
-            othersFanOut.Unsubscribe(workspace.Id);
             micBuffer.Abort();
-            othersBuffer?.Abort();
             metrics.TryRemove((workspace.Id, true), out _);
-            metrics.TryRemove((workspace.Id, false), out _);
         }
 
         try
@@ -1215,15 +1243,10 @@ public sealed class Orchestrator
             if (initialStreams is not null)
             {
                 initialStreams.Add(micStream);
-                if (othersBuffer is not null)
-                    initialStreams.Add((workspace.Id, false, othersBuffer.ReadAllAsync()));
             }
             else
             {
                 if (!(_streamWriter?.TryWrite(micStream) ?? false))
-                    throw new InvalidOperationException("Transcription streams are no longer accepting agents.");
-                if (othersBuffer is not null
-                    && !(_streamWriter?.TryWrite((workspace.Id, false, othersBuffer.ReadAllAsync())) ?? false))
                     throw new InvalidOperationException("Transcription streams are no longer accepting agents.");
             }
         }
@@ -1235,6 +1258,175 @@ public sealed class Orchestrator
 
         workspace.FailedEvent += Unregister;
         return Unregister;
+    }
+
+    private Action RegisterOthersStream(
+        AgentWorkspace workspace,
+        ConcurrentDictionary<(string AgentId, bool FromMic), TranscriptionStreamMetrics> metrics,
+        StreamFanOut othersFanOut)
+    {
+        var othersMetrics = metrics.GetOrAdd((workspace.Id, false), _ => new TranscriptionStreamMetrics());
+        var buffer = new AgentStreamBuffer(
+            BufferedAudioSeconds * 1000 / AudioChunkMilliseconds, othersMetrics);
+        othersFanOut.Subscribe(workspace.Id, new GatedAudioWriter(buffer.Writer, workspace.OthersMute));
+        var stream = (workspace.Id, false, buffer.ReadAllAsync());
+        if (!(_streamWriter?.TryWrite(stream) ?? false))
+        {
+            othersFanOut.Unsubscribe(workspace.Id);
+            buffer.Abort();
+            metrics.TryRemove((workspace.Id, false), out _);
+            throw new InvalidOperationException("Transcription streams are no longer accepting agents.");
+        }
+
+        var cleaned = 0;
+        void OnWorkspaceFailed()
+        {
+            _ = HandleWorkspaceOthersFailureAsync(workspace, Unregister);
+        }
+        void Unregister()
+        {
+            if (Interlocked.Exchange(ref cleaned, 1) != 0)
+                return;
+            workspace.FailedEvent -= OnWorkspaceFailed;
+            othersFanOut.Unsubscribe(workspace.Id);
+            buffer.Abort();
+            metrics.TryRemove((workspace.Id, false), out _);
+        }
+        workspace.FailedEvent += OnWorkspaceFailed;
+        return Unregister;
+    }
+
+    private void RegisterOthersStreamUnderGate(
+        AgentWorkspace workspace,
+        LoopbackCaptureSession session,
+        ConcurrentDictionary<(string AgentId, bool FromMic), TranscriptionStreamMetrics> metrics,
+        StreamFanOut othersFanOut)
+    {
+        if (workspace.IsFailed
+            || !_roster.All.Contains(workspace)
+            || !workspace.SubscribesToOthers
+            || !ReferenceEquals(_loopbackSession, session)
+            || !session.IsLive)
+        {
+            throw new InvalidOperationException("System audio capture is no longer available for this agent.");
+        }
+
+        _workspaceOthersUnregister[workspace.Id] = RegisterOthersStream(
+            workspace, metrics, othersFanOut);
+    }
+
+    private async Task HandleWorkspaceOthersFailureAsync(AgentWorkspace workspace, Action unregister)
+    {
+        await _loopbackLifecycleGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (_workspaceOthersUnregister.TryGetValue(workspace.Id, out var current)
+                && ReferenceEquals(current, unregister))
+            {
+                _workspaceOthersUnregister.Remove(workspace.Id);
+                unregister();
+            }
+
+            workspace.SetOthersSubscription(false);
+            await ReconcileLoopbackSessionUnderGateAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not reconcile system audio after workspace {AgentId} failed.", workspace.Id);
+        }
+        finally
+        {
+            _loopbackLifecycleGate.Release();
+        }
+    }
+
+    private async Task<LoopbackCaptureSession> EnsureLoopbackSessionAsync(CancellationToken runToken)
+    {
+        if (_loopbackSession is not null)
+        {
+            if (!_loopbackSession.IsLive)
+                throw new InvalidOperationException("System audio capture ended before an agent could subscribe.");
+            return _loopbackSession;
+        }
+
+        var session = new LoopbackCaptureSession(
+            _audioSourceFactory.CreateLoopbackCapture(),
+            _othersFanOut ?? throw new InvalidOperationException("Audio fan-out is not ready."),
+            () => _roster.All.Select(workspace => workspace.OthersMonitor), runToken);
+        _loopbackSession = session;
+        try
+        {
+            await session.StartAsync().ConfigureAwait(false);
+            _ = ObserveLoopbackSessionAsync(session, runToken);
+            if (!session.IsLive)
+                throw new InvalidOperationException("System audio capture ended before an agent could subscribe.");
+            return session;
+        }
+        catch
+        {
+            if (ReferenceEquals(_loopbackSession, session))
+                _loopbackSession = null;
+            await session.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    private async Task ReconcileLoopbackSessionUnderGateAsync()
+    {
+        foreach (var (agentId, unregister) in _workspaceOthersUnregister.ToArray())
+        {
+            var workspace = _roster.ById(agentId);
+            if (workspace is not null && !workspace.IsFailed && workspace.SubscribesToOthers)
+                continue;
+
+            _workspaceOthersUnregister.Remove(agentId);
+            unregister();
+        }
+
+        if (_roster.All.Any(workspace => !workspace.IsFailed && workspace.SubscribesToOthers))
+            return;
+
+        if (_loopbackSession is { } session)
+        {
+            _loopbackSession = null;
+            await session.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    private async Task ObserveLoopbackSessionAsync(
+        LoopbackCaptureSession session,
+        CancellationToken runToken)
+    {
+        try
+        {
+            await session.Completion.ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "System audio capture ended unexpectedly.");
+        }
+
+        await _loopbackLifecycleGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (runToken.IsCancellationRequested || !ReferenceEquals(_loopbackSession, session))
+                return;
+
+            _loopbackSession = null;
+            foreach (var workspace in _roster.All.Where(workspace => workspace.SubscribesToOthers).ToArray())
+            {
+                if (_workspaceOthersUnregister.Remove(workspace.Id, out var unregister))
+                    unregister();
+                workspace.SetOthersSubscription(false);
+                workspace.AppendLine("System audio capture ended; Others audio is no longer active.", Display.HistoryColor.Warn);
+            }
+
+            await session.DisposeAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            _loopbackLifecycleGate.Release();
+        }
     }
 
     private void StartWorkspace(AgentWorkspace workspace, CancellationToken runToken)
@@ -1287,39 +1479,6 @@ public sealed class Orchestrator
         }
         public override bool TryComplete(Exception? error = null) => inner.TryComplete(error);
     }
-
-    private sealed class MultiLevelTrackedWriter(
-        ChannelWriter<byte[]> inner,
-        Func<IEnumerable<AudioLevelMonitor>> monitors) : ChannelWriter<byte[]>
-    {
-        public override bool TryWrite(byte[] item)
-        {
-            foreach (var monitor in monitors())
-                monitor.Update(item);
-            return inner.TryWrite(item);
-        }
-
-        public override ValueTask<bool> WaitToWriteAsync(CancellationToken cancellationToken = default)
-            => inner.WaitToWriteAsync(cancellationToken);
-
-        public override async ValueTask WriteAsync(byte[] item, CancellationToken cancellationToken = default)
-        {
-            foreach (var monitor in monitors())
-                monitor.Update(item);
-            await inner.WriteAsync(item, cancellationToken);
-        }
-
-        public override bool TryComplete(Exception? error = null) => inner.TryComplete(error);
-    }
-
-    /// <summary>Meeting mode: two sources, tagged events, same consumer.</summary>
-    private async Task RunMeetingTranscriptionLoopAsync(
-        IAsyncEnumerable<byte[]> micInput,
-        IAsyncEnumerable<byte[]> loopbackInput,
-        CancellationTokenSource captureCts,
-        CancellationToken ct)
-        => await ConsumeTranscriptionEventsCore(
-            _transcriptionService.TranscribeMeetingAsync(micInput, loopbackInput, ct), captureCts, ct);
 
     /// <summary>
     /// Multi-agent events route by workspace id; connection-wide events are

@@ -47,7 +47,7 @@ public class AgentLifecycleTests
         if (backend == "claude") steps.Add(new { kind = "delay", value = "60000" });
         await File.WriteAllLinesAsync(script, steps.Select(s => JsonSerializer.Serialize(s)), TestContext.Current.CancellationToken);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        var options = Options("script", script) with { WorkingDirectory = directory, AgentArguments = arguments };
+        var options = Options("script", script) with { WorkingDirectory = directory, AdditionalAgentArguments = arguments };
         var agent = Create(backend, options);
         var sent = false;
         try

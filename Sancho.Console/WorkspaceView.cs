@@ -233,32 +233,27 @@ internal static class WorkspaceView
                     dialog.SelectedIndex == index ? "\e[7m" : null));
             }
 
-            lines.Add(new StyledLine("Additional raw argv token: " + dialog.RawArgumentBuffer));
+            lines.Add(new StyledLine("Backend options: " + dialog.RawArgumentBuffer));
             if (dialog.AdditionalArguments.Count > 0)
-                lines.Add(new StyledLine("Added tokens: " + string.Join(" | ", dialog.AdditionalArguments)));
-            lines.Add(new StyledLine("Raw tokens are appended last and may override this permission choice."));
-            lines.Add(new StyledLine("One Enter adds the token; Backspace with an empty field removes the last token.", DimAnsi));
+                lines.Add(new StyledLine("Saved options: " + string.Join(" | ", dialog.AdditionalArguments)));
+            lines.Add(new StyledLine("Options follow permissions; quote values containing spaces."));
+            lines.Add(new StyledLine("Enter saves options; empty Enter continues; Backspace removes one character/token.", DimAnsi));
         }
         else
         {
-            lines.Add(new StyledLine(dialog.NotesMode ? "Mode: notes" : "Backend: " + dialog.SelectedBackend));
-            lines.Add(new StyledLine("Directory: " + dialog.CurrentDirectory));
-            if (!dialog.NotesMode)
-            {
-                lines.Add(new StyledLine("Permission: " + dialog.PermissionLabel));
-                lines.Add(new StyledLine("Additional argv: " + (dialog.AdditionalArguments.Count == 0
-                    ? "(none)"
-                    : string.Join(" | ", dialog.AdditionalArguments))));
-                lines.Add(new StyledLine("Raw argv is appended last and may override the permission choice."));
-            }
-            var rootLabel = dialog.DirectoryRows[0].Available
-                ? "Use this directory"
-                : "Use this directory (already assigned)";
+            var settings = $"Backend: {dialog.SelectedBackend} | Permission: {dialog.PermissionLabel}";
+            lines.Add(new StyledLine(dialog.MeetingModeAvailable
+                ? $"{settings} | Meeting [{(dialog.MeetingMode ? "x" : " ")}] Space"
+                : $"{settings} | Meeting unavailable"));
+            lines.Add(new StyledLine(dialog.CurrentDirectory));
+            if (dialog.AdditionalArguments.Count > 0)
+                lines.Add(new StyledLine("Backend options: " + string.Join(" | ", dialog.AdditionalArguments)));
+            var rootLabel = "Use this directory";
             var root = new Tree(SelectedDirectoryLabel(rootLabel, dialog.SelectedIndex == 0));
-            var panelHeightLimit = Math.Max(0, height - 4);
+            var panelHeightLimit = Math.Max(0, height - 2);
             var contentWidth = Math.Max(1, Math.Min(width - 8, 68));
-            var instructionRows = TextRowHeight(
-                "Up/Down move | Right enter | Left back | Enter select | Esc cancel", contentWidth);
+            var directoryInstructions = "Up/Down move | Right enter | Left back | Enter select | Esc cancel";
+            var instructionRows = TextRowHeight(directoryInstructions, contentWidth);
             var errorRows = dialog.Error is { Length: > 0 } directoryError
                 ? TextRowHeight(directoryError, contentWidth)
                 : 0;
@@ -284,7 +279,7 @@ internal static class WorkspaceView
         lines.Add(new StyledLine(dialog.Stage == AgentCreationStage.Directory
             ? "Up/Down move | Right enter | Left back | Enter select | Esc cancel"
             : dialog.Stage == AgentCreationStage.Permission
-                ? "Type one argv token · Enter adds; empty Enter continues · Esc cancel"
+                ? "Type backend options · Enter saves; empty Enter continues · Esc cancel"
                 : "↑/↓ move · Enter select · Esc cancel", DimAnsi));
 
         var widest = lines.Max(line => line.Text.GetCellWidth());
@@ -308,7 +303,7 @@ internal static class WorkspaceView
                 contentRows.Add(new Markup("[yellow]" + Markup.Escape(directoryError) + "[/]"));
             contentRows.Add(new Markup("[dim]" + Markup.Escape(lines[^1].Text) + "[/]"));
             panel = new Panel(new Rows(contentRows));
-            panelHeight = Math.Min(height - 4, Math.Max(8,
+            panelHeight = Math.Min(height - 2, Math.Max(8,
                 directoryFixedRows + 1 + directoryChildRowCount));
         }
 #pragma warning disable CS8524 // Undefined enum values are rejected above; CS8509 still catches new named stages.

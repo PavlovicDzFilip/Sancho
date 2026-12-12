@@ -304,20 +304,6 @@ public class InterruptTurnTests
         Assert.Equal(2, Count(session.Text, IdleLine));
     }
 
-    [Fact]
-    public async Task NotesModeInterruptNeverStartsAnAgent()
-    {
-        var clock = 0L;
-        await using var session = new Session(() => clock, withAgent: false, args: ["--notes"]);
-
-        Assert.True(session.Orchestrator.HandleCommand(new InputCommand.InterruptOrQuit()));
-        Assert.Contains(IdleLine, session.Text);
-
-        clock = 1_000;
-        Assert.False(session.Orchestrator.HandleCommand(new InputCommand.InterruptOrQuit()));
-        Assert.Null(session.Agent);
-        Assert.Equal(1, Count(session.HistoryText, StoppingLine));
-    }
 
     [Fact]
     public async Task MuteDoesNotConsumeTheInterruptWindow()
@@ -483,8 +469,8 @@ public class InterruptTurnTests
                 audioSourceFactory: null!,
                 transcriptionService: null!,
                 cliArgs: CliArgs.Parse([]),
-                // A non-null agent keeps this out of notes mode, so an
-                // accidentally non-empty commit cannot hit a null notes writer.
+                // A live agent keeps the workspace available, so an
+                // accidentally non-empty commit cannot fault the input loop.
                 agentService: new ControllableAgentService(),
                 display: new Display(),
                 micMonitor: new AudioLevelMonitor(),

@@ -1,4 +1,4 @@
-﻿using System.Runtime.CompilerServices;
+using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Logging;
 using Sancho.Console;
 using Sancho.Console.Audio;
@@ -12,8 +12,7 @@ namespace Sancho.Tests;
 
 /// <summary>
 /// Typed input as the user experiences it: a commit travels the same funnel as
-/// one completed spoken utterance, so chat, queue batching, meeting labels,
-/// notes and plain output cannot diverge. Delivery never loses text that was
+/// one completed spoken utterance, so chat, queue batching, meeting labels and plain output cannot diverge. Delivery never loses text that was
 /// not accepted, and a failed delivery cannot fault the key loop.
 /// </summary>
 public class TypedInputFlowTests
@@ -131,7 +130,7 @@ public class TypedInputFlowTests
     [Fact]
     public async Task MeetingModeTypedCommitIsLabelledMe()
     {
-        var session = new Session(args: new[] { "--meeting" });
+        var session = new Session(subscribesToOthers: true);
 
         session.Type("hi");
         Assert.True(session.Commit());
@@ -159,45 +158,7 @@ public class TypedInputFlowTests
         Assert.Contains(session.Chat, line => line.Text == "💬 Others: others");
     }
 
-    [Fact]
-    public void NotesModeTypedCommitWritesOneLineAndNoChatLine()
-    {
-        var path = Path.Combine(Path.GetTempPath(), "sancho-notes-" + Guid.NewGuid() + ".md");
-        var session = new Session(args: new[] { "--notes" }, withAgent: false);
-        using var notes = new StreamWriter(path, append: false) { AutoFlush = true };
-        OrchestratorTestSeams.SetNotes(session.Orchestrator, notes);
 
-        try
-        {
-            session.Type("hello");
-            Assert.True(session.Commit());
-
-            Assert.Equal("", session.Display.InputRow.Draft);
-            Assert.DoesNotContain(session.Chat, line => line.Text.StartsWith("💬"));
-        }
-        finally
-        {
-            notes.Dispose();
-            Assert.Equal(new[] { "hello" }, File.ReadAllLines(path));
-            File.Delete(path);
-        }
-    }
-
-    [Fact]
-    public void NotesWriteFailureWarnsAndKeepsTheDraft()
-    {
-        var session = new Session(args: new[] { "--notes" }, withAgent: false);
-        using var notes = new ThrowingNotesWriter();
-        OrchestratorTestSeams.SetNotes(session.Orchestrator, notes);
-
-        session.Type("hello");
-        Assert.True(session.Commit());
-
-        Assert.Equal("hello", session.Display.InputRow.Draft);
-        Assert.Contains(session.Chat, line => line.Text.Contains("Could not write notes"));
-        Assert.Contains(session.Logger.Entries, entry =>
-            entry.Level == LogLevel.Error && entry.Message.Contains("Could not write notes"));
-    }
 
     [Fact]
     public void UnavailableInputRefusesCommit()
@@ -387,6 +348,7 @@ public class TypedInputFlowTests
 
         public Session(
             string[]? args = null,
+            bool subscribesToOthers = false,
             bool interactive = true,
             bool withAgent = true,
             RecordingAgent? agent = null,
@@ -406,7 +368,8 @@ public class TypedInputFlowTests
                 agentService: withAgent ? Agent : null,
                 display: Display,
                 micMonitor: new AudioLevelMonitor(),
-                logger: Logger);
+                logger: Logger,
+                subscribesToOthers: subscribesToOthers);
             Display.Start(WorkspaceHelp.Compose(cliArgs, keyboardAvailable: true));
         }
 
@@ -419,10 +382,5 @@ public class TypedInputFlowTests
         }
 
         public bool Commit() => Orchestrator.HandleCommand(new InputCommand.CommitDraft());
-    }
-
-    private sealed class ThrowingNotesWriter() : StreamWriter(new MemoryStream())
-    {
-        public override void WriteLine(string? value) => throw new IOException("disk full");
     }
 }

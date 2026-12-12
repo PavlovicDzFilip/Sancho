@@ -23,7 +23,7 @@ public class MeetingHintTests
     [Fact]
     public async Task OthersSpeechNamesOthersAndNotTheUser()
     {
-        var (orchestrator, display) = Create(["--meeting"]);
+        var (orchestrator, display) = Create([], subscribesToOthers: true);
 
         await Drive(orchestrator, new TranscriptionEvent.SpeechDetected(false));
 
@@ -34,7 +34,7 @@ public class MeetingHintTests
     [Fact]
     public async Task MicrophoneSpeechNamesMe()
     {
-        var (orchestrator, display) = Create(["--meeting"]);
+        var (orchestrator, display) = Create([], subscribesToOthers: true);
 
         await Drive(orchestrator, new TranscriptionEvent.SpeechDetected(true));
 
@@ -46,7 +46,7 @@ public class MeetingHintTests
     [InlineData(false, "⏳ Transcribing Others…")]
     public async Task DecodingNamesTheActiveStream(bool fromMic, string expected)
     {
-        var (orchestrator, display) = Create(["--meeting"]);
+        var (orchestrator, display) = Create([], subscribesToOthers: true);
 
         await Drive(orchestrator, new TranscriptionEvent.Decoding(fromMic));
 
@@ -58,7 +58,7 @@ public class MeetingHintTests
     [InlineData(false)]
     public async Task MeetingIdleHintReturnsAfterEitherUtterance(bool fromMic)
     {
-        var (orchestrator, display) = Create(["--meeting"]);
+        var (orchestrator, display) = Create([], subscribesToOthers: true);
 
         await Drive(orchestrator, new TranscriptionEvent.Completed("hello", fromMic));
 
@@ -86,7 +86,7 @@ public class MeetingHintTests
     [Fact]
     public async Task AMutedStreamIsNeverDescribedAsListening()
     {
-        var (orchestrator, display) = Create(["--meeting"]);
+        var (orchestrator, display) = Create([], subscribesToOthers: true);
 
         // The mic is muted, so mic activity must show the composed idle cue —
         // never the live "Me — listening" or "Transcribing Me…" wording.
@@ -111,7 +111,9 @@ public class MeetingHintTests
             display.Transcript.LastHint);
     }
 
-    private static (Orchestrator Orchestrator, Display Display) Create(string[] args)
+    private static (Orchestrator Orchestrator, Display Display) Create(
+        string[] args,
+        bool subscribesToOthers = false)
     {
         // A dedicated plain display keeps cue assertions off the shared console.
         var display = new Display(
@@ -123,7 +125,8 @@ public class MeetingHintTests
             agentService: new SilentAgent(),
             display: display,
             micMonitor: new AudioLevelMonitor(),
-            logger: NullLogger<Orchestrator>.Instance);
+            logger: NullLogger<Orchestrator>.Instance,
+            subscribesToOthers: subscribesToOthers);
         return (orchestrator, display);
     }
 

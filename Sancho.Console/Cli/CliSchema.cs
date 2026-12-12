@@ -22,6 +22,7 @@ internal static class CliSchema
             Description = "Whisper size: tiny, base, small (default) or medium.",
             Recursive = true, Arity = ArgumentArity.ExactlyOne
         });
+        root.Options.Add(new Option<bool>("--select-microphone"));
         var directory = new Option<string?>("--dir")
         {
             Description = "Working directory (default: current directory).",

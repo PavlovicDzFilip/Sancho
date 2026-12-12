@@ -330,7 +330,8 @@ async Task<int> Run()
     services.AddSingleton<IAudioStatusSink>(provider =>
         new DisplayAudioStatus(provider.GetRequiredService<Display>()));
     services.AddSingleton<AudioLevelMonitor>();
-    services.AddSingleton<AudioSourceFactory>();
+    services.AddSingleton(sp => new AudioSourceFactory(
+        sp.GetRequiredService<ILoggerFactory>(), sp.GetRequiredService<IAudioStatusSink>(), cliArgs.SelectMicrophone));
     services.AddSingleton<ILocalCommandRunner, ShellCommandRunner>();
     services.AddSingleton<WhisperModelSpec>(whisperSpec); // resolved above: defaults < config < flags
     services.AddSingleton<LocalSttModels>();

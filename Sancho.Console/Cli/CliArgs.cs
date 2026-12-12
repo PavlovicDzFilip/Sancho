@@ -18,6 +18,7 @@ public sealed record CliArgs(
     internal const string ContinueRemovedMessage =
         "--continue was removed — every agent resumes its latest session automatically.";
 
+    public bool SelectMicrophone { get; init; }
     public string? DirectoryPath { get; init; }
     public string[] AgentArguments { get; init; } = [];
     public string[] HelpCommandPath { get; init; } = [];
@@ -98,6 +99,7 @@ public sealed record CliArgs(
             parsed.GetValue<string?>("--model"), command == root ? null : "config", commandArgs,
             help, version)
         {
+            SelectMicrophone = command == root && parsed.GetValue<bool>("--select-microphone"),
             DirectoryPath = parsed.GetValue<string?>("--dir"),
             AgentArguments = agentArguments,
             HelpCommandPath = commandPath

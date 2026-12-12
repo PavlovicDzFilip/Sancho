@@ -29,6 +29,23 @@ internal sealed class AgentWorkspace : IDisposable
     private readonly Display _display;
     private readonly AudioLevelMonitor _micMonitor;
     private readonly ILogger<AgentWorkspace> _logger;
+    private readonly DateTimeOffset _sessionStarted = DateTimeOffset.Now;
+    private bool _transcriptStarted;
+
+    private void RecordMeetingLine(bool fromMic, string text)
+    {
+        try
+        {
+            var path = MeetingTranscript.FilePath(Directory, false, _sessionStarted);
+            var header = _transcriptStarted ? "" : MeetingTranscript.SessionHeader(_sessionStarted) + Environment.NewLine;
+            File.AppendAllText(path, header + MeetingTranscript.FormatLine(DateTimeOffset.Now, fromMic, text) + Environment.NewLine);
+            _transcriptStarted = true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(ex, "Cannot append meeting transcript");
+        }
+    }
 
     private string? _currentDelta;
     private string _statusBase = "";
@@ -571,7 +588,10 @@ internal sealed class AgentWorkspace : IDisposable
                 SetHint(IdleHint, Display.HistoryColor.Dim);
                 var sentence = completed.Transcript.Trim();
                 if (!string.IsNullOrWhiteSpace(sentence))
+                {
+                    if (SubscribesToOthers) RecordMeetingLine(completed.FromMic, sentence);
                     SubmitUtterance(sentence, completed.FromMic);
+                }
 
                 // Kept here because this refresh also covers an empty or
                 // hint-only completion, which the funnel never sees.

@@ -9,5 +9,5 @@ relative paths such as `../_shared/common.md`.
 
 - License: see `BROOKS-LINT-LICENSE` (MIT, © 2025 hyhmrright).
 - To update: re-copy `skills/` from a newer plugin version, then re-check the agent
-  prompts in `.claude/agents/` for renamed skills or changed report formats.
+  prompts in `.agents/roles/` for renamed skills or changed report formats.
 - Do not edit these files in place unless you intend to diverge from upstream.

@@ -590,11 +590,55 @@ async Task<int> Run()
             return (workspace, entry);
         }
 
+        AgentWorkspace CreateCodexChildWorkspace(
+            AgentWorkspace parent, AgentService.SessionSummary childSession)
+        {
+            AgentRosterEntry parentEntry;
+            lock (runtimeEntries)
+            {
+                parentEntry = runtimeEntries.FirstOrDefault(entry => entry.Name == parent.Id)
+                    ?? throw new InvalidOperationException(
+                        $"Could not find the persisted settings for parent agent '{parent.Id}'.");
+            }
+            var childName = string.IsNullOrWhiteSpace(childSession.SubagentName)
+                ? childSession.Id[..Math.Min(childSession.Id.Length, 8)]
+                : childSession.SubagentName;
+            var childId = $"{parent.Id}::subagent::{childSession.Id}";
+            var descriptor = new AgentDescriptor(
+                childId,
+                parent.Descriptor.Number,
+                childName,
+                parent.Id);
+            var agent = catalog.Create(
+                "codex",
+                parent.Directory,
+                childSession.Id,
+                parentEntry.PermissionMode,
+                parentEntry.AdditionalArguments);
+            return new AgentWorkspace(
+                descriptor,
+                agent,
+                parent.Directory,
+                notesMode: false,
+                subscribesToOthers: false,
+                childSession.Id,
+                new StreamMute(),
+                new StreamMute(),
+                display,
+                micMonitor,
+                commandRunner,
+                loggerFactory.CreateLogger<AgentWorkspace>(),
+                loggerFactory.CreateLogger<LocalLane>());
+        }
+
         void PersistRuntimeRoster(IReadOnlyList<AgentRosterEntry> entries)
         {
             AgentRoster.Save(entries);
-            runtimeEntries.Clear();
-            runtimeEntries.AddRange(entries);
+            lock (runtimeEntries)
+            {
+                runtimeEntries.Clear();
+                runtimeEntries.AddRange(entries);
+            }
         }
 
         using var cts = new CancellationTokenSource();
@@ -634,7 +678,8 @@ async Task<int> Run()
                 : AgentDetector.InstalledBackends(),
             defaultBackend: globalBackend,
             launchDirectory: targetDir,
-            createConfiguredWorkspace: CreateRuntimeWorkspace);
+            createConfiguredWorkspace: CreateRuntimeWorkspace,
+            createCodexChildWorkspace: CreateCodexChildWorkspace);
 
         await orchestrator.RunAsync(cts.Token);
 

@@ -203,7 +203,7 @@ public class CodexAgentTests
             File.WriteAllText(FileFor("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"),
                 "{\"type\":\"session_meta\",\"payload\":{\"source\":\"cli\"}}\n");
             File.WriteAllText(FileFor("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"),
-                "{\"type\":\"session_meta\",\"payload\":{\"source\":{\"subagent\":{\"thread_spawn\":{}}},\"parent_thread_id\":\"root\"}}\n");
+                "{\"type\":\"session_meta\",\"payload\":{\"source\":{\"subagent\":{\"thread_spawn\":{}}},\"parent_thread_id\":\"root\",\"agent_nickname\":\"Scout\"}}\n");
             File.WriteAllText(FileFor("cccccccc-cccc-cccc-cccc-cccccccccccc"),
                 "{\"type\":\"session_meta\",\"payload\":{\"cwd\":\"/project\"}}\n");
             File.WriteAllText(FileFor("dddddddd-dddd-dddd-dddd-dddddddddddd"), "not-json\n");
@@ -221,7 +221,10 @@ public class CodexAgentTests
                 });
 
             Assert.Equal(AgentService.ResumeClassification.Root, listed.Single(s => s.Id.StartsWith("aaaaaaaa", StringComparison.Ordinal)).Resume);
-            Assert.Equal(AgentService.ResumeClassification.Subagent, listed.Single(s => s.Id.StartsWith("bbbbbbbb", StringComparison.Ordinal)).Resume);
+            var child = listed.Single(s => s.Id.StartsWith("bbbbbbbb", StringComparison.Ordinal));
+            Assert.Equal(AgentService.ResumeClassification.Subagent, child.Resume);
+            Assert.Equal("root", child.ParentThreadId);
+            Assert.Equal("Scout", child.SubagentName);
             Assert.Equal(AgentService.ResumeClassification.Unknown, listed.Single(s => s.Id.StartsWith("cccccccc", StringComparison.Ordinal)).Resume);
             Assert.Equal(AgentService.ResumeClassification.Unknown, listed.Single(s => s.Id.StartsWith("dddddddd", StringComparison.Ordinal)).Resume);
             Assert.Equal(AgentService.ResumeClassification.Unknown, listed.Single(s => s.Id.StartsWith("eeeeeeee", StringComparison.Ordinal)).Resume);

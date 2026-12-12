@@ -19,7 +19,12 @@ public abstract class AgentService
 
     public sealed record SessionSummary(
         string Id, DateTime LastActivity, string? Title, string Preview,
-        ResumeClassification Resume = ResumeClassification.Unknown);
+        ResumeClassification Resume = ResumeClassification.Unknown,
+        string? ParentThreadId = null,
+        string? SubagentName = null);
+
+    /// <summary>The active conversation id when the backend exposes it.</summary>
+    public virtual string? ActiveSessionId => null;
 
     /// <summary>Start the agent process and return a stream of events.</summary>
     public abstract IAsyncEnumerable<AgentEvent> RunAsync(CancellationToken ct = default);

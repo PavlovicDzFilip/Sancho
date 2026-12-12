@@ -122,6 +122,10 @@ command.
 **Why it is there:** Users needed to run a quick local command or invoke an agent
 skill/command without leaving the chat, without speech accidentally executing a shell.
 
+### agent-subagents — shipped
+**What it does now:** The Agents panel shows verified Codex subagents under their parent as selectable child rows. Shift+Tab cycles the flattened hierarchy and typed input targets the selected child only; child rows are ephemeral and Ctrl+Delete dismisses one until restart.
+**Why it is there:** Users need to see the child sessions created by an agent and, as previously requested, inspect and communicate with them directly.
+
 ## Conflicts
 
 Cross-feature conflicts that needed a decision, so the next request does not relitigate

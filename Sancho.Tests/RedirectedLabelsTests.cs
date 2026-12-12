@@ -30,14 +30,14 @@ public class RedirectedLabelsTests
     {
         using var output = new StringWriter();
         using var display = new Display(
-            [new AgentDescriptor("stable-id", 1, "Before")], output, () => (80, 24),
+            [new AgentDescriptor("stable-id", 1, "Before"), new AgentDescriptor("other", 2, "Other")], output, () => (80, 24),
             OutputMode.Plain, showRoster: true);
 
         display.RenameAgent("stable-id", "After");
         display.AppendLine("stable-id", "reply");
 
         Assert.Equal($"[After] reply{Environment.NewLine}", output.ToString());
-        Assert.Equal(["stable-id"], display.AgentIds);
+        Assert.Equal(["stable-id", "other"], display.AgentIds);
     }
 
     [Fact]

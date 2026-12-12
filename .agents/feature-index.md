@@ -147,3 +147,11 @@ them:
 ### shared-agent-workflow — shipped
 **What it does now:** Claude and Codex use one canonical set of project and role instructions, portable skills, shared handoffs, feature index and workflow notes under `.agents/`. Tool-specific files provide only native discovery metadata and pointers.
 **Why it is there:** Maintaining separate role prompts and handoff paths makes cross-tool work drift and prevents either tool from seeing the same task history.
+
+
+### hold-while-speaking - shipped
+  **What it does now:** Finalized speech waits for a per-stream four-second quiet
+  period and for queued capture and active decoding to clear; typed commits use
+  their own prioritized send lane.
+  **Why it is there:** A completed segment should not trigger an agent turn while
+  the speaker is continuing or captured audio is still awaiting transcription.

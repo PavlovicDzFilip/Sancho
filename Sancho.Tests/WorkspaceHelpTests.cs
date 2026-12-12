@@ -107,20 +107,14 @@ public class WorkspaceHelpTests
     [Fact]
     public void HelpListsFlagsInEffect()
     {
-        var args = new CliArgs(
-            Agent: "claude", Model: "small", Command: null, CommandArgs: [],
-            ShowHelp: false, ShowVersion: false)
-        {
-            DirectoryPath = "./project",
-            AgentArguments = ["--dangerously-skip-permissions"],
-        };
+        var args = new CliArgs("small", false, false);
 
         var text = string.Join('\n', WorkspaceHelp.Compose(args, keyboardAvailable: true));
 
         Assert.DoesNotContain("--continue", text);
-        Assert.Contains("--agent claude", text);
+        Assert.DoesNotContain("--agent claude", text);
         Assert.Contains("--model small", text);
-        Assert.Contains("--dir ./project", text);
-        Assert.Contains("-- ...", text);
+        Assert.DoesNotContain("--dir ./project", text);
+        Assert.DoesNotContain("-- ...", text);
     }
 }

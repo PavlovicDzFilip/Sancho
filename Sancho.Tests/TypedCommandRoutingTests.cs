@@ -50,6 +50,7 @@ public class TypedCommandRoutingTests
     public void SpeechQueuedBeforeSlashYieldsToTheSlashThenSendsOnTheNextReady()
     {
         var session = new Session();
+        session.Orchestrator.Clock = () => 0;
         Assert.True(session.Orchestrator.SubmitUtterance("spoken", fromMic: true));
 
         session.Type("/review");
@@ -61,6 +62,9 @@ public class TypedCommandRoutingTests
         session.Orchestrator.InputQueue.MarkReady();
         session.Orchestrator.TryFlushBuffer();
 
+        Assert.Equal(["/review"], session.Agent.Sent);
+        session.Orchestrator.Clock = () => 4000;
+        session.Orchestrator.TryFlushBuffer();
         Assert.Equal(["/review", "spoken"], session.Agent.Sent);
     }
 
@@ -147,6 +151,11 @@ public class TypedCommandRoutingTests
         session.Orchestrator.InputQueue.MarkReady();
         session.Orchestrator.TryFlushBuffer();
 
+        Assert.Empty(session.Agent.Sent);
+        session.Orchestrator.Clock = () => Environment.TickCount64 + 5000;
+        session.Orchestrator.TryFlushBuffer();
+        session.Orchestrator.InputQueue.MarkReady();
+        session.Orchestrator.TryFlushBuffer();
         Assert.Equal(["Me: !echo hi", "Others: /review"], session.Agent.Sent);
         Assert.Empty(runner.Commands);
     }
@@ -326,8 +335,6 @@ public class TypedCommandRoutingTests
             string? directoryPath = null)
         {
             var cliArgs = CliArgs.Parse(args ?? []);
-            if (directoryPath is not null)
-                cliArgs = cliArgs with { DirectoryPath = directoryPath };
             Display = new Display(
                 output ?? new StringWriter(),
                 () => (80, 24),
@@ -342,6 +349,7 @@ public class TypedCommandRoutingTests
                 agentService: withAgent ? Agent : null,
                 display: Display,
                 micMonitor: new AudioLevelMonitor(),
+                directory: directoryPath,
                 commandRunner: Runner,
                 logger: Logger,
                 subscribesToOthers: subscribesToOthers);

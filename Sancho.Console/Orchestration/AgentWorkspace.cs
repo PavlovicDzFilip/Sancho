@@ -54,6 +54,11 @@ internal sealed class AgentWorkspace : IDisposable
     private string? _hintText;
     private Display.HistoryColor _hintColor = Display.HistoryColor.Dim;
     private AgentStatus _rowStatus = AgentStatus.Ready;
+    private readonly object _speechGate = new();
+    private readonly SpeechHold _speechHold = new();
+    private readonly Dictionary<bool, TranscriptionStreamMetrics> _speechMetrics = [];
+    private bool _speechLimitReported;
+    internal Func<long> SpeechClock { get; set; } = () => Environment.TickCount64;
 
     internal AgentWorkspace(
         AgentDescriptor descriptor,
@@ -349,6 +354,7 @@ internal sealed class AgentWorkspace : IDisposable
     /// </summary>
     internal bool SubmitUtterance(string text, bool fromMic, bool isTyped = false)
     {
+        if (IsFailed) return false;
         if (SubscribesToOthers)
             text = (fromMic ? "Me: " : "Others: ") + text;
 
@@ -359,15 +365,41 @@ internal sealed class AgentWorkspace : IDisposable
         }
         else
         {
-            var enqueue = InputQueue.AddSpeech(text, fromMic);
-            if (enqueue == SpeechEnqueueResult.Refused)
-                return false;
-            if (enqueue == SpeechEnqueueResult.DroppedOldestSpeech)
-                AppendLine("⚠ queue full", Display.HistoryColor.Dim);
+            lock (_speechGate)
+                AddHeldSpeech(text, fromMic);
         }
 
         PresentQueuedLine(text, fromMic);
         return true;
+    }
+
+    private bool SubmitCompletedSpeech(string text, bool fromMic)
+    {
+        text = SubscribesToOthers ? (fromMic ? "Me: " : "Others: ") + text : text;
+
+        lock (_speechGate)
+        {
+            _speechHold.Completed(fromMic, SpeechClock());
+            AddHeldSpeech(text, fromMic);
+        }
+        PresentQueuedLine(text, fromMic);
+        return true;
+    }
+
+    // Caller holds _speechGate. The hold owns the same 100-line policy as the
+    // former speech queue, so typed commits never consume speech capacity.
+    private void AddHeldSpeech(string text, bool fromMic)
+    {
+        if (_speechHold.Count >= AgentInputQueue.SpeechCapacity)
+        {
+            _speechHold.RemoveOldest();
+            if (!_speechLimitReported)
+            {
+                AppendLine("⚠ queue full", Display.HistoryColor.Dim);
+                _speechLimitReported = true;
+            }
+        }
+        _speechHold.Add(text, fromMic, SpeechClock());
     }
 
     /// <summary>
@@ -383,11 +415,47 @@ internal sealed class AgentWorkspace : IDisposable
         TryFlushBuffer();
     }
 
+    internal void SetStreamMetrics(bool fromMic, TranscriptionStreamMetrics metrics)
+        => _speechMetrics[fromMic] = metrics;
+
+    internal void MarkReady()
+    {
+        InputQueue.MarkReady();
+        _speechLimitReported = false;
+    }
+
+    internal void TickSpeechHold()
+    {
+        if (!IsFailed && InputQueue.IsReady) TryFlushBuffer();
+    }
+
     internal void TryFlushBuffer()
     {
         try
         {
-            var batch = InputQueue.TrySend(Agent!.Send);
+            var typed = InputQueue.TrySendTyped(Agent!.Send) ?? InputQueue.TrySend(Agent.Send);
+            if (typed is not null)
+            {
+                if (!_display.IsPlain)
+                    foreach (var line in typed)
+                        AppendLine($"💬 {line.Text}", Orchestrator.SpeakerColor(line.FromMic, SubscribesToOthers));
+                UpdateTranscript();
+                return;
+            }
+            QueuedItem.Speech[]? batch = null;
+            lock (_speechGate)
+            {
+                foreach (var fromMic in new[] { true, false })
+                {
+                    var speech = _speechHold.For(fromMic);
+                    if (speech.Length == 0 || !_speechHold.IsDue(fromMic, SpeechClock())) continue;
+                    if (_speechMetrics.TryGetValue(fromMic, out var metrics) && (metrics.QueuedChunks > 0 || metrics.ActiveDecodes > 0)) continue;
+                    if (!InputQueue.TrySendSpeech(speech, Agent.Send)) continue;
+                    _speechHold.Remove(fromMic);
+                    batch = speech;
+                    break;
+                }
+            }
             if (batch is null) return;
             // Colourise the whole batch only when meeting mode is on and the
             // output is a real console; the plain path already printed each
@@ -428,7 +496,7 @@ internal sealed class AgentWorkspace : IDisposable
                     case AgentEvent.Ready:
                         EndTurnLifecycle();
                         UpdateRow(AgentStatus.Ready);
-                        InputQueue.MarkReady();
+                        MarkReady();
                         TryFlushBuffer();
                         break;
 
@@ -590,7 +658,12 @@ internal sealed class AgentWorkspace : IDisposable
                 if (!string.IsNullOrWhiteSpace(sentence))
                 {
                     if (SubscribesToOthers) RecordMeetingLine(completed.FromMic, sentence);
-                    SubmitUtterance(sentence, completed.FromMic);
+                    SubmitCompletedSpeech(sentence, completed.FromMic);
+                }
+
+                else
+                {
+                    lock (_speechGate) _speechHold.Completed(completed.FromMic, SpeechClock());
                 }
 
                 // Kept here because this refresh also covers an empty or
@@ -600,6 +673,7 @@ internal sealed class AgentWorkspace : IDisposable
                 break;
 
             case TranscriptionEvent.SpeechDetected speech:
+                lock (_speechGate) _speechHold.SpeechDetected(speech.FromMic);
                 // Activity lives in the hint line — the status label only
                 // ever shows the connection state (connected/reconnecting/
                 // failed), so it stays untouched here.
@@ -608,11 +682,13 @@ internal sealed class AgentWorkspace : IDisposable
                 break;
 
             case TranscriptionEvent.Decoding decoding:
+                lock (_speechGate) _speechHold.Decoding(decoding.FromMic, SpeechClock());
                 SetHint(TranscribingHint(decoding.FromMic), Display.HistoryColor.Ok);
                 UpdateTranscript();
                 break;
 
-            case TranscriptionEvent.CandidateDropped:
+            case TranscriptionEvent.CandidateDropped dropped:
+                lock (_speechGate) _speechHold.CandidateDropped(dropped.FromMic, SpeechClock());
                 // The decode finished but the audio was judged non-speech:
                 // nothing is shown, sent or appended, and the hint returns
                 // to the idle prompt instead of staying on "Transcribing…".
@@ -785,7 +861,9 @@ internal sealed class AgentWorkspace : IDisposable
 
     internal void UpdateTranscript()
     {
-        var lines = InputQueue.Snapshot()
+        QueuedItem.Speech[] held;
+        lock (_speechGate) held = _speechHold.Snapshot();
+        var lines = InputQueue.Snapshot().Concat(held)
             .Select(line => new Display.TranscriptLine(
                 line.Text, Orchestrator.SpeakerColor(line.FromMic, SubscribesToOthers)))
             .ToArray();

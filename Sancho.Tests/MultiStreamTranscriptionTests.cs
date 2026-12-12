@@ -86,8 +86,13 @@ public sealed class MultiStreamTranscriptionTests
             One(new TranscriptionEvent.Completed("hello", FromMic: true, AgentId: "second")),
             capture, CancellationToken.None);
 
-        Assert.Empty(first.InputQueue.Snapshot());
-        Assert.Collection(second.InputQueue.Snapshot(), item => Assert.Equal("hello", item.Text));
+        first.InputQueue.MarkReady();
+        second.InputQueue.MarkReady();
+        first.SpeechClock = second.SpeechClock = () => Environment.TickCount64 + 5000;
+        first.TickSpeechHold();
+        second.TickSpeechHold();
+        Assert.Empty(((RecordingAgent)first.Agent!).Sent);
+        Assert.Equal(new[] { "hello" }, ((RecordingAgent)second.Agent!).Sent);
     }
 
     private static async IAsyncEnumerable<TranscriptionEvent> One(TranscriptionEvent evt)

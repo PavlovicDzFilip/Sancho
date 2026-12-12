@@ -304,21 +304,34 @@ public sealed class LocalTranscriptionService(
             var segment = vad.Front();
             vad.Pop();
             if (segment.Samples.Length < VadSampleRate / 2 || !hadSpeech)
-                continue; // shorter than 500 ms of speech: noise, not an utterance
+            {
+                if (hadSpeech)
+                {
+                    events.TryWrite(new TranscriptionEvent.Decoding(isMic, agentId));
+                    events.TryWrite(new TranscriptionEvent.CandidateDropped(isMic, agentId));
+                    hadSpeech = false;
+                }
+                continue;
+            }
 
             events.TryWrite(new TranscriptionEvent.Decoding(isMic, agentId));
 
             string transcript;
             float[] decodedAudio;
             metrics?.DecodeStarted();
+            metrics?.DecodeActive();
             var waitStart = Stopwatch.GetTimestamp();
-            lock (_decodeLock)
+            try
             {
-                metrics?.LockAcquired(Stopwatch.GetElapsedTime(waitStart));
-                var decodeStart = Stopwatch.GetTimestamp();
-                (transcript, decodedAudio) = Decode(recognizer, pending);
-                metrics?.DecodeCompleted(Stopwatch.GetElapsedTime(decodeStart));
+                lock (_decodeLock)
+                {
+                    metrics?.LockAcquired(Stopwatch.GetElapsedTime(waitStart));
+                    var decodeStart = Stopwatch.GetTimestamp();
+                    (transcript, decodedAudio) = Decode(recognizer, pending);
+                    metrics?.DecodeCompleted(Stopwatch.GetElapsedTime(decodeStart));
+                }
             }
+            finally { metrics?.DecodeInactive(); }
 
             pending.Clear();
             hadSpeech = false;

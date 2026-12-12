@@ -29,7 +29,7 @@ internal static class OrchestratorTestSeams
         ILocalCommandRunner? commandRunner = null,
         ILogger<Orchestrator>? logger = null,
         ILoggerFactory? loggerFactory = null,
-        bool subscribesToOthers = false)
+        bool subscribesToOthers = false, string? directory = null)
     {
         var resolvedLogger = logger ?? NullLogger<Orchestrator>.Instance;
         var factory = loggerFactory ?? new DelegatingLoggerFactory(resolvedLogger);
@@ -38,7 +38,7 @@ internal static class OrchestratorTestSeams
             transcriptionService,
             cliArgs,
             [CreateWorkspace(cliArgs, agentService, display, micMonitor, commandRunner, factory,
-                subscribesToOthers: subscribesToOthers)],
+                directory: directory, subscribesToOthers: subscribesToOthers)],
             display,
             micMonitor,
             resolvedLogger);
@@ -65,7 +65,7 @@ internal static class OrchestratorTestSeams
         var workspace = new AgentWorkspace(
             new AgentDescriptor(id ?? display.SelectedAgentId, number, displayName ?? id ?? display.SelectedAgentId),
             agentService,
-            directory ?? ResolveDirectory(cliArgs),
+            directory ?? Directory.GetCurrentDirectory(),
             subscribesToOthers,
             thread,
             new StreamMute(),
@@ -100,12 +100,6 @@ internal static class OrchestratorTestSeams
             logger ?? NullLogger<Orchestrator>.Instance, rosterEntries, createWorkspace, persistRoster,
             keyboard, installedBackends, defaultBackend, launchDirectory,
             pickerDirectoryExists, pickerGetDirectories);
-
-    private static string ResolveDirectory(CliArgs cliArgs)
-        // Keep a missing --dir as missing: the local lane must give up, exactly
-        // as the old ResolveWorkingDirectory-based lane did.
-        => Path.TrimEndingDirectorySeparator(
-            Path.GetFullPath(cliArgs.DirectoryPath ?? Directory.GetCurrentDirectory()));
 
     /// <summary>The selected pane's history as one string, for assertions.</summary>
     internal static string History(Display display)

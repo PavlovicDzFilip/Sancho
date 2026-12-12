@@ -48,7 +48,7 @@ catch (UsageError ex)
 
 if (cliArgs.ShowHelp)
 {
-    AnsiConsole.Write(HelpText.Render(cliArgs.HelpCommandPath));
+    AnsiConsole.Write(HelpText.Render());
     return 0;
 }
 
@@ -58,31 +58,18 @@ if (cliArgs.ShowVersion)
     return 0;
 }
 
-if (cliArgs.Command is "config")
-{
-    try
-    {
-        return ConfigCommand.Handle(cliArgs.CommandArgs);
-    }
-    catch (Exception ex) when (ex is UsageError or ConfigException)
-    {
-        AnsiConsole.MarkupLine($"[red]{Markup.Escape(ex.Message)}[/]");
-        return 2;
-    }
-}
-
 /// <summary>
 /// Resolves the global default agent CLI, with precedence
-/// <c>--agent</c> flag &gt; config file &gt; first-run PATH discovery.
+/// config file &gt; first-run PATH discovery.
 /// Discovery: exactly one installed CLI is picked and persisted to the
 /// config; several prompt the user with a selector (like the microphone
 /// picker); none fails with install hints. A roster with no backend inherits
 /// this one value, so detection runs once for the process. Returns
 /// <c>null</c> on fatal failure.
 /// </summary>
-static string? ResolveAgent(CliArgs cliArgs, SanchoConfig stored)
+static string? ResolveAgent(SanchoConfig stored)
 {
-    var explicitName = (cliArgs.Agent ?? stored.Agent)?.ToLowerInvariant();
+    var explicitName = stored.Agent?.ToLowerInvariant();
     if (explicitName is not null)
     {
         if (!AgentCatalog.IsKnownBackend(explicitName))
@@ -139,17 +126,7 @@ static string? ResolveAgent(CliArgs cliArgs, SanchoConfig stored)
 
 async Task<int> Run()
 {
-    string targetDir;
-    try
-    {
-        targetDir = cliArgs.ResolveWorkingDirectory();
-    }
-    catch (UsageError ex)
-    {
-        AnsiConsole.MarkupLine($"[red]{Markup.Escape(ex.Message)}[/]");
-        return 2;
-    }
-
+    var targetDir = Path.TrimEndingDirectorySeparator(Directory.GetCurrentDirectory());
     // ── Resolve configuration (defaults < ~/.sancho/config.json < flags) ──
     var stored = ConfigStore.Load();
     var interactiveRun = !System.Console.IsInputRedirected
@@ -181,20 +158,6 @@ async Task<int> Run()
     if (roster is not null)
     {
         // With a roster, each entry owns its directory/mode/subscription.
-        if (cliArgs.AgentArguments.Length > 0)
-        {
-            AnsiConsole.MarkupLine(
-                "[red]Arguments after -- cannot be used with an agent roster. Configure backend options for each workspace in New Agent instead.[/]");
-            return 2;
-        }
-
-        if (cliArgs.DirectoryPath is not null)
-        {
-            AnsiConsole.MarkupLine(
-                $"[red]--dir cannot be used with an agent roster ('{Markup.Escape(SanchoPaths.AgentsFile)}'). Configure each agent in the roster file instead.[/]");
-            return 2;
-        }
-
         // Roster and model warnings print before the alternate screen.
         foreach (var warning in roster.Warnings)
             AnsiConsole.MarkupLine($"[grey]{Markup.Escape(warning)}[/]");
@@ -202,7 +165,7 @@ async Task<int> Run()
             AnsiConsole.MarkupLine($"[grey]{Markup.Escape(warning)}[/]");
     }
 
-    // A roster entry with no explicit backend inherits --agent > config >
+    // A roster entry with no explicit backend inherits config >
     // auto-detect, resolved once for the whole process.
     var needsGlobalBackend = roster is null
         ? true
@@ -210,7 +173,7 @@ async Task<int> Run()
     string? globalBackend = null;
     if (needsGlobalBackend)
     {
-        globalBackend = ResolveAgent(cliArgs, stored);
+        globalBackend = ResolveAgent(stored);
         if (globalBackend is null)
             return 2;
     }
@@ -229,7 +192,6 @@ async Task<int> Run()
                 null,
                 Thread: null)
             {
-                AdditionalArguments = cliArgs.AgentArguments,
             },
             new AgentDescriptor(targetDir, 1, displayName),
             MissingDirectory: false));
@@ -271,13 +233,6 @@ async Task<int> Run()
         .Where(backend => backend is not null)
         .Distinct()
         .ToArray();
-    if (cliArgs.AgentArguments.Length > 0
-        && (backendNames.Contains("dummy") || planned.Count == 0 && globalBackend == "dummy"))
-    {
-        AnsiConsole.MarkupLine("[red]The dummy assistant does not accept agent arguments.[/]");
-        return 2;
-    }
-
     // ffmpeg is the capture backend on Linux/macOS; Windows uses the bundled
     // NAudio package and needs nothing beyond the .NET runtime.
     if (!OperatingSystem.IsWindows())
@@ -525,8 +480,6 @@ async Task<int> Run()
             var backendChoice = (AgentCreationChoice.BackendChoice)choice;
             var permissionMode = backendChoice.PermissionMode;
             var additionalArguments = backendChoice.AdditionalArguments.ToArray();
-            if (roster is null && runtimeEntries.Count == 0)
-                additionalArguments = [.. cliArgs.AgentArguments, .. additionalArguments];
             var meetingMode = backendChoice.MeetingMode;
             var leaf = AgentRoster.DisplayNameFor(directory);
             var names = runtimeEntries.Select(entry => entry.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);

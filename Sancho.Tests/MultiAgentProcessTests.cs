@@ -31,7 +31,8 @@ public class MultiAgentProcessTests
             // PATH gets a fake ffmpeg that exits 0; hermes stays absent. On
             // Windows ffmpeg is not checked, so an empty PATH is enough.
             var path = OperatingSystem.IsWindows() ? "" : CreateFfmpegShim(directory);
-            var result = await Run(directory, path, "--agent", "hermes");
+            File.WriteAllText(Path.Combine(directory, "config.json"), """{"agent":"hermes"}""");
+            var result = await Run(directory, path);
             Assert.Equal(2, result.ExitCode);
             Assert.Contains("hermes", result.Output, StringComparison.OrdinalIgnoreCase);
         }

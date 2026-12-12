@@ -387,13 +387,7 @@ public class WorkspaceViewTests
     [Fact]
     public void HelpFitsTheSidebarAtMinimumSize()
     {
-        var args = new CliArgs(
-            Agent: "claude", Model: "small", Command: null, CommandArgs: [],
-            ShowHelp: false, ShowVersion: false)
-        {
-            DirectoryPath = "./project",
-            AgentArguments = ["--dangerously-skip-permissions"],
-        };
+        var args = new CliArgs("small", false, false);
         var help = WorkspaceHelp.Compose(args, keyboardAvailable: true);
 
         var rows = Render(State(help: help));
@@ -466,7 +460,7 @@ public class WorkspaceViewTests
     public void HelpReflowsWhenTheSidebarNarrows()
     {
         var help = WorkspaceHelp.Compose(
-            CliArgs.Parse([]) with { Agent = "claude", Model = "small" },
+            CliArgs.Parse([]) with { Model = "small" },
             keyboardAvailable: true);
 
         var narrow = WorkspaceView.FoldLines(help, 80 / 4 - 2);

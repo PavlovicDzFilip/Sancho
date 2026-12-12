@@ -38,14 +38,8 @@ internal static class WorkspaceHelp
         }
 
         var flags = new List<string>();
-        if (args.Agent is not null)
-            flags.Add($"--agent {args.Agent}");
         if (args.Model is not null)
             flags.Add($"--model {args.Model}");
-        if (args.DirectoryPath is not null)
-            flags.Add($"--dir {args.DirectoryPath}");
-        if (args.AgentArguments.Length > 0)
-            flags.Add("-- ...");
 
         if (flags.Count > 0)
             lines.AddRange(flags);

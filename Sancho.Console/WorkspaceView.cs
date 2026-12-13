@@ -56,22 +56,6 @@ internal static class WorkspaceView
     private const string NewerHiddenCue = "▼ more below";
     private const int CueGap = 2;
 
-    /// <summary>True when the console can take the interactive alternate-screen UI.</summary>
-    internal static bool IsTerminalAnsiCapable()
-    {
-        if (System.Console.IsOutputRedirected)
-            return false;
-
-        try
-        {
-            return System.Console.WindowWidth > 0 && System.Console.WindowHeight > 0;
-        }
-        catch (Exception ex) when (ex is IOException or PlatformNotSupportedException)
-        {
-            return false;
-        }
-    }
-
     /// <summary>
     /// Renders the workspace to exactly <paramref name="height"/> text rows.
     /// The layout is computed from the supplied size, never queried.

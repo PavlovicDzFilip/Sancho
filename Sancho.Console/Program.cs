@@ -96,12 +96,12 @@ static string? ResolveAgent(SanchoConfig stored)
 
 async Task<int> Run()
 {
+    TerminalSupport.EnsureAnsiSupport();
+
     var targetDir = Path.TrimEndingDirectorySeparator(Directory.GetCurrentDirectory());
     // ── Resolve configuration (defaults < ~/.sancho/config.json < flags) ──
     var stored = ConfigStore.Load();
-    var interactiveRun = !Console.IsInputRedirected
-                         && !Console.IsOutputRedirected
-                         && WorkspaceView.IsTerminalAnsiCapable();
+    var interactiveRun = !Console.IsInputRedirected;
 
     // ── Roster ────────────────────────────────────────────────────
     AgentRosterLoadResult? roster;

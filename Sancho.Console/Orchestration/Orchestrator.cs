@@ -272,7 +272,7 @@ public sealed class Orchestrator
             workspace.SetInputAvailable(_keyboard.IsAvailable);
         _display.Start(WorkspaceHelp.Compose(_keyboard.IsAvailable));
 
-        if (_display.ShowRoster && !_display.IsPlain && _keyboard.IsAvailable && !_display.HasAgents)
+        if (_display.ShowRoster && _keyboard.IsAvailable && !_display.HasAgents)
             OpenAgentCreationDialog();
 
         foreach (var workspace in active)
@@ -900,7 +900,7 @@ public sealed class Orchestrator
             }
 
             RemoveWorkspace(workspace, parentId);
-            if (_display.ShowRoster && !_display.IsPlain && _keyboard.IsAvailable && !_display.HasAgents)
+            if (_display.ShowRoster && _keyboard.IsAvailable && !_display.HasAgents)
                 OpenAgentCreationDialog();
             return;
         }
@@ -952,7 +952,7 @@ public sealed class Orchestrator
                          ?? remainingIds.FirstOrDefault()
                          ?? "";
         RemoveWorkspace(workspace, fallbackId);
-        if (_display.ShowRoster && !_display.IsPlain && _keyboard.IsAvailable && !_display.HasAgents)
+        if (_display.ShowRoster && _keyboard.IsAvailable && !_display.HasAgents)
             OpenAgentCreationDialog();
     }
 

@@ -313,7 +313,7 @@ internal sealed class AgentWorkspace : IDisposable
         if (!InputQueue.AddVerbatim(message))
             return false;
 
-        PresentQueuedLine(message, fromMic: true);
+        PresentQueuedLine();
         return true;
     }
 
@@ -328,8 +328,8 @@ internal sealed class AgentWorkspace : IDisposable
 
     /// <summary>
     /// The single delivery funnel shared by a completed spoken utterance and an
-    /// ordinary typed commit. It owns meeting labelling, queue insertion, the
-    /// plain echo and the flush, and decides acceptance before
+    /// ordinary typed commit. It owns meeting labelling, queue insertion and
+    /// the flush, and decides acceptance before
     /// any output. Assumes a non-empty trimmed line. Returns false when delivery
     /// was refused, so the caller can keep the user's text.
     /// </summary>
@@ -350,7 +350,7 @@ internal sealed class AgentWorkspace : IDisposable
                 AddHeldSpeech(text, fromMic);
         }
 
-        PresentQueuedLine(text, fromMic);
+        PresentQueuedLine();
         return true;
     }
 
@@ -363,7 +363,7 @@ internal sealed class AgentWorkspace : IDisposable
             _speechHold.Completed(fromMic, SpeechClock());
             AddHeldSpeech(text, fromMic);
         }
-        PresentQueuedLine(text, fromMic);
+        PresentQueuedLine();
     }
 
     // Caller holds _speechGate. The hold owns the same 100-line policy as the
@@ -383,15 +383,10 @@ internal sealed class AgentWorkspace : IDisposable
     }
 
     /// <summary>
-    /// The shared presentation tail: plain output prints each line once at
-    /// capture, then the queue flush runs. Ordinary lines and unbatched agent
-    /// messages use the same speaker/plain decision.
+    /// The shared presentation tail flushes captured speech to the agent.
     /// </summary>
-    private void PresentQueuedLine(string text, bool fromMic)
+    private void PresentQueuedLine()
     {
-        if (_display.IsPlain)
-            AppendLine($"💬 {text}", Orchestrator.SpeakerColor(fromMic, SubscribesToOthers));
-
         TryFlushBuffer();
     }
 
@@ -416,9 +411,8 @@ internal sealed class AgentWorkspace : IDisposable
             var typed = InputQueue.TrySendTyped(Agent!.Send) ?? InputQueue.TrySend(Agent.Send);
             if (typed is not null)
             {
-                if (!_display.IsPlain)
-                    foreach (var line in typed)
-                        AppendLine($"💬 {line.Text}", Orchestrator.SpeakerColor(line.FromMic, SubscribesToOthers));
+                foreach (var line in typed)
+                    AppendLine($"💬 {line.Text}", Orchestrator.SpeakerColor(line.FromMic, SubscribesToOthers));
                 UpdateTranscript();
                 return;
             }
@@ -437,15 +431,8 @@ internal sealed class AgentWorkspace : IDisposable
                 }
             }
             if (batch is null) return;
-            // Colourise the whole batch only when meeting mode is on and the
-            // output is a real console; the plain path already printed each
-            // utterance at capture, so it must not echo the batch again.
-            var colorize = SubscribesToOthers && !_display.IsPlain;
-            if (!_display.IsPlain)
-            {
-                foreach (var line in batch)
-                    AppendLine($"💬 {line.Text}", Orchestrator.SpeakerColor(line.FromMic, colorize));
-            }
+            foreach (var line in batch)
+                AppendLine($"💬 {line.Text}", Orchestrator.SpeakerColor(line.FromMic, SubscribesToOthers));
             UpdateTranscript();
         }
         catch (InvalidOperationException ex)
@@ -745,15 +732,7 @@ internal sealed class AgentWorkspace : IDisposable
         if (SubscribesToOthers)
             suffix += StreamStatusSuffix(fromMic: false, othersMuted);
 
-        // The redirected stream never emits the live meter; only the muted
-        // indicators are part of its status text, and each prints when it
-        // changes. The helper is bare so no ANSI leaks onto the plain path.
-        var plain = _statusBase;
-        if (micMuted)
-            plain += "   " + MutedStatus(MicLabel);
-        if (othersMuted)
-            plain += "   " + MutedStatus("others");
-        _display.SetStatus(Id, _statusBase + suffix, plain, _statusColor);
+        _display.SetStatus(Id, _statusBase + suffix, _statusColor);
     }
 
     private string MicLabel => SubscribesToOthers ? "me" : "mic";

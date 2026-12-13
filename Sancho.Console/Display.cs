@@ -3,16 +3,9 @@ using Sancho.Console.Input;
 
 namespace Sancho.Console;
 
-/// <summary>Whether the surface owns the alternate screen or writes a plain stream.</summary>
-internal enum OutputMode
-{
-    Interactive,
-    Plain
-}
-
 /// <summary>
-/// The run's display facade: it owns the panes, selection, the output
-/// mode, the alternate-screen lifecycle and the per-row diff writer. The
+/// The run's display facade: it owns the panes, selection, the alternate-screen
+/// lifecycle and the per-row diff writer. The
 /// orchestrator pushes per-agent state here; this type never calls back into
 /// orchestration. Panel geometry belongs to <see cref="WorkspaceView"/>.
 /// </summary>
@@ -32,14 +25,11 @@ public sealed class Display : IDisposable
     private readonly object _renderLock = new();
     private readonly TextWriter _output;
     private readonly Func<(int Width, int Height)> _size;
-    private readonly Func<bool> _ansiSupported;
-    private readonly PlainOutput _plain;
     private readonly List<AgentPane> _panes = [];
     private readonly List<StyledLine> _emptyChat = [];
     private readonly Dictionary<string, AgentPane> _panesById = new(StringComparer.Ordinal);
     private readonly bool _showRoster;
 
-    private OutputMode _mode;
     private IReadOnlyList<string> _help = [];
     private AgentPane? _selectedPane;
     private int _selectedRowIndex;
@@ -75,25 +65,21 @@ public sealed class Display : IDisposable
 
     /// <summary>
     /// One queued transcript line plus the speaker styling to render it with.
-    /// <see cref="Color"/> is <c>null</c> outside meeting mode and whenever the
-    /// output path is plain, in which case the line renders uncoloured.
+    /// <see cref="Color"/> is <c>null</c> outside meeting mode.
     /// </summary>
     public readonly record struct TranscriptLine(string Text, HistoryColor? Color = null);
 
     public Display() : this(
         [ImplicitAgent],
         new ResolvingTextWriter(() => System.Console.Out),
-        ProductionSize,
-        System.Console.IsOutputRedirected ? OutputMode.Plain : OutputMode.Interactive)
+        ProductionSize)
     {
     }
 
     internal Display(
         TextWriter output,
-        Func<(int Width, int Height)> size,
-        OutputMode mode,
-        Func<bool>? ansiSupported = null)
-        : this([ImplicitAgent], output, size, mode, ansiSupported)
+        Func<(int Width, int Height)> size)
+        : this([ImplicitAgent], output, size)
     {
     }
 
@@ -105,7 +91,6 @@ public sealed class Display : IDisposable
         agents,
         new ResolvingTextWriter(() => System.Console.Out),
         ProductionSize,
-        System.Console.IsOutputRedirected ? OutputMode.Plain : OutputMode.Interactive,
         showRoster: showRoster)
     {
     }
@@ -114,16 +99,11 @@ public sealed class Display : IDisposable
         IReadOnlyList<AgentDescriptor> agents,
         TextWriter output,
         Func<(int Width, int Height)> size,
-        OutputMode mode,
-        Func<bool>? ansiSupported = null,
         bool showRoster = false)
     {
         _output = output;
         _size = size;
-        _mode = mode;
         _showRoster = showRoster;
-        _ansiSupported = ansiSupported ?? WorkspaceView.IsTerminalAnsiCapable;
-        _plain = new PlainOutput(output);
 
         foreach (var descriptor in agents)
         {
@@ -147,9 +127,6 @@ public sealed class Display : IDisposable
     /// <c>Sancho.Console.Input</c> namespace the facade already imports.
     /// </summary>
     public InputPanel InputRow => SelectedPane.InputRow;
-
-    /// <summary>True when the run writes the plain line stream instead of the workspace.</summary>
-    internal bool IsPlain => _mode == OutputMode.Plain;
 
     /// <summary>True when a roster exists and the Agents panel is visible.</summary>
     internal bool ShowRoster => _showRoster;
@@ -249,8 +226,8 @@ public sealed class Display : IDisposable
     internal void ClearTranscript(string agentId)
         => PaneFor(agentId).Transcript.Clear();
 
-    internal void SetStatus(string agentId, string text, string plainText, HistoryColor color)
-        => PaneFor(agentId).Transcript.SetStatus(text, plainText, color);
+    internal void SetStatus(string agentId, string text, HistoryColor color)
+        => PaneFor(agentId).Transcript.SetStatus(text, color);
 
     internal void SetInputAvailable(string agentId, bool available)
         => PaneFor(agentId).InputRow.SetAvailable(available);
@@ -362,10 +339,7 @@ public sealed class Display : IDisposable
     // ── Lifecycle ────────────────────────────────────────────────
 
     /// <summary>
-    /// Starts the surface. Plain mode writes the help lines once; interactive
-    /// mode enters the alternate screen and paints the first frame. A terminal
-    /// that cannot do ANSI degrades to plain before any frame bytes and replays
-    /// the retained help and chat exactly once.
+    /// Starts the interactive surface and paints the first frame.
     /// </summary>
     public void Start(IReadOnlyList<string> help)
     {
@@ -375,18 +349,6 @@ public sealed class Display : IDisposable
                 return;
 
             _help = help.ToArray();
-            if (IsPlain)
-            {
-                _plain.Help(_help);
-                return;
-            }
-
-            if (!_ansiSupported())
-            {
-                DegradeBeforeFrames();
-                return;
-            }
-
             try
             {
                 WriteRaw(EnterAlternateScreen);
@@ -403,7 +365,6 @@ public sealed class Display : IDisposable
             }
             catch (Exception ex) when (IsTerminalIo(ex))
             {
-                _mode = OutputMode.Plain;
                 TryRestoreScreen();
             }
         }
@@ -417,7 +378,6 @@ public sealed class Display : IDisposable
             if (_disposed)
                 return;
             TryRestoreScreen();
-            _plain.Done();
         }
     }
 
@@ -495,7 +455,7 @@ public sealed class Display : IDisposable
     {
         lock (_renderLock)
         {
-            if (!IsPlain && _started && !_disposed &&
+            if (_started && !_disposed &&
                 (_size() != (_lastWidth, _lastHeight) || _audioStatus != _renderedAudioStatus))
                 RepaintLocked();
         }
@@ -503,7 +463,7 @@ public sealed class Display : IDisposable
 
     private void RepaintLocked()
     {
-        if (IsPlain || !_started || _disposed)
+        if (!_started || _disposed)
             return;
 
         var (width, height) = _size();
@@ -539,9 +499,6 @@ public sealed class Display : IDisposable
         }
         catch (Exception ex) when (IsTerminalIo(ex))
         {
-            // Bytes may already be on screen: switch to the plain contract
-            // without replaying them, so no line is printed twice.
-            _mode = OutputMode.Plain;
             TryRestoreScreen();
         }
     }
@@ -621,15 +578,6 @@ public sealed class Display : IDisposable
                 : $"  - subagent {pane.DisplayName}";
             return new StyledLine($"{marker}{agentLabel}");
         }).ToArray();
-    }
-
-    private void DegradeBeforeFrames()
-    {
-        _mode = OutputMode.Plain;
-        _plain.Help(_help);
-        foreach (var pane in _panes)
-            foreach (var line in pane.History.Snapshot())
-                _plain.Line(line.Text);
     }
 
     private void TryRestoreScreen()
@@ -739,13 +687,7 @@ public sealed class Display : IDisposable
                     _pane.ChatFold.NoteTrimmed();
                 }
 
-                if (_display.IsPlain)
-                    _display._plain.Line(
-                        _pane.Id,
-                        _pane.DisplayName,
-                        styled.Text,
-                        labelAgents: _display._showRoster && _display._panes.Count > 1);
-                else if (_display.IsSelected(_pane))
+                if (_display.IsSelected(_pane))
                     _display.RepaintLocked();
             }
         }
@@ -801,31 +743,22 @@ public sealed class Display : IDisposable
                 _pane.QueueTrimmed += trimmed;
                 _pane.QueueSnapshot = snapshot;
 
-                // The pending marker and the live partial are interactive-only:
-                // the plain path stores them but never prints them.
-                if (!_display.IsPlain && _display.IsSelected(_pane))
+                if (_display.IsSelected(_pane))
                     _display.RepaintLocked();
             }
         }
 
         /// <summary>
-        /// Updates the pinned status row: the full interactive text for state
-        /// assertions and the plain-safe text (no meter) for redirected output.
+        /// Updates the pinned status row.
         /// </summary>
-        public void SetStatus(string text, string plainText, HistoryColor color)
+        public void SetStatus(string text, HistoryColor color)
         {
             lock (_display._renderLock)
             {
                 _pane.StatusText = text;
                 _pane.StatusColor = color;
 
-                if (_display.IsPlain)
-                    _display._plain.Status(
-                        _pane.Id,
-                        _pane.DisplayName,
-                        plainText,
-                        labelAgents: _display._showRoster && _display._panes.Count > 1);
-                else if (_display.IsSelected(_pane))
+                if (_display.IsSelected(_pane))
                     _display.RepaintLocked();
             }
         }

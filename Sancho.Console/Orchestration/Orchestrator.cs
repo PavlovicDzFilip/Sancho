@@ -4,7 +4,6 @@ using System.Collections.Concurrent;
 using Microsoft.Extensions.Logging;
 using Sancho.Console.Agents;
 using Sancho.Console.Audio;
-using Sancho.Console.Cli;
 using Sancho.Console.Config;
 using Sancho.Console.Input;
 using Sancho.Console.Transcription;
@@ -46,12 +45,14 @@ public sealed class Orchestrator
     private readonly WorkspaceRoster _roster;
     private readonly AudioSourceFactory _audioSourceFactory;
     private readonly LocalTranscriptionService _transcriptionService;
-    private readonly CliArgs _cliArgs;
     private readonly Display _display;
     private readonly AudioLevelMonitor _micMonitor;
     private readonly ILogger<Orchestrator> _logger;
     private readonly Func<int, string?, string, (AgentWorkspace Workspace, AgentRosterEntry Entry)>? _createWorkspace;
-    private readonly Func<int, AgentCreationChoice, (AgentWorkspace Workspace, AgentRosterEntry Entry)>? _createConfiguredWorkspace;
+
+    private readonly Func<int, AgentCreationChoice, (AgentWorkspace Workspace, AgentRosterEntry Entry)>?
+        _createConfiguredWorkspace;
+
     private readonly Func<AgentWorkspace, AgentService.SessionSummary, AgentWorkspace>? _createCodexChildWorkspace;
     private readonly Action<IReadOnlyList<AgentRosterEntry>>? _persistRoster;
     private readonly IReadOnlyList<string> _installedBackends;
@@ -103,7 +104,6 @@ public sealed class Orchestrator
     internal Orchestrator(
         AudioSourceFactory audioSourceFactory,
         LocalTranscriptionService transcriptionService,
-        CliArgs cliArgs,
         IReadOnlyList<AgentWorkspace> workspaces,
         Display display,
         AudioLevelMonitor micMonitor,
@@ -117,12 +117,12 @@ public sealed class Orchestrator
         string? launchDirectory = null,
         Func<string, bool>? pickerDirectoryExists = null,
         Func<string, string[]>? pickerGetDirectories = null,
-        Func<int, AgentCreationChoice, (AgentWorkspace Workspace, AgentRosterEntry Entry)>? createConfiguredWorkspace = null,
+        Func<int, AgentCreationChoice, (AgentWorkspace Workspace, AgentRosterEntry Entry)>? createConfiguredWorkspace =
+            null,
         Func<AgentWorkspace, AgentService.SessionSummary, AgentWorkspace>? createCodexChildWorkspace = null)
     {
         _audioSourceFactory = audioSourceFactory;
         _transcriptionService = transcriptionService;
-        _cliArgs = cliArgs;
         _roster = new WorkspaceRoster(workspaces);
         _display = display;
         _micMonitor = micMonitor;
@@ -204,6 +204,7 @@ public sealed class Orchestrator
             workspace.LocalLane.Stop();
             workspace.LocalLane.Complete();
         }
+
         await Task.WhenAll(
             _agentRuns.Values.Select(run => run.Task).Concat(_laneRuns.Values.Select(run => run.Task)));
         foreach (var run in _agentRuns.Values.Concat(_laneRuns.Values))
@@ -269,7 +270,7 @@ public sealed class Orchestrator
         var active = _roster.All.Where(workspace => !workspace.IsFailed).ToArray();
         foreach (var workspace in active)
             workspace.SetInputAvailable(_keyboard.IsAvailable);
-        _display.Start(WorkspaceHelp.Compose(_cliArgs, _keyboard.IsAvailable));
+        _display.Start(WorkspaceHelp.Compose(_keyboard.IsAvailable));
 
         if (_display.ShowRoster && !_display.IsPlain && _keyboard.IsAvailable && !_display.HasAgents)
             OpenAgentCreationDialog();
@@ -284,8 +285,8 @@ public sealed class Orchestrator
             // Render the transcript panel immediately so the task area is visible on startup.
             workspace.ClearTranscript();
             workspace.SetStatus(_transcriptionConnected
-                ? "transcription: connected"
-                : "transcription: connecting…",
+                    ? "transcription: connected"
+                    : "transcription: connecting…",
                 _transcriptionConnected ? Display.HistoryColor.Ok : Display.HistoryColor.Warn);
             workspace.SetHint(workspace.IdleHint, Display.HistoryColor.Dim);
             workspace.UpdateTranscript();
@@ -342,7 +343,8 @@ public sealed class Orchestrator
                         if (_workspaceOthersUnregister.Remove(workspace.Id, out var unregister))
                             unregister();
                         workspace.SetOthersSubscription(false);
-                        workspace.AppendLine($"System audio capture unavailable: {ex.Message}", Display.HistoryColor.Warn);
+                        workspace.AppendLine($"System audio capture unavailable: {ex.Message}",
+                            Display.HistoryColor.Warn);
                     }
 
                     await ReconcileLoopbackSessionUnderGateAsync().ConfigureAwait(false);
@@ -353,6 +355,7 @@ public sealed class Orchestrator
         {
             _loopbackLifecycleGate.Release();
         }
+
         foreach (var stream in streams)
             streamRegistrations.Writer.TryWrite(stream);
 
@@ -378,6 +381,7 @@ public sealed class Orchestrator
                     DiscoverCodexChildren(workspace, codex);
             }
         }
+
         foreach (var workspace in active)
             StartWorkspace(workspace, cts.Token);
 
@@ -445,6 +449,7 @@ public sealed class Orchestrator
             {
                 _loopbackLifecycleGate.Release();
             }
+
             System.Console.CancelKeyPress -= OnCancelKeyPress;
             foreach (var run in _agentRuns.Values.Concat(_laneRuns.Values))
                 run.Lifetime.Dispose();
@@ -488,7 +493,7 @@ public sealed class Orchestrator
 
             case InputCommand.InterruptOrQuit:
                 return HandleInterruptRequest(Clock(), InterruptSource.Key)
-                    == InterruptOutcome.Continue;
+                       == InterruptOutcome.Continue;
 
             case InputCommand.SelectNextAgent:
                 _display.SelectNextAgent();
@@ -549,7 +554,7 @@ public sealed class Orchestrator
                 return true;
             case InputCommand.InterruptOrQuit:
                 return HandleInterruptRequest(Clock(), InterruptSource.Key)
-                    == InterruptOutcome.Continue;
+                       == InterruptOutcome.Continue;
             case InputCommand.Scroll scroll:
                 dialog.MoveSelection(scroll.Direction == ScrollDirection.Older ? -1 : 1);
                 _display.SetCreationDialog(dialog);
@@ -632,7 +637,7 @@ public sealed class Orchestrator
         {
             case InputCommand.InterruptOrQuit:
                 return HandleInterruptRequest(Clock(), InterruptSource.Key)
-                    == InterruptOutcome.Continue;
+                       == InterruptOutcome.Continue;
             case InputCommand.InsertCharacter insert:
                 dialog.Insert(insert.Character);
                 _display.SetRenameDialog(dialog);
@@ -724,8 +729,11 @@ public sealed class Orchestrator
     private string? CreateAgent(AgentCreationChoice choice)
     {
         if ((_createWorkspace is null && _createConfiguredWorkspace is null) || _persistRoster is null
-            || _micFanOut is null || _othersFanOut is null || _streamMetrics is null
-            || _captureCts is null || _activeCts is null)
+                                                                             || _micFanOut is null ||
+                                                                             _othersFanOut is null ||
+                                                                             _streamMetrics is null
+                                                                             || _captureCts is null ||
+                                                                             _activeCts is null)
         {
             _logger.LogWarning("New Agent is unavailable before the interactive run is ready");
             return "New Agent is unavailable before the interactive run is ready.";
@@ -783,12 +791,13 @@ public sealed class Orchestrator
                     ReconcileLoopbackSessionUnderGateAsync().GetAwaiter().GetResult();
                 }
             }
+
             workspace.AppendLine("🎤 Live transcription + assistant started.");
             if (workspace.SubscribesToOthers)
                 workspace.AppendLine("🎤 Me + 🔊 Others — meeting mode, lines labeled Me/Others.");
             workspace.SetStatus(_transcriptionConnected
-                ? "transcription: connected"
-                : "transcription: connecting…",
+                    ? "transcription: connected"
+                    : "transcription: connecting…",
                 _transcriptionConnected ? Display.HistoryColor.Ok : Display.HistoryColor.Warn);
             workspace.SetHint(workspace.IdleHint, Display.HistoryColor.Dim);
             workspace.InitializeDisplay();
@@ -803,12 +812,17 @@ public sealed class Orchestrator
         {
             if (_workspaceOthersUnregister.Remove(workspace?.Id ?? "", out var unregisterOthers))
             {
-                try { unregisterOthers(); }
-                catch (Exception cleanupError) when (cleanupError is InvalidOperationException or IOException or ObjectDisposedException)
+                try
+                {
+                    unregisterOthers();
+                }
+                catch (Exception cleanupError) when (cleanupError is InvalidOperationException or IOException
+                                                         or ObjectDisposedException)
                 {
                     _logger.LogWarning(cleanupError, "Could not fully unregister failed agent Others stream");
                 }
             }
+
             try
             {
                 unregisterStreams?.Invoke();
@@ -820,6 +834,7 @@ public sealed class Orchestrator
             {
                 _logger.LogWarning(cleanupError, "Could not fully unregister failed agent streams");
             }
+
             if (workspace is not null)
             {
                 if (rosterAdded)
@@ -838,6 +853,7 @@ public sealed class Orchestrator
                     _logger.LogWarning(cleanupError, "Could not fully dispose the failed agent workspace");
                 }
             }
+
             if (loopbackGateHeld)
                 ReconcileLoopbackSessionUnderGateAsync().GetAwaiter().GetResult();
             if (persistenceAttempted)
@@ -852,6 +868,7 @@ public sealed class Orchestrator
                     _logger.LogCritical(rollbackError, "Could not roll back a failed agent roster save");
                 }
             }
+
             _rosterEntries.Clear();
             _rosterEntries.AddRange(previousEntries);
             _logger.LogError("Could not create agent workspace: {Message}", ex.Message);
@@ -881,6 +898,7 @@ public sealed class Orchestrator
                 if (workspace.Thread is { } childThreadId)
                     _dismissedCodexChildren.TryAdd((parentId, childThreadId), 0);
             }
+
             RemoveWorkspace(workspace, parentId);
             if (_display.ShowRoster && !_display.IsPlain && _keyboard.IsAvailable && !_display.HasAgents)
                 OpenAgentCreationDialog();
@@ -910,10 +928,12 @@ public sealed class Orchestrator
             {
                 _closedCodexParents.TryAdd((id, parentThreadId), 0);
             }
+
             children = _roster.All
                 .Where(candidate => candidate.Descriptor.ParentId == id)
                 .ToArray();
         }
+
         foreach (var child in children)
         {
             if (child.Thread is { } childThreadId)
@@ -928,9 +948,9 @@ public sealed class Orchestrator
             .Where(agentId => agentId != id && children.All(child => child.Id != agentId))
             .ToArray();
         var fallbackId = remainingIds.FirstOrDefault(agentId =>
-                              _roster.ById(agentId)?.Descriptor.ParentId is null)
-                          ?? remainingIds.FirstOrDefault()
-                          ?? "";
+                             _roster.ById(agentId)?.Descriptor.ParentId is null)
+                         ?? remainingIds.FirstOrDefault()
+                         ?? "";
         RemoveWorkspace(workspace, fallbackId);
         if (_display.ShowRoster && !_display.IsPlain && _keyboard.IsAvailable && !_display.HasAgents)
             OpenAgentCreationDialog();
@@ -985,7 +1005,6 @@ public sealed class Orchestrator
                     laneRun.Lifetime.Dispose();
                 workspace.Dispose();
             }
-
         }
         finally
         {
@@ -999,6 +1018,7 @@ public sealed class Orchestrator
             }
         }
     }
+
     /// <summary>
     /// The one Ctrl+C path for both the intercepted key and SIGINT. Take the
     /// quit-arm gate, briefly read the selection, then release the gate before
@@ -1119,9 +1139,9 @@ public sealed class Orchestrator
         }
 
         foreach (var session in sessions
-            .Where(session => session.Resume == AgentService.ResumeClassification.Subagent
-                              && session.ParentThreadId == parentThreadId)
-            .OrderBy(session => session.Id, StringComparer.Ordinal))
+                     .Where(session => session.Resume == AgentService.ResumeClassification.Subagent
+                                       && session.ParentThreadId == parentThreadId)
+                     .OrderBy(session => session.Id, StringComparer.Ordinal))
         {
             lock (_codexChildGate)
             {
@@ -1138,7 +1158,8 @@ public sealed class Orchestrator
                 {
                     child = createChildWorkspace(parent, session);
                     if (child.Descriptor.ParentId != parent.Id || child.Thread != session.Id)
-                        throw new InvalidOperationException("The child workspace factory returned mismatched Codex subagent identity.");
+                        throw new InvalidOperationException(
+                            "The child workspace factory returned mismatched Codex subagent identity.");
                     if (!_roster.CanAdd(child))
                     {
                         child.Dispose();
@@ -1150,8 +1171,8 @@ public sealed class Orchestrator
                     child.TurnEnded += () => OnWorkspaceTurnEnded(child.Id);
                     child.SetInputAvailable(_keyboard.IsAvailable);
                     child.SetStatus(_transcriptionConnected
-                        ? "transcription: connected"
-                        : "transcription: connecting…",
+                            ? "transcription: connected"
+                            : "transcription: connecting…",
                         _transcriptionConnected ? Display.HistoryColor.Ok : Display.HistoryColor.Warn);
                     child.SetHint(child.IdleHint, Display.HistoryColor.Dim);
                     child.InitializeDisplay();
@@ -1165,8 +1186,10 @@ public sealed class Orchestrator
                 {
                     if (child is not null)
                         RemoveWorkspace(child, parent.Id);
-                    _logger.LogWarning(ex, "Could not open Codex subagent {ThreadId} under {WorkspaceId}", session.Id, parent.Id);
-                    parent.AppendLine($"Could not open subagent {session.Id[..Math.Min(session.Id.Length, 8)]}: {ex.Message}",
+                    _logger.LogWarning(ex, "Could not open Codex subagent {ThreadId} under {WorkspaceId}", session.Id,
+                        parent.Id);
+                    parent.AppendLine(
+                        $"Could not open subagent {session.Id[..Math.Min(session.Id.Length, 8)]}: {ex.Message}",
                         Display.HistoryColor.Warn);
                 }
             }
@@ -1246,6 +1269,7 @@ public sealed class Orchestrator
         var micStream = (workspace.Id, true, micBuffer.ReadAllAsync());
 
         var cleaned = 0;
+
         void Unregister()
         {
             if (Interlocked.Exchange(ref cleaned, 1) != 0)
@@ -1297,10 +1321,12 @@ public sealed class Orchestrator
         }
 
         var cleaned = 0;
+
         void OnWorkspaceFailed()
         {
             _ = HandleWorkspaceOthersFailureAsync(workspace, Unregister);
         }
+
         void Unregister()
         {
             if (Interlocked.Exchange(ref cleaned, 1) != 0)
@@ -1310,6 +1336,7 @@ public sealed class Orchestrator
             buffer.Abort();
             metrics.TryRemove((workspace.Id, false), out _);
         }
+
         workspace.FailedEvent += OnWorkspaceFailed;
         return Unregister;
     }
@@ -1435,7 +1462,8 @@ public sealed class Orchestrator
                 if (_workspaceOthersUnregister.Remove(workspace.Id, out var unregister))
                     unregister();
                 workspace.SetOthersSubscription(false);
-                workspace.AppendLine("System audio capture ended; Others audio is no longer active.", Display.HistoryColor.Warn);
+                workspace.AppendLine("System audio capture ended; Others audio is no longer active.",
+                    Display.HistoryColor.Warn);
             }
 
             await session.DisposeAsync().ConfigureAwait(false);
@@ -1486,14 +1514,17 @@ public sealed class Orchestrator
         StreamMute mute) : ChannelWriter<byte[]>
     {
         public override bool TryWrite(byte[] item) => mute.Forward(item, inner);
+
         public override ValueTask<bool> WaitToWriteAsync(CancellationToken cancellationToken = default)
             => inner.WaitToWriteAsync(cancellationToken);
+
         public override async ValueTask WriteAsync(byte[] item, CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (!TryWrite(item))
                 throw new ChannelClosedException();
         }
+
         public override bool TryComplete(Exception? error = null) => inner.TryComplete(error);
     }
 
@@ -1550,6 +1581,7 @@ public sealed class Orchestrator
                     workspace.SpeechClock = Clock;
                     workspace.TickSpeechHold();
                 }
+
                 RenderStatus();
                 await Task.Delay(100, ct);
             }

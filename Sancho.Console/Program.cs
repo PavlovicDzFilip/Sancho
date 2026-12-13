@@ -1,17 +1,18 @@
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
 using System.Diagnostics;
 using System.Text;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Sancho.Console;
+using Sancho.Console.Agents;
 using Sancho.Console.Audio;
-using Sancho.Console.Cli;
 using Sancho.Console.Config;
 using Sancho.Console.LocalCommands;
 using Sancho.Console.Orchestration;
-using Sancho.Console.Agents;
 using Sancho.Console.Transcription;
 using Serilog;
+using Serilog.Core;
 using Spectre.Console;
+
 // Display is in the root namespace
 
 // Unicode output: Windows consoles default to a legacy codepage and render
@@ -33,31 +34,6 @@ catch (Exception ex) when (ex is IOException or PlatformNotSupportedException)
 // native 16 kHz, so sherpa never builds a resampler.)
 Environment.SetEnvironmentVariable("SHERPA_ONNX_LOG_LEVEL", "WARNING");
 
-// ── CLI surface: help, version, and config don't need any services ──
-CliArgs cliArgs;
-try
-{
-    cliArgs = CliArgs.Parse(args);
-}
-catch (UsageError ex)
-{
-    AnsiConsole.MarkupLine($"[red]{Markup.Escape(ex.Message)}[/]");
-    AnsiConsole.MarkupLine("[grey]Run 'sancho --help' for usage.[/]");
-    return 2;
-}
-
-if (cliArgs.ShowHelp)
-{
-    AnsiConsole.Write(HelpText.Render());
-    return 0;
-}
-
-if (cliArgs.ShowVersion)
-{
-    AnsiConsole.MarkupLine(HelpText.Version);
-    return 0;
-}
-
 // Resolve the default backend once for all roster entries without a backend.
 static string? ResolveAgent(SanchoConfig stored)
 {
@@ -66,9 +42,11 @@ static string? ResolveAgent(SanchoConfig stored)
     {
         if (!AgentCatalog.IsKnownBackend(explicitName))
         {
-            AnsiConsole.MarkupLine($"[red]Agent '{explicitName}' is not supported yet. Use 'claude', 'cursor', 'hermes', 'codex' or 'dummy'.[/]");
+            AnsiConsole.MarkupLine(
+                $"[red]Agent '{explicitName}' is not supported yet. Use 'claude', 'cursor', 'hermes', 'codex' or 'dummy'.[/]");
             return null;
         }
+
         return explicitName;
     }
 
@@ -122,18 +100,8 @@ async Task<int> Run()
     // ── Resolve configuration (defaults < ~/.sancho/config.json < flags) ──
     var stored = ConfigStore.Load();
     var interactiveRun = !Console.IsInputRedirected
-        && !Console.IsOutputRedirected
-        && WorkspaceView.IsTerminalAnsiCapable();
-
-    // The whisper model size: config key or --model flag; small is the default.
-    var modelName = (cliArgs.Model ?? stored.Model ?? WhisperModels.DefaultSize).ToLowerInvariant();
-    var whisperSpec = WhisperModels.TryGet(modelName);
-    if (whisperSpec is null)
-    {
-        AnsiConsole.MarkupLine(
-            $"[red]Model '{modelName}' is not supported. Use {string.Join(", ", WhisperModels.SupportedSizes)}.[/]");
-        return 2;
-    }
+                         && !Console.IsOutputRedirected
+                         && WorkspaceView.IsTerminalAnsiCapable();
 
     // ── Roster ────────────────────────────────────────────────────
     AgentRosterLoadResult? roster;
@@ -153,15 +121,11 @@ async Task<int> Run()
         // Roster and model warnings print before the alternate screen.
         foreach (var warning in roster.Warnings)
             AnsiConsole.MarkupLine($"[grey]{Markup.Escape(warning)}[/]");
-        foreach (var warning in AgentRoster.ModelWarnings(roster.Entries, modelName))
-            AnsiConsole.MarkupLine($"[grey]{Markup.Escape(warning)}[/]");
     }
 
     // A roster entry with no explicit backend inherits config >
     // auto-detect, resolved once for the whole process.
-    var needsGlobalBackend = roster is null
-        ? true
-        : roster.Entries.Any(entry => entry.Backend is null) || interactiveRun;
+    var needsGlobalBackend = roster is null || (roster.Entries.Any(entry => entry.Backend is null) || interactiveRun);
     string? globalBackend = null;
     if (needsGlobalBackend)
     {
@@ -181,7 +145,6 @@ async Task<int> Run()
                 targetDir,
                 globalBackend,
                 false,
-                null,
                 Thread: null),
             new AgentDescriptor(targetDir, 1, displayName),
             MissingDirectory: false));
@@ -273,10 +236,8 @@ async Task<int> Run()
     services.AddSingleton(sp => new AudioSourceFactory(
         sp.GetRequiredService<ILoggerFactory>(), sp.GetRequiredService<IAudioStatusSink>()));
     services.AddSingleton<ILocalCommandRunner, ShellCommandRunner>();
-    services.AddSingleton(whisperSpec); // resolved above: defaults < config < flags
     services.AddSingleton<LocalSttModels>();
     services.AddSingleton<LocalTranscriptionService>();
-    services.AddSingleton(cliArgs);
 
     try
     {
@@ -300,6 +261,7 @@ async Task<int> Run()
 
         // Verification spawns the backend CLI; do it once per distinct name.
         var availability = new Dictionary<string, bool>(StringComparer.Ordinal);
+
         bool IsAvailable(string backend)
         {
             if (!availability.TryGetValue(backend, out var available))
@@ -308,6 +270,7 @@ async Task<int> Run()
         }
 
         var verified = new HashSet<string>(StringComparer.Ordinal);
+
         void VerifyOnce(string backend)
         {
             if (verified.Add(backend))
@@ -338,12 +301,14 @@ async Task<int> Run()
                 ThreadResolution.PinnedMissing => plannedAgent with
                 {
                     Session = null,
-                    ThreadNote = $"Pinned thread '{plannedAgent.Entry.Thread}' was not found — starting a fresh session.",
+                    ThreadNote =
+                    $"Pinned thread '{plannedAgent.Entry.Thread}' was not found — starting a fresh session.",
                 },
                 ThreadResolution.PinnedUnavailable => plannedAgent with
                 {
                     Session = null,
-                    ThreadNote = $"Pinned thread '{plannedAgent.Entry.Thread}' is unavailable for resume — starting a fresh session.",
+                    ThreadNote =
+                    $"Pinned thread '{plannedAgent.Entry.Thread}' is unavailable for resume — starting a fresh session.",
                 },
                 ThreadResolution.Fresh => plannedAgent with { Session = null },
                 _ => throw new UnreachableException("Unhandled thread resolution."),
@@ -446,12 +411,14 @@ async Task<int> Run()
                     $"[yellow]Agent '{Markup.Escape(entry.Name)}': {Markup.Escape(note)}[/]");
                 workspace.AppendLine($"⚠ {note}", Display.HistoryColor.Warn);
             }
+
             if (failure is not null)
                 workspace.Fail(failure);
             workspaces.Add(workspace);
         }
 
         var runtimeEntries = planned.Select(agent => agent.Entry).ToList();
+
         (AgentWorkspace Workspace, AgentRosterEntry Entry) CreateRuntimeWorkspace(
             int number, AgentCreationChoice choice)
         {
@@ -490,7 +457,6 @@ async Task<int> Run()
                 directory,
                 backend,
                 meetingMode,
-                null,
                 thread)
             {
                 PermissionMode = permissionMode,
@@ -520,9 +486,10 @@ async Task<int> Run()
             lock (runtimeEntries)
             {
                 parentEntry = runtimeEntries.FirstOrDefault(entry => entry.Name == parent.Id)
-                    ?? throw new InvalidOperationException(
-                        $"Could not find the persisted settings for parent agent '{parent.Id}'.");
+                              ?? throw new InvalidOperationException(
+                                  $"Could not find the persisted settings for parent agent '{parent.Id}'.");
             }
+
             var childName = string.IsNullOrWhiteSpace(childSession.SubagentName)
                 ? childSession.Id[..Math.Min(childSession.Id.Length, 8)]
                 : childSession.SubagentName;
@@ -587,7 +554,6 @@ async Task<int> Run()
         var orchestrator = new Orchestrator(
             provider.GetRequiredService<AudioSourceFactory>(),
             provider.GetRequiredService<LocalTranscriptionService>(),
-            cliArgs,
             workspaces,
             display,
             micMonitor,
@@ -629,7 +595,7 @@ internal static class ConsoleLogging
     /// Message-only console sink (no level, category, or timestamp prefix), so
     /// ANSI escape codes in messages render as colour rather than literal text.
     /// </summary>
-    internal static Serilog.Core.Logger CreateLogger() =>
+    internal static Logger CreateLogger() =>
         new LoggerConfiguration()
             .MinimumLevel.Information()
             .WriteTo.Console(outputTemplate: "{Message:lj}{NewLine}{Exception}")

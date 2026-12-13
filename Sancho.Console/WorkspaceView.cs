@@ -61,8 +61,6 @@ internal static class WorkspaceView
     {
         if (System.Console.IsOutputRedirected)
             return false;
-        if (string.Equals(Environment.GetEnvironmentVariable("TERM"), "dumb", StringComparison.OrdinalIgnoreCase))
-            return false;
 
         try
         {

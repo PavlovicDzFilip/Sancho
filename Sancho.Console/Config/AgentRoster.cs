@@ -1,7 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Sancho.Console.Agents;
-using Sancho.Console.Transcription;
 
 namespace Sancho.Console.Config;
 
@@ -14,7 +13,6 @@ public sealed record AgentRosterEntry(
     string Directory,
     string? Backend,
     bool Others,
-    string? Model,
     string? Thread)
 {
     public string? PermissionMode { get; init; }
@@ -47,7 +45,6 @@ public static class AgentRoster
                 Backend = entry.Backend,
                 Mode = "agent",
                 Others = entry.Others,
-                Model = entry.Model,
                 PermissionMode = entry.PermissionMode,
                 AdditionalArguments = entry.AdditionalArguments.ToList(),
             }).Cast<AgentRosterJsonEntry?>().ToList(),
@@ -109,13 +106,10 @@ public static class AgentRoster
         if (document.Agents.Count == 0)
             return null;
 
-        var hasLegacyNotesConfiguration = document.Agents.Any(HasLegacyNotesConfiguration);
         var parsed = new List<ParsedEntry>(document.Agents.Count);
         for (var index = 0; index < document.Agents.Count; index++)
         {
             var raw = document.Agents[index] ?? new AgentRosterJsonEntry();
-            if (IsLegacyNotesEntry(raw))
-                continue;
 
             var name = string.IsNullOrWhiteSpace(raw.Name) ? null : raw.Name.Trim();
             if (!string.IsNullOrWhiteSpace(raw.Mode)
@@ -150,7 +144,6 @@ public static class AgentRoster
                 directory,
                 backend,
                 raw.Others ?? false,
-                ParseModel(index, name, raw.Model),
                 thread,
                 permissionMode,
                 additionalArguments));
@@ -160,42 +153,21 @@ public static class AgentRoster
         var entries = parsed
             .Select((entry, index) => new AgentRosterEntry(
                 names[index], entry.Directory, entry.Backend,
-                entry.Others, entry.Model, entry.Thread)
+                entry.Others, entry.Thread)
             {
                 PermissionMode = entry.PermissionMode,
                 AdditionalArguments = entry.AdditionalArguments,
             })
             .ToArray();
 
-        if (hasLegacyNotesConfiguration)
-        {
-            try
-            {
-                Save(entries, path);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                throw new RosterException(
-                    $"Could not remove legacy Notes entries from agents file '{path}': {ex.Message}");
-            }
-        }
-
         return entries.Length == 0 ? null : new AgentRosterLoadResult(entries, []);
     }
-
-    private static bool HasLegacyNotesConfiguration(AgentRosterJsonEntry? entry)
-        => entry is not null && (entry.Notes.HasValue || IsLegacyNotesEntry(entry));
-
-    private static bool IsLegacyNotesEntry(AgentRosterJsonEntry? entry)
-        => entry is not null && (entry.Notes == true
-            || string.Equals(entry.Mode?.Trim(), "notes", StringComparison.OrdinalIgnoreCase));
 
     private sealed record ParsedEntry(
         string? RawName,
         string Directory,
         string? Backend,
         bool Others,
-        string? Model,
         string? Thread,
         string? PermissionMode,
         IReadOnlyList<string> AdditionalArguments);
@@ -224,19 +196,6 @@ public static class AgentRoster
         }
     }
 
-    /// <summary>
-    /// One warning per entry whose roster model differs from the run's resolved
-    /// model; the differing value is ignored, never applied.
-    /// </summary>
-    internal static IReadOnlyList<string> ModelWarnings(
-        IReadOnlyList<AgentRosterEntry> entries, string runModel)
-        => entries
-            .Where(entry => entry.Model is not null
-                && !string.Equals(entry.Model, runModel, StringComparison.OrdinalIgnoreCase))
-            .Select(entry =>
-                $"Agent '{entry.Name}': model '{entry.Model}' is ignored — this run uses '{runModel}'.")
-            .ToArray();
-
     private static bool IsKnownBackend(string name) => AgentCatalog.IsKnownBackend(name);
 
     private static string? ParseBackend(int index, string? name, string? backend)
@@ -246,17 +205,6 @@ public static class AgentRoster
         var normalized = backend.Trim().ToLowerInvariant();
         if (!IsKnownBackend(normalized))
             throw EntryError(index, name, $"unknown backend '{backend}'.");
-        return normalized;
-    }
-
-    private static string? ParseModel(int index, string? name, string? model)
-    {
-        if (string.IsNullOrWhiteSpace(model))
-            return null;
-        var normalized = model.Trim().ToLowerInvariant();
-        if (WhisperModels.TryGet(normalized) is null)
-            throw EntryError(index, name,
-                $"unknown model '{model}' (use {string.Join(", ", WhisperModels.SupportedSizes)}).");
         return normalized;
     }
 
@@ -336,10 +284,7 @@ internal sealed class AgentRosterJsonEntry
     public string? Thread { get; set; }
     public string? Backend { get; set; }
     public string? Mode { get; set; }
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public bool? Notes { get; set; }
     public bool? Others { get; set; }
-    public string? Model { get; set; }
     public string? PermissionMode { get; set; }
     public List<string>? AdditionalArguments { get; set; }
 }

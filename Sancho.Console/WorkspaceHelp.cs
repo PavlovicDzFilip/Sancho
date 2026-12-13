@@ -1,5 +1,3 @@
-using Sancho.Console.Cli;
-
 namespace Sancho.Console;
 
 /// <summary>
@@ -13,7 +11,7 @@ internal static class WorkspaceHelp
     /// bordered body. Interactive controls appear only when the key reader is
     /// available; a redirected-stdin run gets flags only.
     /// </summary>
-    internal static IReadOnlyList<string> Compose(CliArgs args, bool keyboardAvailable)
+    internal static IReadOnlyList<string> Compose(bool keyboardAvailable)
     {
         var lines = new List<string> { "Sancho" };
 
@@ -37,12 +35,6 @@ internal static class WorkspaceHelp
             lines.Add("No interactive controls (input is redirected)");
         }
 
-        var flags = new List<string>();
-        if (args.Model is not null)
-            flags.Add($"--model {args.Model}");
-
-        if (flags.Count > 0)
-            lines.AddRange(flags);
 
         return lines;
     }

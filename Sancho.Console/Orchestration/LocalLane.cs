@@ -1,6 +1,5 @@
 using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
-using Sancho.Console.Cli;
 using Sancho.Console.LocalCommands;
 
 namespace Sancho.Console.Orchestration;
@@ -48,7 +47,7 @@ internal sealed class LocalLane : IDisposable
         {
             workingDirectory = _resolveDirectory();
         }
-        catch (UsageError ex)
+        catch (Exception ex)
         {
             // The lane cannot run anything. Close it so later `!` commits are
             // refused and keep the user's draft instead of being accepted and

@@ -157,7 +157,7 @@ internal sealed class AgentWorkspace : IDisposable
     private string ResolveDirectory()
     {
         if (!System.IO.Directory.Exists(Directory))
-            throw new Cli.UsageError($"Directory '{Directory}' does not exist.");
+            throw new Exception($"Directory '{Directory}' not found"); // TODO: Handle
         return Directory;
     }
 

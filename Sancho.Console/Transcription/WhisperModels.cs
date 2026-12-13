@@ -27,7 +27,7 @@ public sealed record WhisperModelSpec(
 public static class WhisperModels
 {
     /// <summary>Size used when neither the <c>model</c> config key nor <c>--model</c> sets one.</summary>
-    public const string DefaultSize = "small";
+    public const string DefaultSize = "medium";
 
     /// <summary>Sizes accepted by <c>--model</c> / the <c>model</c> config key, small to large.</summary>
     public static readonly string[] SupportedSizes = ["tiny", "base", "small", "medium"];

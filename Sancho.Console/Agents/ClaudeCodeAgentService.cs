@@ -115,23 +115,23 @@ public sealed class ClaudeCodeAgentService : AgentService
         {
             // Reset so the next natural result is not misclassified as interrupted.
             Interlocked.Exchange(ref _interruptRequested, 0);
-            _logger.LogWarning(ex, "Could not send an interrupt to {Executable}.", _executable);
+            _logger.LogWarning(ex, "Could not send an interrupt to {Executable}", _executable);
         }
     }
 
     /// <summary>Lists stored sessions for a target directory, newest first.</summary>
-    public static IReadOnlyList<AgentService.SessionSummary> ListSessions(
+    public static IReadOnlyList<SessionSummary> ListSessions(
         string sessionRoot, string targetDirectory)
     {
         var dir = GetSessionsDirectory(sessionRoot, targetDirectory);
         if (!Directory.Exists(dir))
-            return Array.Empty<AgentService.SessionSummary>();
+            return Array.Empty<SessionSummary>();
 
         return Directory.GetFiles(dir, "*.jsonl")
             .Select(file =>
             {
                 var id = Path.GetFileNameWithoutExtension(file);
-                return new AgentService.SessionSummary(
+                return new SessionSummary(
                     id,
                     File.GetLastWriteTime(file),
                     GetSessionTitle(sessionRoot, targetDirectory, id),
@@ -142,7 +142,7 @@ public sealed class ClaudeCodeAgentService : AgentService
     }
 
     /// <inheritdoc />
-    public override IReadOnlyList<AgentService.SessionSummary> ListSessions(string targetDirectory) =>
+    public override IReadOnlyList<SessionSummary> ListSessions(string targetDirectory) =>
         ListSessions(_sessionRoot, targetDirectory);
 
     /// <summary>

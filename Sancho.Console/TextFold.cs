@@ -155,7 +155,7 @@ internal static class TextFold
         while (enumerator.MoveNext())
         {
             var element = (string)enumerator.Current;
-            if (builder.Length > 0 && (builder + element).ToString().GetCellWidth() > width)
+            if (builder.Length > 0 && (builder + element).GetCellWidth() > width)
                 break;
             builder.Append(element);
             if (builder.ToString().GetCellWidth() >= width)

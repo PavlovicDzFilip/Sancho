@@ -24,6 +24,7 @@ public static class AgentDetector
     /// matches PATHEXT shims (<c>claude.cmd</c>, …), which is where npm-style
     /// CLIs put themselves; Unix requires an executable file.
     /// </summary>
+    /// <param name="executable">Command to locate.</param>
     /// <param name="pathEnv">Search path to use instead of the real PATH
     /// (tests only).</param>
     public static bool IsOnPath(string executable, string? pathEnv = null)

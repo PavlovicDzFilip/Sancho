@@ -10,11 +10,6 @@ public abstract class AgentService
     /// <summary>Whether a previous session is being resumed on startup.</summary>
     public abstract bool ContinueSession { get; }
 
-    /// <summary>
-    /// Summary of a stored session, used by the <c>--continue</c> chooser.
-    /// </summary>
-    /// <param name="Title">User-facing session name, when one was saved;
-    /// <c>null</c> to fall back to <see cref="Preview"/>.</param>
     public enum ResumeClassification { Unknown, Root, Subagent }
 
     public sealed record SessionSummary(

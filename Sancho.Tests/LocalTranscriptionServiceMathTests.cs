@@ -30,7 +30,7 @@ public class LocalTranscriptionServiceMathTests
     {
         var input = new float[3000];
 
-        var output = LocalTranscriptionService.ResampleTo16k(input);
+        var output = LocalTranscriptionService.ResampleTo16K(input);
 
         Assert.Equal(2000, output.Length);
     }
@@ -43,7 +43,7 @@ public class LocalTranscriptionServiceMathTests
         for (var i = 0; i < 10; i++)
             input[i] = i;
 
-        var output = LocalTranscriptionService.ResampleTo16k(input);
+        var output = LocalTranscriptionService.ResampleTo16K(input);
 
         Assert.Equal(1.5f, output[1], 4);
         Assert.Equal(3.0f, output[2], 4);

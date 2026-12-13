@@ -1,7 +1,8 @@
 namespace Sancho.Console.Audio;
 
-/// <summary>Receives short status messages from platform audio adapters.</summary>
+/// <summary>Tracks devices currently delivering audio.</summary>
 public interface IAudioStatusSink
 {
-    void Write(string message);
+    void SetMicrophone(string? name);
+    void SetSystemOutput(string? name);
 }

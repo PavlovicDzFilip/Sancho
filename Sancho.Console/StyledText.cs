@@ -72,7 +72,7 @@ internal static class StyledText
     {
         if (parameters.IsEmpty)
         {
-            Reset(ref foreground, ref decoration);
+            Reset(out foreground, out decoration);
             return;
         }
 
@@ -89,7 +89,7 @@ internal static class StyledText
             switch (code)
             {
                 case 0:
-                    Reset(ref foreground, ref decoration);
+                    Reset(out foreground, out decoration);
                     break;
                 case 1:
                     decoration |= Decoration.Bold;
@@ -134,7 +134,7 @@ internal static class StyledText
         return int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out palette);
     }
 
-    private static void Reset(ref Color foreground, ref Decoration decoration)
+    private static void Reset(out Color foreground, out Decoration decoration)
     {
         foreground = Color.Default;
         decoration = Decoration.None;

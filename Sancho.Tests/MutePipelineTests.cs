@@ -164,7 +164,7 @@ public class MutePipelineTests
         var ct = TestContext.Current.CancellationToken;
 
         var mic = Channel.CreateUnbounded<byte[]>();
-        await foreach (var chunk in AudioFixture.Chunked(fixture, ChunkSamples: 2400))
+        await foreach (var chunk in AudioFixture.Chunked(fixture, chunkSamples: 2400))
             mic.Writer.TryWrite(chunk);
         mic.Writer.TryComplete();
 
@@ -173,7 +173,7 @@ public class MutePipelineTests
         var othersMute = new StreamMute();
         othersMute.Toggle();
         var others = Channel.CreateUnbounded<byte[]>();
-        await foreach (var chunk in AudioFixture.Chunked(fixture, ChunkSamples: 2400))
+        await foreach (var chunk in AudioFixture.Chunked(fixture, chunkSamples: 2400))
             othersMute.Forward(chunk, others.Writer);
         others.Writer.TryComplete();
 
@@ -197,14 +197,14 @@ public class MutePipelineTests
         var others = Channel.CreateUnbounded<byte[]>();
 
         // Speech starts before the press...
-        await foreach (var chunk in AudioFixture.Chunked(speech, ChunkSamples: 2400))
+        await foreach (var chunk in AudioFixture.Chunked(speech, chunkSamples: 2400))
             othersMute.Forward(chunk, others.Writer);
 
         // ...the press injects the closing silence, and every post-press chunk
         // is discarded. Extra zeros guarantee the full budget is spent even if
         // the fixture's trimmed speech is shorter than the gap.
         othersMute.Toggle();
-        await foreach (var chunk in AudioFixture.Chunked(speech, ChunkSamples: 2400))
+        await foreach (var chunk in AudioFixture.Chunked(speech, chunkSamples: 2400))
             othersMute.Forward(chunk, others.Writer);
         othersMute.Forward(SyntheticAudio.Zeros(24000, 3), others.Writer);
         others.Writer.TryComplete();
@@ -255,7 +255,7 @@ public class MutePipelineTests
         if (fixture is null)
             Assert.Skip("No audio fixture present — record the expected phrase into Sancho.Tests/fixtures/.");
 
-        return await AudioFixture.LoadAs24kMonoPcm16Async(
+        return await AudioFixture.LoadAs24KMonoPcm16Async(
             fixture, TestContext.Current.CancellationToken);
     }
 
@@ -291,7 +291,7 @@ public class MutePipelineTests
                 muted = step.Muted;
             }
 
-            await foreach (var chunk in AudioFixture.Chunked(step.Audio, ChunkSamples: 2400))
+            await foreach (var chunk in AudioFixture.Chunked(step.Audio, chunkSamples: 2400))
                 mute.Forward(chunk, channel.Writer);
         }
 
@@ -309,7 +309,7 @@ public class MutePipelineTests
             if (step.Muted)
                 continue;
 
-            await foreach (var chunk in AudioFixture.Chunked(step.Audio, ChunkSamples: 2400))
+            await foreach (var chunk in AudioFixture.Chunked(step.Audio, chunkSamples: 2400))
                 channel.Writer.TryWrite(chunk);
         }
 
@@ -324,12 +324,12 @@ public class MutePipelineTests
         mute.Toggle(); // muted from the press
 
         var mic = Channel.CreateUnbounded<byte[]>();
-        await foreach (var chunk in AudioFixture.Chunked(micAudio, ChunkSamples: 2400))
+        await foreach (var chunk in AudioFixture.Chunked(micAudio, chunkSamples: 2400))
             mute.Forward(chunk, mic.Writer);
         mic.Writer.TryComplete();
 
         var others = Channel.CreateUnbounded<byte[]>();
-        await foreach (var chunk in AudioFixture.Chunked(loopbackAudio, ChunkSamples: 2400))
+        await foreach (var chunk in AudioFixture.Chunked(loopbackAudio, chunkSamples: 2400))
             others.Writer.TryWrite(chunk);
         others.Writer.TryComplete();
 

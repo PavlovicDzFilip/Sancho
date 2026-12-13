@@ -7,7 +7,7 @@ internal static class CodexCli
 {
     internal sealed record Launch(string Executable, IReadOnlyList<string> PrefixArguments)
     {
-        public ProcessStartInfo CreateStartInfo(AgentLaunchOptions options, IEnumerable<string> arguments) =>
+        public ProcessStartInfo PrepareProcess(AgentLaunchOptions options, IEnumerable<string> arguments) =>
             (options with { Executable = Executable, PrefixArguments = PrefixArguments.Concat(options.PrefixArguments).ToArray() })
                 .CreateStartInfo(Executable, arguments);
     }
@@ -17,7 +17,7 @@ internal static class CodexCli
         // Explicit executables/prefixes are used by embedders and the process test host.
         if (options.Executable is not null || options.PrefixArguments.Count > 0)
             return options.CreateStartInfo("codex", arguments);
-        return ResolveLaunch(SearchDirectories(), OperatingSystem.IsWindows()).CreateStartInfo(options, arguments);
+        return ResolveLaunch(SearchDirectories(), OperatingSystem.IsWindows()).PrepareProcess(options, arguments);
     }
 
     private static IEnumerable<string> SearchDirectories() =>

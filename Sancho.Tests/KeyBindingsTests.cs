@@ -171,13 +171,13 @@ public class KeyBindingsTests
         Assert.IsType<InputCommand.InterruptOrQuit>(
             KeyBindings.Map(Key(ConsoleKey.C, 'c', control: true)));
         Assert.IsType<InputCommand.ToggleMicMute>(
-            KeyBindings.Map(Key(ConsoleKey.F2, '\0', shift: true)));
+            KeyBindings.Map(Key(ConsoleKey.F2, shift: true)));
         Assert.IsType<InputCommand.ToggleOthersMute>(
-            KeyBindings.Map(Key(ConsoleKey.F3, '\0', shift: true)));
+            KeyBindings.Map(Key(ConsoleKey.F3, shift: true)));
         Assert.Equal(
             ScrollTarget.Queue,
             Assert.IsType<InputCommand.Scroll>(
-                KeyBindings.Map(Key(ConsoleKey.UpArrow, '\0', shift: true))).Target);
+                KeyBindings.Map(Key(ConsoleKey.UpArrow, shift: true))).Target);
     }
 
     [Fact]

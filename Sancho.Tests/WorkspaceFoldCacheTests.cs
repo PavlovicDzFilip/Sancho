@@ -163,8 +163,7 @@ public class WorkspaceFoldCacheTests
         var queue = new[] { new StyledLine("q0"), new StyledLine("q1") };
 
         var shorter = Render(
-            State(chat: chat, queue: queue, status: "status", chatViewport: viewport, chatFold: cache),
-            80, 24);
+            State(chat: chat, queue: queue, status: "status", chatViewport: viewport, chatFold: cache));
         var folded = cache.LinesFolded;
 
         var taller = Render(
@@ -204,7 +203,7 @@ public class WorkspaceFoldCacheTests
         Assert.True(wideRows > 0);
 
         var narrow = Render(
-            State(chat: chat, status: "status", chatViewport: viewport, chatFold: cache), 80, 24);
+            State(chat: chat, status: "status", chatViewport: viewport, chatFold: cache));
 
         Assert.Equal(42, cache.LinesFolded);
         Assert.Equal(Height, narrow.Count);
@@ -469,7 +468,7 @@ public class WorkspaceFoldCacheTests
         var chatFolded = chatCache.LinesFolded;
 
         Render(State(queue: queue, status: "status",
-            chatViewport: viewport, chatFold: chatCache, queueFold: queueCache), 80, 24);
+            chatViewport: viewport, chatFold: chatCache, queueFold: queueCache));
 
         Assert.True(queueCache.LinesFolded > queueFolded);
         Assert.Equal(chatFolded, chatCache.LinesFolded);
@@ -522,8 +521,8 @@ public class WorkspaceFoldCacheTests
     public void QueueArrivalSurvivesATooSmallFrame()
     {
         using var writer = new StringWriter();
-        (int, int) size = (80, 24);
-        using var display = new Display(writer, () => size, OutputMode.Interactive, () => true);
+        var screen = new TestScreen();
+        using var display = new Display(writer, screen.Measure, OutputMode.Interactive, () => true);
         display.Start(WorkspaceHelp.Compose(CliArgs.Parse([]), keyboardAvailable: true));
 
         var baseQueue = Enumerable.Range(0, 20)
@@ -538,13 +537,13 @@ public class WorkspaceFoldCacheTests
         var beforeOffset = display.QueueViewport.ScrollFromBottom;
         Assert.True(beforeOffset > 0, "the queue must be scrolled up before the too-small frame");
 
-        size = (70, 30);
+        screen.Size = (70, 30);
         var wrapped = new string('w', 120);
         display.Transcript.Set(
             baseQueue.Append(new Display.TranscriptLine(wrapped)).ToArray(), currentDelta: null);
         Assert.Contains(display.LastFrame, row => row.Contains("Terminal too small"));
 
-        size = (80, 24);
+        screen.Size = (80, 24);
         display.Transcript.SetStatus(
             "transcription: connected   mic: [▁]", "transcription: connected", Display.HistoryColor.Ok);
 

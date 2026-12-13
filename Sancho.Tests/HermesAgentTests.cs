@@ -14,18 +14,15 @@ public class HermesAgentTests
         var expected = string.Concat(chunks);
         var lines = chunks.Select(text => JsonSerializer.Serialize(new { type = "text", text })).ToList();
         lines.Add(JsonSerializer.Serialize(new { type = "result", exit_code = 0, session_id = "id", text = expected }));
-        await Exercise(lines.ToArray(), 0, 2, (events, _, _) =>
-        {
-            Assert.DoesNotContain(events, e => e is AgentEvent.Error);
-            Assert.Equal(new[] { expected, expected }, events.OfType<AgentEvent.AssistantText>().Select(e => e.Text));
-            return Task.CompletedTask;
-        });
+        var (events, _, _) = await Exercise(lines.ToArray(), 0, 2);
+        Assert.Empty(events.OfType<AgentEvent.Error>());
+        Assert.Equal(new[] { expected, expected }, events.OfType<AgentEvent.AssistantText>().Select(e => e.Text));
     }
 
     [Fact]
     public async Task BufferedTextPreservesOrderAroundTools()
     {
-        await Exercise(new[]
+        var (events, _, _) = await Exercise(new[]
         {
             "{\"type\":\"text\",\"text\":\"Checking \"}",
             "{\"type\":\"text\",\"text\":\"now.\"}",
@@ -36,19 +33,16 @@ public class HermesAgentTests
             "{\"type\":\"text\",\"text\":\"All \"}",
             "{\"type\":\"text\",\"text\":\"done.\"}",
             "{\"type\":\"result\",\"exit_code\":0,\"session_id\":\"id\"}"
-        }, 0, 1, (events, _, _) =>
+        }, 0, 1);
+        Assert.Empty(events.OfType<AgentEvent.Error>());
+        Assert.Equal(new AgentEvent[]
         {
-            Assert.DoesNotContain(events, e => e is AgentEvent.Error);
-            Assert.Equal(new AgentEvent[]
-            {
-                new AgentEvent.AssistantText("Checking now."),
-                new AgentEvent.ToolUse("read_file", ""),
-                new AgentEvent.AssistantText("Still checking."),
-                new AgentEvent.ToolResult("read_file", false),
-                new AgentEvent.AssistantText("All done.")
-            }, events.Where(e => e is AgentEvent.AssistantText or AgentEvent.ToolUse or AgentEvent.ToolResult));
-            return Task.CompletedTask;
-        });
+            new AgentEvent.AssistantText("Checking now."),
+            new AgentEvent.ToolUse("read_file", ""),
+            new AgentEvent.AssistantText("Still checking."),
+            new AgentEvent.ToolResult("read_file", false),
+            new AgentEvent.AssistantText("All done.")
+        }, events.Where(e => e is AgentEvent.AssistantText or AgentEvent.ToolUse or AgentEvent.ToolResult));
     }
 
     [Theory]
@@ -56,64 +50,51 @@ public class HermesAgentTests
     [InlineData("")]
     public async Task InterruptedStreamKeepsBufferedPartialText(string lastLine)
     {
-        await Exercise(new[]
+        var (events, _, _) = await Exercise(new[]
         {
             "{\"type\":\"text\",\"text\":\"Partial \"}",
             "{\"type\":\"text\",\"text\":\"reply\"}",
             lastLine
-        }, 0, 1, (events, _, _) =>
-        {
-            Assert.Equal("Partial reply", Assert.Single(events.OfType<AgentEvent.AssistantText>()).Text);
-            Assert.Contains(events, e => e is AgentEvent.Error);
-            Assert.True(events.FindIndex(e => e is AgentEvent.AssistantText) < events.FindIndex(e => e is AgentEvent.Error));
-            return Task.CompletedTask;
-        });
+        }, 0, 1);
+        Assert.Equal("Partial reply", Assert.Single(events.OfType<AgentEvent.AssistantText>()).Text);
+        Assert.NotEmpty(events.OfType<AgentEvent.Error>());
+        Assert.True(events.FindIndex(e => e is AgentEvent.AssistantText) < events.FindIndex(e => e is AgentEvent.Error));
     }
 
     [Fact]
     public async Task WorkspaceDiagnosticsDoNotBreakStructuredTurns()
     {
-        await Exercise(new[]
+        var (events, _, _) = await Exercise(new[]
         {
             "↪ restored workspace dir: test-workspace",
             "{\"type\":\"system\",\"session_id\":\"20261003_120000_abcd12\"}",
             "⚠️ Normalized model 'deepseek-chat' to 'deepseek-flash' for deepseek",
             "{\"type\":\"text\",\"text\":\"reply\"}",
             "{\"type\":\"result\",\"exit_code\":0}"
-        }, 0, 2, (events, _, _) =>
-        {
-            Assert.DoesNotContain(events, e => e is AgentEvent.Error);
-            Assert.Equal(new[] { "reply", "reply" }, events.OfType<AgentEvent.AssistantText>().Select(e => e.Text));
-            return Task.CompletedTask;
-        });
+        }, 0, 2);
+        Assert.Empty(events.OfType<AgentEvent.Error>());
+        Assert.Equal(new[] { "reply", "reply" }, events.OfType<AgentEvent.AssistantText>().Select(e => e.Text));
     }
 
     [Fact]
     public async Task SameNameToolResultsPreserveNativeCallIds()
     {
-        await Exercise(new[]
+        var (events, _, _) = await Exercise(new[]
         {
             "{\"type\":\"tool_use\",\"name\":\"read_file\",\"tool_call_id\":\"call-a\"}",
             "{\"type\":\"tool_use\",\"name\":\"read_file\",\"tool_call_id\":\"call-b\"}",
             "{\"type\":\"tool_result\",\"name\":\"read_file\",\"tool_call_id\":\"call-b\",\"is_error\":true}",
             "{\"type\":\"tool_result\",\"name\":\"read_file\",\"tool_call_id\":\"call-a\",\"is_error\":false}",
             "{\"type\":\"result\",\"exit_code\":0,\"session_id\":\"20261003_120000_abcd12\"}"
-        }, 0, 1, (events, _, _) =>
-        {
-            Assert.Equal(new[] { new AgentEvent.ToolResult("call-b", true), new AgentEvent.ToolResult("call-a", false) }, events.OfType<AgentEvent.ToolResult>());
-            return Task.CompletedTask;
-        });
+        }, 0, 1);
+        Assert.Equal(new[] { new AgentEvent.ToolResult("call-b", true), new AgentEvent.ToolResult("call-a", false) }, events.OfType<AgentEvent.ToolResult>());
     }
 
     [Fact]
     public async Task MalformedStructuredEventFailsEvenWhenFollowedBySuccessfulResult()
     {
-        await Exercise(new[] { "{broken", "{\"type\":\"result\",\"exit_code\":0,\"session_id\":\"id\"}" }, 0, 1,
-            (events, _, _) =>
-            {
-                Assert.Contains(events, e => e is AgentEvent.Error);
-                return Task.CompletedTask;
-            });
+        var (events, _, _) = await Exercise(new[] { "{broken", "{\"type\":\"result\",\"exit_code\":0,\"session_id\":\"id\"}" }, 0, 1);
+        Assert.NotEmpty(events.OfType<AgentEvent.Error>());
     }
 
     [Fact]
@@ -128,24 +109,22 @@ public class HermesAgentTests
             "{\"type\":\"tool_result\",\"name\":\"missing_file\",\"is_error\":true}",
             "{\"type\":\"result\",\"exit_code\":0,\"text\":\"answer\",\"session_id\":\"20261003_120000_abcd1234\"}"
         };
-        await Exercise(lines, 0, 2, async (events, directory, capture) =>
-        {
-            Assert.Equal(new[] { "answer", "answer" }, events.OfType<AgentEvent.AssistantText>().Select(e => e.Text));
-            Assert.Equal(2, events.OfType<AgentEvent.ToolUse>().Count());
-            Assert.Contains(events, e => e is AgentEvent.ToolResult { ToolId: "read_file", IsError: false });
-            Assert.Contains(events, e => e is AgentEvent.ToolResult { ToolId: "missing_file", IsError: true });
-            Assert.DoesNotContain(events, e => e is AgentEvent.Error);
-            using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(capture));
-            var args = doc.RootElement.GetProperty("arguments").EnumerateArray().Select(e => e.GetString()).ToArray();
-            Assert.DoesNotContain("--yolo", args);
-            Assert.Contains("--oneshot", args);
-            Assert.Contains("stream-json", args);
-            Assert.Contains("--in", args);
-            Assert.Contains("--resume", args);
-            Assert.Contains("20261003_120000_abcd1234", args);
-            Assert.Contains(args, a => a is not null && a.Contains("<sancho_instructions>\nproject rules") && a.EndsWith("--dangerous spoken text"));
-            Assert.Equal(directory, doc.RootElement.GetProperty("directory").GetString());
-        });
+        var (events, directory, capture) = await Exercise(lines, 0, 2);
+        Assert.Equal(new[] { "answer", "answer" }, events.OfType<AgentEvent.AssistantText>().Select(e => e.Text));
+        Assert.Equal(2, events.OfType<AgentEvent.ToolUse>().Count());
+        Assert.Contains(new AgentEvent.ToolResult("read_file", false), events);
+        Assert.Contains(new AgentEvent.ToolResult("missing_file", true), events);
+        Assert.Empty(events.OfType<AgentEvent.Error>());
+        using var doc = JsonDocument.Parse(capture);
+        var args = doc.RootElement.GetProperty("arguments").EnumerateArray().Select(e => e.GetString()).ToArray();
+        Assert.DoesNotContain("--yolo", args);
+        Assert.Contains("--oneshot", args);
+        Assert.Contains("stream-json", args);
+        Assert.Contains("--in", args);
+        Assert.Contains("--resume", args);
+        Assert.Contains("20261003_120000_abcd1234", args);
+        Assert.Contains(args, a => a is not null && a.Contains("<sancho_instructions>\nproject rules") && a.EndsWith("--dangerous spoken text"));
+        Assert.Equal(directory, doc.RootElement.GetProperty("directory").GetString());
     }
 
     [Theory]
@@ -158,24 +137,17 @@ public class HermesAgentTests
     [InlineData("", 0, true)]
     public async Task TerminalFallbackAndFailuresCompleteExactlyOnce(string line, int exit, bool error)
     {
-        await Exercise(new[] { line }, exit, 1, (events, _, _) =>
-        {
-            Assert.Equal(error, events.OfType<AgentEvent.Error>().Any());
-            if (!error) Assert.Equal("fallback reply", Assert.Single(events.OfType<AgentEvent.AssistantText>()).Text);
-            return Task.CompletedTask;
-        });
+        var (events, _, _) = await Exercise(new[] { line }, exit, 1);
+        Assert.Equal(error, events.OfType<AgentEvent.Error>().Any());
+        if (!error) Assert.Equal("fallback reply", Assert.Single(events.OfType<AgentEvent.AssistantText>()).Text);
     }
 
     [Fact]
     public async Task MissingSessionIdFailsInsteadOfStartingAnotherConversation()
     {
-        await Exercise(new[] { "{\"type\":\"result\",\"exit_code\":0,\"text\":\"reply\"}" }, 0, 1,
-            (events, _, _) =>
-            {
-                Assert.Contains(events, e => e is AgentEvent.Error error && error.Message.Contains("session ID"));
-                Assert.Single(events.OfType<AgentEvent.Ready>());
-                return Task.CompletedTask;
-            });
+        var (events, _, _) = await Exercise(new[] { "{\"type\":\"result\",\"exit_code\":0,\"text\":\"reply\"}" }, 0, 1);
+        Assert.Contains(events, e => e is AgentEvent.Error error && error.Message.Contains("session ID"));
+        Assert.Single(events.OfType<AgentEvent.Ready>());
     }
 
     [Fact]
@@ -205,14 +177,11 @@ public class HermesAgentTests
     public async Task InitiallyResumedSessionUsesExactNativeId()
     {
         const string id = "20261003_120000_abcd12";
-        await Exercise(new[] { JsonSerializer.Serialize(new { type = "result", exit_code = 0, session_id = id, text = "continued" }) }, 0, 1,
-            async (events, _, capture) =>
-            {
-                Assert.DoesNotContain(events, e => e is AgentEvent.Error);
-                using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(capture));
-                var args = doc.RootElement.GetProperty("arguments").EnumerateArray().Select(e => e.GetString()).ToArray();
-                Assert.Equal(id, args[Array.IndexOf(args, "--resume") + 1]);
-            }, id);
+        var (events, _, capture) = await Exercise(new[] { JsonSerializer.Serialize(new { type = "result", exit_code = 0, session_id = id, text = "continued" }) }, 0, 1, id);
+        Assert.Empty(events.OfType<AgentEvent.Error>());
+        using var doc = JsonDocument.Parse(capture);
+        var args = doc.RootElement.GetProperty("arguments").EnumerateArray().Select(e => e.GetString()).ToArray();
+        Assert.Equal(id, args[Array.IndexOf(args, "--resume") + 1]);
     }
 
     [Fact]
@@ -225,17 +194,15 @@ public class HermesAgentTests
             JsonSerializer.Serialize(new { type = "system", subtype = "init", session_id = originalId }),
             JsonSerializer.Serialize(new { type = "result", exit_code = 0, session_id = compressedId, text = "compressed" })
         };
-        await Exercise(lines, 0, 2, async (events, _, capture) =>
-        {
-            Assert.DoesNotContain(events, e => e is AgentEvent.Error);
-            using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(capture));
-            var args = doc.RootElement.GetProperty("arguments").EnumerateArray().Select(e => e.GetString()).ToArray();
-            Assert.Equal(compressedId, args[Array.IndexOf(args, "--resume") + 1]);
-        }, originalId);
+        var (events, _, capture) = await Exercise(lines, 0, 2, originalId);
+        Assert.Empty(events.OfType<AgentEvent.Error>());
+        using var doc = JsonDocument.Parse(capture);
+        var args = doc.RootElement.GetProperty("arguments").EnumerateArray().Select(e => e.GetString()).ToArray();
+        Assert.Equal(compressedId, args[Array.IndexOf(args, "--resume") + 1]);
     }
 
-    private static async Task Exercise(string[] lines, int exit, int turns,
-        Func<List<AgentEvent>, string, string, Task> check, string? resumeSessionId = null)
+    private static async Task<(List<AgentEvent> Events, string Directory, string Capture)> Exercise(
+        string[] lines, int exit, int turns, string? resumeSessionId = null)
     {
         var directory = Path.Combine(Path.GetTempPath(), "sancho-hermes-" + Guid.NewGuid());
         Directory.CreateDirectory(directory);
@@ -269,7 +236,7 @@ public class HermesAgentTests
             }
             Assert.False(timeout.IsCancellationRequested);
             Assert.Equal(turns, events.OfType<AgentEvent.TurnComplete>().Count());
-            await check(events, directory, capture);
+            return (events, directory, await File.ReadAllTextAsync(capture, TestContext.Current.CancellationToken));
         }
         finally { Directory.Delete(directory, recursive: true); }
     }

@@ -13,11 +13,11 @@ namespace Sancho.Tests;
 internal static class AudioFixture
 {
     /// <summary>Feeds PCM16 bytes in 100 ms chunks, matching the capture cadence.</summary>
-    public static async IAsyncEnumerable<byte[]> Chunked(byte[] pcm, int ChunkSamples)
+    public static async IAsyncEnumerable<byte[]> Chunked(byte[] pcm, int chunkSamples)
     {
-        for (var i = 0; i < pcm.Length; i += ChunkSamples * 2)
+        for (var i = 0; i < pcm.Length; i += chunkSamples * 2)
         {
-            var count = Math.Min(ChunkSamples * 2, pcm.Length - i);
+            var count = Math.Min(chunkSamples * 2, pcm.Length - i);
             yield return pcm.AsSpan(i, count).ToArray();
         }
 
@@ -59,7 +59,7 @@ internal static class AudioFixture
     }
 
     /// <summary>Converts any Media Foundation-readable audio file (wav, m4a, mp3, ...) to 24 kHz mono PCM16.</summary>
-    public static byte[] LoadAs24kMonoPcm16(string path)
+    public static byte[] LoadAs24KMonoPcm16(string path)
     {
         using var audio = new MediaFoundationReader(path);
         var channels = audio.WaveFormat.Channels;
@@ -96,9 +96,9 @@ internal static class AudioFixture
     /// Foundation on Windows, ffmpeg elsewhere (the same branch the existing
     /// end-to-end decode test uses).
     /// </summary>
-    public static async Task<byte[]> LoadAs24kMonoPcm16Async(string path, CancellationToken ct)
+    public static async Task<byte[]> LoadAs24KMonoPcm16Async(string path, CancellationToken ct)
         => OperatingSystem.IsWindows()
-            ? LoadAs24kMonoPcm16(path)
+            ? LoadAs24KMonoPcm16(path)
             : await LoadWithFfmpegAsync(path, ct);
 
     /// <summary>

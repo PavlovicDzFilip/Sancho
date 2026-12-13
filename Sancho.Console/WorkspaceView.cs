@@ -124,7 +124,7 @@ internal static class WorkspaceView
             var helpHeight = height / 3;
             var agentsContentRows = agentsHeight - 2;
             var helpContentRows = helpHeight - 2;
-            if (agentsContentRows < 1 || helpContentRows < 1)
+            if (agentsContentRows < 1)
                 return TooSmallNotice(width, height);
 
             var rosterRows = roster
@@ -261,7 +261,6 @@ internal static class WorkspaceView
                 + instructionRows + errorRows + 2;
             directoryHeaderLineCount = lines.Count;
             var childRowBudget = Math.Max(0, panelHeightLimit - directoryFixedRows - 1);
-            var childCount = dialog.DirectoryRows.Count - 1;
             var visibleChildren = VisibleDirectoryChildren(
                 dialog.DirectoryRows, dialog.SelectedIndex - 1, childRowBudget, contentWidth);
             foreach (var childIndex in visibleChildren)
@@ -298,7 +297,7 @@ internal static class WorkspaceView
             var contentRows = lines.Take(directoryHeaderLineCount)
                 .Select(line => (IRenderable)new Markup(Markup.Escape(line.Text)))
                 .ToList();
-            contentRows.Add(directoryTree!);
+            contentRows.Add(directoryTree);
             if (dialog.Error is { Length: > 0 } directoryError)
                 contentRows.Add(new Markup("[yellow]" + Markup.Escape(directoryError) + "[/]"));
             contentRows.Add(new Markup("[dim]" + Markup.Escape(lines[^1].Text) + "[/]"));
@@ -551,7 +550,7 @@ internal static class WorkspaceView
         var cue = HiddenRowsCue(olderHidden, newerHidden);
         var cueCells = cue.GetCellWidth();
         if (cueCells == 0)
-            return statusRuns;
+            return TruncateRuns(statusRuns, width);
 
         var kept = TruncateRuns(statusRuns, Math.Max(0, width - CueGap - cueCells));
         var keptCells = kept.Sum(run => run.Text.GetCellWidth());

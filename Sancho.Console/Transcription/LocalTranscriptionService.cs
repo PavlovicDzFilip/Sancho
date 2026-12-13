@@ -21,12 +21,6 @@ namespace Sancho.Console.Transcription;
 /// <see cref="TranscriptionEvent.Completed"/> events at utterance end —
 /// there are no live deltas. No audio ever leaves the machine.
 /// </summary>
-/// <remarks>
-/// Events flow from the producer through an unbounded channel: the iterator
-/// must yield live deltas, and C# forbids <c>yield return</c> inside a try
-/// block with a catch clause, so all error handling lives in
-/// <see cref="ProduceAsync"/> instead.
-/// </remarks>
 public sealed class LocalTranscriptionService(
     ILogger<LocalTranscriptionService> logger,
     LocalSttModels models)
@@ -239,7 +233,7 @@ public sealed class LocalTranscriptionService(
                 if (!hadSpeech && pending.Count > SilencePreRollSamples)
                     pending.RemoveRange(0, pending.Count - SilencePreRollSamples);
 
-                vadBatch.AddRange(ResampleTo16k(samples));
+                vadBatch.AddRange(ResampleTo16K(samples));
 
                 // Feed the VAD once per 500 ms instead of every chunk: each
                 // silero Run() leaves ORT threads spinning for a while, so ten
@@ -378,10 +372,10 @@ public sealed class LocalTranscriptionService(
     /// text filter. Non-speech audio is rejected before the text is considered,
     /// and empty or noise-only text is rejected even when the audio looks fine.
     /// </summary>
-    internal static TranscriptCandidate DecideCandidate(string text, ReadOnlySpan<float> decoded16k)
+    internal static TranscriptCandidate DecideCandidate(string text, ReadOnlySpan<float> decoded16K)
     {
         var trimmed = text.Trim();
-        if (SpeechEvidenceGate.Evaluate(decoded16k) is SpeechEvidence.Rejected audio)
+        if (SpeechEvidenceGate.Evaluate(decoded16K) is SpeechEvidence.Rejected audio)
             return new TranscriptCandidate.Rejected(trimmed, audio.Reason);
         if (string.IsNullOrWhiteSpace(trimmed))
             return new TranscriptCandidate.Rejected(trimmed, CandidateRejection.EmptyText);
@@ -406,20 +400,20 @@ public sealed class LocalTranscriptionService(
         // (which lands above 8 kHz) is invisible to the model — and matching
         // the rate means sherpa never creates its own resampler, which would
         // print a LOGE "Creating a resampler" message to stderr per decode.
-        var samples16k = ResampleTo16k(samples.ToArray());
-        if (samples16k.Length <= WhisperWindowSamples)
-            return (DecodeWindow(recognizer, samples16k), samples16k);
+        var samples16K = ResampleTo16K(samples.ToArray());
+        if (samples16K.Length <= WhisperWindowSamples)
+            return (DecodeWindow(recognizer, samples16K), samples16K);
 
         var parts = new List<string>();
-        for (var start = 0; start < samples16k.Length; start += WhisperWindowSamples - WhisperOverlapSamples)
+        for (var start = 0; start < samples16K.Length; start += WhisperWindowSamples - WhisperOverlapSamples)
         {
-            var count = Math.Min(WhisperWindowSamples, samples16k.Length - start);
-            var text = DecodeWindow(recognizer, samples16k.AsSpan(start, count).ToArray()).Trim();
+            var count = Math.Min(WhisperWindowSamples, samples16K.Length - start);
+            var text = DecodeWindow(recognizer, samples16K.AsSpan(start, count).ToArray()).Trim();
             if (text.Length > 0)
                 parts.Add(text);
         }
 
-        return (JoinOverlappingParts(parts), samples16k);
+        return (JoinOverlappingParts(parts), samples16K);
     }
 
     /// <summary>
@@ -555,7 +549,7 @@ public sealed class LocalTranscriptionService(
     /// 0-8 kHz, so the aliasing from the cheap resampler (above 8 kHz) never
     /// reaches either model.
     /// </summary>
-    internal static float[] ResampleTo16k(float[] samples)
+    internal static float[] ResampleTo16K(float[] samples)
     {
         var count = samples.Length * 2 / 3;
         var resampled = new float[count];

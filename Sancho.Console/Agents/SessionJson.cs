@@ -138,7 +138,7 @@ internal static class SessionJson
         if (!root.TryGetProperty("message", out var message))
             return null;
 
-        var messageRole = "";
+        string messageRole;
         if (format == Format.ClaudeCode)
         {
             if (!root.TryGetProperty("type", out var typeEl) || typeEl.GetString() is not ("user" or "assistant"))

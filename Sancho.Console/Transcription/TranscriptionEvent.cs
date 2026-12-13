@@ -1,7 +1,7 @@
 namespace Sancho.Console.Transcription;
 
 /// <summary>
-/// Events yielded by <see cref="ITranscriptionService"/>:
+/// Events yielded by <see cref="LocalTranscriptionService"/>:
 /// transcription output and connection status.
 /// </summary>
 internal interface IAgentTranscriptionEvent
@@ -30,8 +30,8 @@ public abstract record TranscriptionEvent
 
     /// <summary>
     /// An utterance ended and its whisper decode has started — drives the
-    /// "transcribing…" hint until <see cref="Completed"/> or
-    /// <see cref="CandidateDropped"/> arrives. <see cref="FromMic"/> is
+    /// "transcribing…" hint until <see cref="TranscriptionEvent.Completed"/> or
+    /// <see cref="TranscriptionEvent.CandidateDropped"/> arrives. <see cref="FromMic"/> is
     /// <c>true</c> for the microphone stream (<c>Me</c>), <c>false</c> for the
     /// system output (<c>Others</c>).
     /// </summary>
@@ -39,7 +39,7 @@ public abstract record TranscriptionEvent
 
     /// <summary>
     /// A decoded candidate was rejected (non-speech audio, empty, or
-    /// tag/punctuation only). Terminal for the preceding <see cref="Decoding"/>;
+    /// tag/punctuation only). Terminal for the preceding <see cref="TranscriptionEvent.Decoding"/>;
     /// the UI returns to the idle listening prompt and nothing is forwarded.
     /// <see cref="FromMic"/> is <c>true</c> for the microphone stream
     /// (<c>Me</c>), <c>false</c> for the system output (<c>Others</c>).

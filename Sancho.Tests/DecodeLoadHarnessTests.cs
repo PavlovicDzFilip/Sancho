@@ -28,7 +28,7 @@ public sealed class DecodeLoadHarnessTests
         if (!Directory.Exists(modelDir))
             Assert.Skip("Whisper model not downloaded yet — run sancho once (downloads small.en).");
 
-        var pcm = await AudioFixture.LoadAs24kMonoPcm16Async(fixture, TestContext.Current.CancellationToken);
+        var pcm = await AudioFixture.LoadAs24KMonoPcm16Async(fixture, TestContext.Current.CancellationToken);
         var service = new LocalTranscriptionService(
             NullLogger<LocalTranscriptionService>.Instance,
             new LocalSttModels(NullLogger<LocalSttModels>.Instance, WhisperModels.Small));
@@ -38,7 +38,7 @@ public sealed class DecodeLoadHarnessTests
         {
             var streams = Enumerable.Range(1, count)
                 .Select(index => ($"agent-{index}", true,
-                    AudioFixture.Chunked(pcm, ChunkSamples: 2400)))
+                    AudioFixture.Chunked(pcm, chunkSamples: 2400)))
                 .ToArray();
 
             await foreach (var _ in service.TranscribeStreamsAsync(streams,

@@ -40,7 +40,7 @@ internal sealed class ShellCommandRunner(ILogger<ShellCommandRunner> logger) : I
         }
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or IOException)
         {
-            logger.LogWarning(ex, "Could not start a local command.");
+            logger.LogWarning(ex, "Could not start a local command");
             return new LocalCommandResult.FailedToStart(ex.Message);
         }
 
@@ -74,7 +74,7 @@ internal sealed class ShellCommandRunner(ILogger<ShellCommandRunner> logger) : I
             }
             catch (Exception ex) when (ex is IOException or ObjectDisposedException)
             {
-                logger.LogDebug(ex, "Local command output stream closed.");
+                logger.LogDebug(ex, "Local command output stream closed");
                 // Only a confirmed exit is a Completed result; an unexpected
                 // pipe failure while the child is still running is surfaced to
                 // the lane rather than inventing an exit code.
@@ -160,7 +160,7 @@ internal sealed class ShellCommandRunner(ILogger<ShellCommandRunner> logger) : I
         }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException)
         {
-            logger.LogDebug(ex, "Local command output stopped.");
+            logger.LogDebug(ex, "Local command output stopped");
         }
     }
 
@@ -237,7 +237,7 @@ internal sealed class ShellCommandRunner(ILogger<ShellCommandRunner> logger) : I
             // cannot kill a tree, or a descendant refused to die. Cleanup is
             // best-effort: cancellation must never fault the run or skip the
             // farewell.
-            logger.LogDebug(ex, "Could not kill the local command process tree.");
+            logger.LogDebug(ex, "Could not kill the local command process tree");
         }
     }
 }

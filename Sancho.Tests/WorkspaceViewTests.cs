@@ -114,7 +114,7 @@ public class WorkspaceViewTests
         Assert.Contains($"▸ folder-{selectedChild:D2}", frame);
         Assert.Contains("Right enter", frame);
         Assert.Contains("Esc cancel", frame);
-        Assert.True(frame.Split("folder-", StringSplitOptions.None).Length - 1 >= 14, frame);
+        Assert.True(frame.Split("folder-").Length - 1 >= 14, frame);
     }
 
     [Fact]
@@ -237,7 +237,7 @@ public class WorkspaceViewTests
     }
 
     [Fact]
-    public void NoRosterKeepsFullHeightHelpAt80x24()
+    public void NoRosterKeepsFullHeightHelpAt80X24()
     {
         var rows = Render(State(help: ["Sancho", "line-2", "line-3"]));
 
@@ -270,7 +270,7 @@ public class WorkspaceViewTests
     }
 
     [Fact]
-    public void RosterAt80x23ShowsResizeNotice()
+    public void RosterAt80X23ShowsResizeNotice()
     {
         var rows = Render(State(roster: [new StyledLine("▸api 🎤")]), height: 23);
 
@@ -419,7 +419,7 @@ public class WorkspaceViewTests
     }
 
     [Fact]
-    public void RosterOverflowAt80x24CapsInsteadOfShowingTooSmall()
+    public void RosterOverflowAt80X24CapsInsteadOfShowingTooSmall()
     {
         var roster = Enumerable.Range(1, 40)
             .Select(index => new StyledLine($"agent-{index} 🎤"))

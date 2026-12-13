@@ -1,6 +1,5 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using Sancho.Console;
-using Sancho.Console.Agents;
 using Sancho.Console.Audio;
 using Sancho.Console.Cli;
 using Sancho.Console.Input;

@@ -7,7 +7,6 @@ using Sancho.Console.Audio;
 using Sancho.Console.Cli;
 using Sancho.Console.Config;
 using Sancho.Console.Input;
-using Sancho.Console.LocalCommands;
 using Sancho.Console.Transcription;
 
 namespace Sancho.Console.Orchestration;
@@ -142,8 +141,9 @@ public sealed class Orchestrator
 
         foreach (var workspace in workspaces)
         {
-            workspace.TurnEnded += () => OnWorkspaceTurnEnded(workspace.Id);
-            workspace.TurnCompleted += () => OnWorkspaceTurnCompleted(workspace.Id);
+            var workspaceId = workspace.Id;
+            workspace.TurnEnded += () => OnWorkspaceTurnEnded(workspaceId);
+            workspace.TurnCompleted += () => OnWorkspaceTurnCompleted(workspaceId);
         }
     }
 
@@ -303,7 +303,7 @@ public sealed class Orchestrator
         // Capture runs once per physical source. Fan-out applies the individual
         // workspace gates after metering, so a mute never hides the live meter.
         var micFanOut = _micFanOut = new StreamFanOut();
-        var othersFanOut = _othersFanOut = new StreamFanOut();
+        _othersFanOut = new StreamFanOut();
         var streams = new List<(string AgentId, bool FromMic, IAsyncEnumerable<byte[]> Audio)>();
         var streamMetrics = _streamMetrics = new ConcurrentDictionary<
             (string AgentId, bool FromMic), TranscriptionStreamMetrics>();
@@ -328,7 +328,7 @@ public sealed class Orchestrator
                     var session = await EnsureLoopbackSessionAsync(cts.Token).ConfigureAwait(false);
                     foreach (var workspace in requestedOthers)
                     {
-                        RegisterOthersStreamUnderGate(workspace, session, streamMetrics, othersFanOut);
+                        RegisterOthersStreamUnderGate(workspace, session, streamMetrics);
                         workspace.AppendLine("🎤 Me + 🔊 Others — meeting mode, lines labeled Me/Others.");
                     }
                 }
@@ -386,7 +386,7 @@ public sealed class Orchestrator
 
         var micTask = MonitorMicAsync(cts.Token);
 
-        void OnCancelKeyPress(object? sender, System.ConsoleCancelEventArgs e)
+        void OnCancelKeyPress(object? sender, ConsoleCancelEventArgs e)
         {
             // Unix delivers Ctrl+C as SIGINT rather than a keystroke. Both
             // paths share one handler: a first/second press is always
@@ -724,7 +724,7 @@ public sealed class Orchestrator
             || _micFanOut is null || _othersFanOut is null || _streamMetrics is null
             || _captureCts is null || _activeCts is null)
         {
-            _logger.LogWarning("New Agent is unavailable before the interactive run is ready.");
+            _logger.LogWarning("New Agent is unavailable before the interactive run is ready");
             return "New Agent is unavailable before the interactive run is ready.";
         }
 
@@ -759,8 +759,9 @@ public sealed class Orchestrator
             _roster.Add(workspace);
             rosterAdded = true;
             _rosterEntries.Add(entry);
-            workspace.TurnEnded += () => OnWorkspaceTurnEnded(workspace.Id);
-            workspace.TurnCompleted += () => OnWorkspaceTurnCompleted(workspace.Id);
+            var workspaceId = workspace.Id;
+            workspace.TurnEnded += () => OnWorkspaceTurnEnded(workspaceId);
+            workspace.TurnCompleted += () => OnWorkspaceTurnCompleted(workspaceId);
             workspace.SetInputAvailable(_keyboard.IsAvailable);
             unregisterStreams = RegisterWorkspaceStreams(
                 workspace, null, _streamMetrics, _micFanOut);
@@ -770,7 +771,7 @@ public sealed class Orchestrator
                 try
                 {
                     var session = EnsureLoopbackSessionAsync(_activeCts.Token).GetAwaiter().GetResult();
-                    RegisterOthersStreamUnderGate(workspace, session, _streamMetrics, _othersFanOut);
+                    RegisterOthersStreamUnderGate(workspace, session, _streamMetrics);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
@@ -802,7 +803,7 @@ public sealed class Orchestrator
                 try { unregisterOthers(); }
                 catch (Exception cleanupError) when (cleanupError is InvalidOperationException or IOException or ObjectDisposedException)
                 {
-                    _logger.LogWarning(cleanupError, "Could not fully unregister failed agent Others stream.");
+                    _logger.LogWarning(cleanupError, "Could not fully unregister failed agent Others stream");
                 }
             }
             try
@@ -814,7 +815,7 @@ public sealed class Orchestrator
             catch (Exception cleanupError) when (
                 cleanupError is InvalidOperationException or IOException or ObjectDisposedException)
             {
-                _logger.LogWarning(cleanupError, "Could not fully unregister failed agent streams.");
+                _logger.LogWarning(cleanupError, "Could not fully unregister failed agent streams");
             }
             if (workspace is not null)
             {
@@ -831,7 +832,7 @@ public sealed class Orchestrator
                 catch (Exception cleanupError) when (
                     cleanupError is IOException or UnauthorizedAccessException or ObjectDisposedException)
                 {
-                    _logger.LogWarning(cleanupError, "Could not fully dispose the failed agent workspace.");
+                    _logger.LogWarning(cleanupError, "Could not fully dispose the failed agent workspace");
                 }
             }
             if (loopbackGateHeld)
@@ -845,7 +846,7 @@ public sealed class Orchestrator
                 catch (Exception rollbackError) when (
                     rollbackError is InvalidOperationException or IOException or UnauthorizedAccessException)
                 {
-                    _logger.LogCritical(rollbackError, "Could not roll back a failed agent roster save.");
+                    _logger.LogCritical(rollbackError, "Could not roll back a failed agent roster save");
                 }
             }
             _rosterEntries.Clear();
@@ -965,7 +966,7 @@ public sealed class Orchestrator
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "An agent task failed while removing workspace {AgentId}.", id);
+                _logger.LogWarning(ex, "An agent task failed while removing workspace {AgentId}", id);
             }
             finally
             {
@@ -1029,7 +1030,7 @@ public sealed class Orchestrator
             // alternate screen, so a logger Information line would print
             // outside the layout.
             selected?.AppendLine("⏹ Stopping Sancho…", Display.HistoryColor.Dim);
-            _logger.LogDebug("Second Ctrl+C ({Source}): stopping Sancho.", source);
+            _logger.LogDebug("Second Ctrl+C ({Source}): stopping Sancho", source);
             _runCts?.Cancel();
             return InterruptOutcome.Quit;
         }
@@ -1047,7 +1048,7 @@ public sealed class Orchestrator
             // as TurnComplete or shutdown drops the acknowledgement; not
             // rendering it on the event keeps the line exactly once.
             workspace.AppendLine("⏹ Interrupted", Display.HistoryColor.Dim);
-            _logger.LogDebug("Interrupted the in-flight assistant turn ({Source}).", source);
+            _logger.LogDebug("Interrupted the in-flight assistant turn ({Source})", source);
             return InterruptOutcome.Continue;
         }
 
@@ -1055,7 +1056,7 @@ public sealed class Orchestrator
         workspace.TurnState.ClearSuppression();
         workspace.AppendLine(
             "⏹ Nothing to interrupt — press Ctrl+C again to quit", Display.HistoryColor.Dim);
-        _logger.LogDebug("Ctrl+C with no in-flight turn: quit armed ({Source}).", source);
+        _logger.LogDebug("Ctrl+C with no in-flight turn: quit armed ({Source})", source);
         return InterruptOutcome.Continue;
     }
 
@@ -1106,7 +1107,7 @@ public sealed class Orchestrator
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
-            _logger.LogWarning(ex, "Could not inspect Codex subagents for workspace {WorkspaceId}.", parent.Id);
+            _logger.LogWarning(ex, "Could not inspect Codex subagents for workspace {WorkspaceId}", parent.Id);
             return;
         }
 
@@ -1157,7 +1158,7 @@ public sealed class Orchestrator
                 {
                     if (child is not null)
                         RemoveWorkspace(child, parent.Id);
-                    _logger.LogWarning(ex, "Could not open Codex subagent {ThreadId} under {WorkspaceId}.", session.Id, parent.Id);
+                    _logger.LogWarning(ex, "Could not open Codex subagent {ThreadId} under {WorkspaceId}", session.Id, parent.Id);
                     parent.AppendLine($"Could not open subagent {session.Id[..Math.Min(session.Id.Length, 8)]}: {ex.Message}",
                         Display.HistoryColor.Warn);
                 }
@@ -1202,18 +1203,19 @@ public sealed class Orchestrator
     internal Task ConsumeLocalCommandsAsync(CancellationToken ct)
         => Workspace.LocalLane.RunAsync(ct);
 
-    /// <summary>Redraws the selected agent's status bar.</summary>
-    internal void RenderStatus() => SelectedWorkspace.RenderStatus();
+    /// <summary>Keep the terminal responsive even before the first agent is created.</summary>
+    internal void RenderStatus()
+    {
+        if (WorkspaceFor(_display.SelectedAgentId) is { } workspace)
+            workspace.RenderStatus();
+        else
+            _display.Refresh();
+    }
 
     /// <summary>Prints the selected agent's resumed-session messages in order.</summary>
     internal void PrintContinuedSession() => SelectedWorkspace.PrintContinuedSession();
 
     // ── Transcription loop ─────────────────────────────────────────
-
-    private async Task RunTranscriptionLoopAsync(
-        IAsyncEnumerable<byte[]> audioInput, CancellationTokenSource captureCts, CancellationToken ct)
-        => await ConsumeTranscriptionEventsCore(
-            _transcriptionService.TranscribeAsync(audioInput, ct), captureCts, ct);
 
     private async Task RunMultiTranscriptionLoopAsync(
         ChannelReader<(string AgentId, bool FromMic, IAsyncEnumerable<byte[]> Audio)> streams,
@@ -1308,8 +1310,7 @@ public sealed class Orchestrator
     private void RegisterOthersStreamUnderGate(
         AgentWorkspace workspace,
         LoopbackCaptureSession session,
-        ConcurrentDictionary<(string AgentId, bool FromMic), TranscriptionStreamMetrics> metrics,
-        StreamFanOut othersFanOut)
+        ConcurrentDictionary<(string AgentId, bool FromMic), TranscriptionStreamMetrics> metrics)
     {
         if (workspace.IsFailed
             || !_roster.All.Contains(workspace)
@@ -1321,7 +1322,7 @@ public sealed class Orchestrator
         }
 
         _workspaceOthersUnregister[workspace.Id] = RegisterOthersStream(
-            workspace, metrics, othersFanOut);
+            workspace, metrics, session.FanOut);
     }
 
     private async Task HandleWorkspaceOthersFailureAsync(AgentWorkspace workspace, Action unregister)
@@ -1341,7 +1342,7 @@ public sealed class Orchestrator
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Could not reconcile system audio after workspace {AgentId} failed.", workspace.Id);
+            _logger.LogWarning(ex, "Could not reconcile system audio after workspace {AgentId} failed", workspace.Id);
         }
         finally
         {
@@ -1361,7 +1362,7 @@ public sealed class Orchestrator
         var session = new LoopbackCaptureSession(
             _audioSourceFactory.CreateLoopbackCapture(),
             _othersFanOut ?? throw new InvalidOperationException("Audio fan-out is not ready."),
-            () => _roster.All.Select(workspace => workspace.OthersMonitor), runToken);
+            () => _roster.All.Select(workspace => workspace.OthersMonitor), runToken, _logger);
         _loopbackSession = session;
         try
         {
@@ -1412,7 +1413,7 @@ public sealed class Orchestrator
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _logger.LogError(ex, "System audio capture ended unexpectedly.");
+            _logger.LogError(ex, "System audio capture ended unexpectedly");
         }
 
         await _loopbackLifecycleGate.WaitAsync().ConfigureAwait(false);
@@ -1542,7 +1543,7 @@ public sealed class Orchestrator
                     workspace.SpeechClock = Clock;
                     workspace.TickSpeechHold();
                 }
-                WorkspaceFor(_display.SelectedAgentId)?.RenderStatus();
+                RenderStatus();
                 await Task.Delay(100, ct);
             }
         }

@@ -19,6 +19,8 @@ internal sealed class AgentCatalog
     private readonly Func<string, string, IReadOnlyList<AgentService.SessionSummary>> _listSessions;
     private readonly HashSet<(string Backend, string Thread)> _claimed = [];
 
+    /// <param name="loggerFactory">Creates backend loggers.</param>
+    /// <param name="baseOptions">Shared launch settings.</param>
     /// <param name="listSessions">
     /// Test seam for the real per-backend stores; production leaves it null.
     /// </param>
@@ -179,7 +181,7 @@ internal abstract record ThreadResolution
     internal virtual string? SessionId => null;
     internal sealed record Resume(string Value) : ThreadResolution
     {
-        internal override string? SessionId => Value;
+        internal override string SessionId => Value;
     }
     internal sealed record Fresh : ThreadResolution;
     internal sealed record PinnedMissing : ThreadResolution;

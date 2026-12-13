@@ -13,7 +13,7 @@ namespace Sancho.Tests;
 /// </summary>
 public class WorkspaceRosterTests
 {
-    private static (Display Display, AgentWorkspace[] Workspaces) Build(params string[] ids)
+    private static AgentWorkspace[] Build(params string[] ids)
     {
         var descriptors = ids
             .Select((id, index) => new AgentDescriptor(id, index + 1, id))
@@ -25,13 +25,13 @@ public class WorkspaceRosterTests
                 CliArgs.Parse([]), null, display, new AudioLevelMonitor(), null, factory,
                 id: descriptor.Id, number: index + 1, displayName: descriptor.DisplayName))
             .ToArray();
-        return (display, workspaces);
+        return workspaces;
     }
 
     [Fact]
     public void PreservesJoinOrderAndLookupsByIdAndStreamId()
     {
-        var (_, workspaces) = Build("api", "web");
+        var workspaces = Build("api", "web");
         var roster = new WorkspaceRoster(workspaces);
 
         Assert.Equal(new[] { "api", "web" }, roster.All.Select(workspace => workspace.Id));
@@ -45,7 +45,7 @@ public class WorkspaceRosterTests
     [Fact]
     public void FirstHealthySkipsFailedEntriesAndFallsBackToTheFirst()
     {
-        var (_, workspaces) = Build("api", "web");
+        var workspaces = Build("api", "web");
         var roster = new WorkspaceRoster(workspaces);
         Assert.Same(workspaces[0], roster.FirstHealthy);
 
@@ -96,7 +96,7 @@ public class WorkspaceRosterTests
     [Fact]
     public void DuplicateIdsAreRejected()
     {
-        var (_, workspaces) = Build("api", "web");
+        var workspaces = Build("api", "web");
         var duplicate = workspaces[0];
 
         Assert.Throws<ArgumentException>(() => new WorkspaceRoster([duplicate, duplicate]));
@@ -105,7 +105,7 @@ public class WorkspaceRosterTests
     [Fact]
     public void EmptyRosterIsSupportedUntilAnAgentIsAdded()
     {
-        var (_, workspaces) = Build("api");
+        var workspaces = Build("api");
         var roster = new WorkspaceRoster([]);
 
         Assert.Empty(roster.All);

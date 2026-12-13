@@ -39,14 +39,14 @@ public class CliSurfaceTests
     }
 
     [Fact]
-    public void RootOptionsAreHelpModelMicrophoneSelectionAndVersion()
+    public void RootOptionsAreHelpModelAndVersion()
     {
         var names = CliSchema.CreateCommand().Options
             .Select(option => option.Name)
             .OrderBy(name => name, StringComparer.Ordinal)
             .ToArray();
 
-        Assert.Equal(["--help", "--model", "--select-microphone", "--version"], names);
+        Assert.Equal(["--help", "--model", "--version"], names);
     }
 
     [Theory]

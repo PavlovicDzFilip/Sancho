@@ -57,7 +57,7 @@ public sealed class CodexAgentService : AgentService
             // Cancel off the key thread: Cancel() runs the process-tree kill callback inline.
             // A faulted kill callback must not vanish with the discarded task.
             _ = turn.CancelAsync().ContinueWith(
-                task => _logger.LogWarning(task.Exception, "Interrupting the in-flight codex turn failed."),
+                task => _logger.LogWarning(task.Exception, "Interrupting the in-flight codex turn failed"),
                 TaskContinuationOptions.OnlyOnFaulted);
             return true;
         }
@@ -67,7 +67,7 @@ public sealed class CodexAgentService : AgentService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Could not interrupt the in-flight codex turn.");
+            _logger.LogWarning(ex, "Could not interrupt the in-flight codex turn");
             return false;
         }
     }
@@ -106,7 +106,7 @@ public sealed class CodexAgentService : AgentService
         Environment.GetEnvironmentVariable("CODEX_HOME") is { Length: > 0 } home ? home : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
 
     /// <inheritdoc />
-    public override IReadOnlyList<AgentService.SessionSummary> ListSessions(string targetDirectory) =>
+    public override IReadOnlyList<SessionSummary> ListSessions(string targetDirectory) =>
         ListAllSessions(DefaultSessionRoot(), targetDirectory);
 
     /// <summary>
@@ -114,12 +114,12 @@ public sealed class CodexAgentService : AgentService
     /// <c>~/.codex/sessions/&lt;year&gt;/&lt;month&gt;/&lt;day&gt;/</c>,
     /// newest first, optionally filtering session metadata by working directory.
     /// </summary>
-    public static IReadOnlyList<AgentService.SessionSummary> ListAllSessions(
+    public static IReadOnlyList<SessionSummary> ListAllSessions(
         string sessionRoot,
         string? targetDirectory = null) =>
         ListAllSessions(sessionRoot, targetDirectory, file => SessionJson.GetSessionPreview(file, SessionJson.Format.Codex));
 
-    internal static IReadOnlyList<AgentService.SessionSummary> ListAllSessions(
+    internal static IReadOnlyList<SessionSummary> ListAllSessions(
         string sessionRoot,
         string? targetDirectory,
         Func<string, string> getPreview,
@@ -127,7 +127,7 @@ public sealed class CodexAgentService : AgentService
     {
         var dir = Path.Combine(sessionRoot, "sessions");
         if (!Directory.Exists(dir))
-            return Array.Empty<AgentService.SessionSummary>();
+            return Array.Empty<SessionSummary>();
 
         return Directory.GetFiles(dir, "rollout-*.jsonl", SearchOption.AllDirectories)
             .Where(file => MatchesDirectory(file, targetDirectory))
@@ -156,7 +156,7 @@ public sealed class CodexAgentService : AgentService
                 }
 
                 var sessionMetadata = ReadSessionDetails(file, readMetadata ?? ReadSessionMetadata);
-                return new AgentService.SessionSummary(
+                return new SessionSummary(
                     id,
                     lastActivity,
                     null,
@@ -183,7 +183,7 @@ public sealed class CodexAgentService : AgentService
     }
 
     private sealed record SessionDetails(
-        AgentService.ResumeClassification Resume,
+        ResumeClassification Resume,
         string? ParentThreadId,
         string? SubagentName);
 
@@ -194,12 +194,12 @@ public sealed class CodexAgentService : AgentService
         {
             var metadata = readMetadata(file);
             if (metadata is null)
-                return new SessionDetails(AgentService.ResumeClassification.Unknown, null, null);
+                return new SessionDetails(ResumeClassification.Unknown, null, null);
 
             using var document = JsonDocument.Parse(metadata);
             var payload = document.RootElement;
             if (payload.ValueKind != JsonValueKind.Object)
-                return new SessionDetails(AgentService.ResumeClassification.Unknown, null, null);
+                return new SessionDetails(ResumeClassification.Unknown, null, null);
 
             var parentThreadId = String(payload, "parent_thread_id");
             var subagentMetadata = default(JsonElement);
@@ -214,30 +214,30 @@ public sealed class CodexAgentService : AgentService
 
             if (payload.TryGetProperty("parent_thread_id", out var parent)
                 && parent.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined))
-                return new SessionDetails(AgentService.ResumeClassification.Subagent, parentThreadId, subagentName);
+                return new SessionDetails(ResumeClassification.Subagent, parentThreadId, subagentName);
 
             // Codex SessionMeta's source is a tagged SessionSource. These four
             // serialized variants denote root-capable sources; subagent source
             // objects and non-null parents identify children. Unknown/custom/
             // missing values fail closed. A missing parent alone is not root evidence.
             if (!payload.TryGetProperty("source", out source))
-                return new SessionDetails(AgentService.ResumeClassification.Unknown, null, subagentName);
+                return new SessionDetails(ResumeClassification.Unknown, null, subagentName);
 
             if (source.ValueKind == JsonValueKind.Object && source.TryGetProperty("subagent", out _))
-                return new SessionDetails(AgentService.ResumeClassification.Subagent, parentThreadId, subagentName);
+                return new SessionDetails(ResumeClassification.Subagent, parentThreadId, subagentName);
             if (source.ValueKind != JsonValueKind.String)
-                return new SessionDetails(AgentService.ResumeClassification.Unknown, null, subagentName);
+                return new SessionDetails(ResumeClassification.Unknown, null, subagentName);
 
             var resume = source.GetString() switch
             {
-                "cli" or "vscode" or "exec" or "mcp" => AgentService.ResumeClassification.Root,
-                _ => AgentService.ResumeClassification.Unknown,
+                "cli" or "vscode" or "exec" or "mcp" => ResumeClassification.Root,
+                _ => ResumeClassification.Unknown,
             };
             return new SessionDetails(resume, parentThreadId, subagentName);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
         {
-            return new SessionDetails(AgentService.ResumeClassification.Unknown, null, null);
+            return new SessionDetails(ResumeClassification.Unknown, null, null);
         }
     }
 
@@ -267,7 +267,7 @@ public sealed class CodexAgentService : AgentService
     }
 
     /// <inheritdoc />
-    public override void VerifyAvailable() => VerifyAvailable(Executable);
+    public override void VerifyAvailable() => CodexAgentService.VerifyAvailable();
 
     /// <summary>Detects native and npm installations without requiring authentication.</summary>
     public static bool IsInstalled() => CodexCli.IsInstalled();
@@ -525,7 +525,7 @@ public sealed class CodexAgentService : AgentService
             return;
         }
         if (itemType is not ("command_execution" or "file_change" or "mcp_tool_call" or "web_search")) return;
-        if (started.Add(id)) writer.TryWrite(new AgentEvent.ToolUse(itemType!, String(item, "command") ?? String(item, "tool") ?? String(item, "query") ?? item.GetRawText()));
+        if (started.Add(id)) writer.TryWrite(new AgentEvent.ToolUse(itemType, String(item, "command") ?? String(item, "tool") ?? String(item, "query") ?? item.GetRawText()));
         if (type == "item.completed" && emitted.Add(id))
         {
             var failed = String(item, "status") == "failed"

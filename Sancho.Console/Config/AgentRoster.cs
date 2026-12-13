@@ -141,7 +141,7 @@ public static class AgentRoster
             var rawArguments = raw.AdditionalArguments ?? [];
             if (rawArguments.Any(string.IsNullOrWhiteSpace))
                 throw EntryError(index, name, "'additionalArguments' cannot contain null or empty tokens.");
-            var additionalArguments = rawArguments.Select(argument => argument!).ToArray();
+            var additionalArguments = rawArguments.Select(argument => argument).ToArray();
             if (backend == "dummy" && additionalArguments.Length > 0)
                 throw EntryError(index, name, "the dummy backend does not accept additional arguments.");
 

@@ -29,24 +29,6 @@ internal sealed class AgentWorkspace : IDisposable
     private readonly Display _display;
     private readonly AudioLevelMonitor _micMonitor;
     private readonly ILogger<AgentWorkspace> _logger;
-    private readonly DateTimeOffset _sessionStarted = DateTimeOffset.Now;
-    private bool _transcriptStarted;
-
-    private void RecordMeetingLine(bool fromMic, string text)
-    {
-        try
-        {
-            var path = MeetingTranscript.FilePath(Directory, false, _sessionStarted);
-            var header = _transcriptStarted ? "" : MeetingTranscript.SessionHeader(_sessionStarted) + Environment.NewLine;
-            File.AppendAllText(path, header + MeetingTranscript.FormatLine(DateTimeOffset.Now, fromMic, text) + Environment.NewLine);
-            _transcriptStarted = true;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            _logger.LogWarning(ex, "Cannot append meeting transcript");
-        }
-    }
-
     private string? _currentDelta;
     private string _statusBase = "";
     private Display.HistoryColor _statusColor = Display.HistoryColor.Warn;
@@ -71,8 +53,7 @@ internal sealed class AgentWorkspace : IDisposable
         Display display,
         AudioLevelMonitor micMonitor,
         ILocalCommandRunner commandRunner,
-        ILogger<AgentWorkspace> logger,
-        ILogger<LocalLane> laneLogger)
+        ILoggerFactory loggerFactory)
     {
         Id = descriptor.Id;
         Descriptor = descriptor;
@@ -83,11 +64,11 @@ internal sealed class AgentWorkspace : IDisposable
         Thread = thread;
         _display = display;
         _micMonitor = micMonitor;
-        _logger = logger;
+        _logger = loggerFactory.CreateLogger<AgentWorkspace>();
         MicMute = micMute;
         OthersMute = othersMute;
         LocalLane = new LocalLane(
-            commandRunner, display, Id, ResolveDirectory, laneLogger);
+            commandRunner, display, Id, ResolveDirectory, loggerFactory.CreateLogger<LocalLane>());
     }
 
     /// <summary>The stable routing key: the unique entry name.</summary>
@@ -373,7 +354,7 @@ internal sealed class AgentWorkspace : IDisposable
         return true;
     }
 
-    private bool SubmitCompletedSpeech(string text, bool fromMic)
+    private void SubmitCompletedSpeech(string text, bool fromMic)
     {
         text = SubscribesToOthers ? (fromMic ? "Me: " : "Others: ") + text : text;
 
@@ -383,7 +364,6 @@ internal sealed class AgentWorkspace : IDisposable
             AddHeldSpeech(text, fromMic);
         }
         PresentQueuedLine(text, fromMic);
-        return true;
     }
 
     // Caller holds _speechGate. The hold owns the same 100-line policy as the
@@ -600,7 +580,7 @@ internal sealed class AgentWorkspace : IDisposable
     {
         // The press already rendered the one marker, so the acknowledgement
         // must not add a second line; it only restores the listening cue.
-        _logger.LogDebug("Assistant turn interrupted.");
+        _logger.LogDebug("Assistant turn interrupted");
         SetHint(IdleHint, Display.HistoryColor.Dim);
         UpdateTranscript();
     }
@@ -657,10 +637,8 @@ internal sealed class AgentWorkspace : IDisposable
                 var sentence = completed.Transcript.Trim();
                 if (!string.IsNullOrWhiteSpace(sentence))
                 {
-                    if (SubscribesToOthers) RecordMeetingLine(completed.FromMic, sentence);
                     SubmitCompletedSpeech(sentence, completed.FromMic);
                 }
-
                 else
                 {
                     lock (_speechGate) _speechHold.Completed(completed.FromMic, SpeechClock());

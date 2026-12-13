@@ -1,3 +1,4 @@
+using Sancho.Console.Input;
 using Sancho.Console;
 using Sancho.Console.Cli;
 using Xunit;
@@ -227,8 +228,8 @@ public class AgentPaneDisplayTests
         for (var index = 0; index < 60; index++)
             display.AppendLine("first", $"first-{index}");
         display.Scroll(
-            Sancho.Console.Input.ScrollTarget.Chat,
-            Sancho.Console.Input.ScrollUnit.Page,
+            ScrollTarget.Chat,
+            ScrollUnit.Page,
             ScrollDirection.Older);
         var firstOffset = display.ChatViewport.ScrollFromBottom;
         Assert.True(firstOffset > 0);
@@ -237,8 +238,8 @@ public class AgentPaneDisplayTests
         for (var index = 0; index < 60; index++)
             display.AppendLine("second", $"second-{index}");
         display.Scroll(
-            Sancho.Console.Input.ScrollTarget.Chat,
-            Sancho.Console.Input.ScrollUnit.Page,
+            ScrollTarget.Chat,
+            ScrollUnit.Page,
             ScrollDirection.Older);
         var secondOffset = display.ChatViewport.ScrollFromBottom;
 

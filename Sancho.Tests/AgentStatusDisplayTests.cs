@@ -1,6 +1,5 @@
 using System.Reflection;
 using System.Runtime.CompilerServices;
-using Microsoft.Extensions.Logging.Abstractions;
 using Sancho.Console;
 using Sancho.Console.Agents;
 using Sancho.Console.Cli;
@@ -42,6 +41,7 @@ public class AgentStatusDisplayTests
         static async IAsyncEnumerable<AgentEvent> Events(
             CancellationTokenSource source, [EnumeratorCancellation] CancellationToken ct = default)
         {
+            ct.ThrowIfCancellationRequested();
             yield return new AgentEvent.Error(message);
             await source.CancelAsync();
         }
@@ -74,6 +74,7 @@ public class AgentStatusDisplayTests
         static async IAsyncEnumerable<AgentEvent> Events(
             CancellationTokenSource source, [EnumeratorCancellation] CancellationToken ct = default)
         {
+            ct.ThrowIfCancellationRequested();
             yield return new AgentEvent.Error(message);
             await source.CancelAsync();
         }
@@ -110,6 +111,7 @@ public class AgentStatusDisplayTests
 
         async IAsyncEnumerable<AgentEvent> Events(CancellationTokenSource source, [EnumeratorCancellation] CancellationToken ct = default)
         {
+            ct.ThrowIfCancellationRequested();
             yield return new AgentEvent.Status(diagnostic, kind);
             yield return new AgentEvent.AssistantText("Hey! I'm here and listening.");
             await source.CancelAsync();

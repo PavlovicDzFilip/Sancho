@@ -13,7 +13,7 @@ public static class HelpText
         using var output = new StringWriter();
         CliSchema.CreateCommand().Parse(["--help"], CliSchema.ParserConfiguration())
             .Invoke(new InvocationConfiguration { Output = output, Error = output });
-        return output.ToString() + Environment.NewLine + Notes + Environment.NewLine;
+        return output + Environment.NewLine + Notes + Environment.NewLine;
     }
 
     private const string Notes = """

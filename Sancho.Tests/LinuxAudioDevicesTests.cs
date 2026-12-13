@@ -26,7 +26,7 @@ public class LinuxAudioDevicesTests
         var choice = LinuxAudioDevices.SelectMicrophone(sources, options =>
         {
             Assert.Equal(2, options.Count);
-            return 1;
+            return options.Count - 1;
         });
         Assert.Equal(new[] { "-f", "pulse", "-i", "bluez_input.address" }, choice.InputArguments);
         Assert.Null(choice.FallbackArguments);

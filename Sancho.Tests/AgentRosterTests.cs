@@ -55,7 +55,7 @@ public class AgentRosterTests
     public void AbsentFileMeansNoRoster()
     {
         using var temp = new TempDir();
-        Assert.Null(AgentRoster.Load(temp.Path, System.IO.Path.Combine(temp.Path, "missing.json")));
+        Assert.Null(AgentRoster.Load(temp.Path, Path.Combine(temp.Path, "missing.json")));
     }
 
     [Fact]
@@ -91,9 +91,11 @@ public class AgentRosterTests
             new AgentRosterEntry("one", temp.Path, "codex", false, null, null),
         };
 
-        var exception = Record.Exception(() => AgentRoster.Save(entries, temp.Path));
+        var directory = temp.Path;
+        var exception = Record.Exception(() => AgentRoster.Save(entries, directory));
+        Assert.NotNull(exception);
 
-        Assert.True(exception is IOException or UnauthorizedAccessException, exception?.ToString());
+        Assert.True(exception is IOException or UnauthorizedAccessException, exception.ToString());
     }
 
     [Fact]

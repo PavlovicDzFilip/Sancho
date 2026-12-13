@@ -34,7 +34,7 @@ public class AgentFailureIsolationTests
         var healthy = OrchestratorTestSeams.CreateWorkspace(
             CliArgs.Parse([]), new RecordingAgent(), display, new AudioLevelMonitor(), null, factory,
             id: "ok", number: 2, displayName: "ok");
-        var orchestrator = OrchestratorTestSeams.CreateWithWorkspaces(
+        _ = OrchestratorTestSeams.CreateWithWorkspaces(
             null!, null!, CliArgs.Parse([]), [failing, healthy], display, new AudioLevelMonitor(),
             NullLogger<Orchestrator>.Instance);
         display.Start(["Sancho"]);

@@ -21,7 +21,7 @@ public sealed class FfmpegAudioSource : IAudioSource, ICaptureReadiness, IDispos
     private readonly string[] _inputArgs;
     private readonly string[]? _fallbackInputArgs;
     private readonly ILogger<FfmpegAudioSource> _logger;
-    private readonly IAudioStatusSink _status;
+    private readonly Action<string?> _status;
     private readonly bool _confirmCaptureReadiness;
 
     private Process? _process;
@@ -35,7 +35,7 @@ public sealed class FfmpegAudioSource : IAudioSource, ICaptureReadiness, IDispos
         string[] inputArgs,
         string[]? fallbackInputArgs,
         ILogger<FfmpegAudioSource> logger,
-        IAudioStatusSink status,
+        Action<string?> status,
         bool confirmCaptureReadiness = false)
     {
         _deviceDescription = deviceDescription;
@@ -77,7 +77,7 @@ public sealed class FfmpegAudioSource : IAudioSource, ICaptureReadiness, IDispos
         catch (System.ComponentModel.Win32Exception)
         {
             throw new InvalidOperationException(
-                "ffmpeg was not found. Install it (the installer script does this automatically) and try again.");
+                "ffmpeg was not found. Install it (the installer script does this automatically) and try again");
         }
     }
 
@@ -96,12 +96,11 @@ public sealed class FfmpegAudioSource : IAudioSource, ICaptureReadiness, IDispos
     {
         try
         {
-            _status.Write(_deviceDescription);
+            _status(_deviceDescription);
 
             var captured = await TryCaptureAsync(_inputArgs, writer, ct).ConfigureAwait(false);
             if (!captured && _fallbackInputArgs is not null)
             {
-                KillProcess(); // Release the failed attempt before replacing its process handle.
                 _logger.LogWarning("Default capture backend unavailable — falling back to ALSA");
                 captured = await TryCaptureAsync(_fallbackInputArgs, writer, ct).ConfigureAwait(false);
             }
@@ -112,7 +111,7 @@ public sealed class FfmpegAudioSource : IAudioSource, ICaptureReadiness, IDispos
                     _captureReady.TrySetException(new InvalidOperationException(
                         "ffmpeg could not start system audio capture. Check that ffmpeg is installed and the selected audio source is available."));
                 _logger.LogError(
-                    "ffmpeg capture failed. Check that ffmpeg is installed and the selected audio source is available.");
+                    "ffmpeg capture failed. Check that ffmpeg is installed and the selected audio source is available");
             }
         }
         catch (OperationCanceledException)
@@ -136,6 +135,7 @@ public sealed class FfmpegAudioSource : IAudioSource, ICaptureReadiness, IDispos
                 catch (OperationCanceledException) { }
             }
 
+            _status(null);
             writer.TryComplete();
             tcs.TrySetResult();
         }
@@ -180,7 +180,7 @@ public sealed class FfmpegAudioSource : IAudioSource, ICaptureReadiness, IDispos
         catch (System.ComponentModel.Win32Exception)
         {
             _logger.LogError(
-                "ffmpeg was not found. Install it (the installer script does this automatically) and try again.");
+                "ffmpeg was not found. Install it (the installer script does this automatically) and try again");
             return false;
         }
 
@@ -218,7 +218,7 @@ public sealed class FfmpegAudioSource : IAudioSource, ICaptureReadiness, IDispos
                 _logger.LogWarning("Dropped {Bytes} bytes — channel is full or completed", read);
         }
 
-        await process.WaitForExitAsync(ct).ConfigureAwait(false);
+        await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
         await _stderrTask.ConfigureAwait(false);
 
         // A quick non-zero exit means the backend is unavailable (e.g. no pulse
@@ -255,10 +255,7 @@ public sealed class FfmpegAudioSource : IAudioSource, ICaptureReadiness, IDispos
         try
         {
             if (!process.HasExited)
-            {
                 process.Kill(entireProcessTree: true);
-                process.WaitForExit();
-            }
         }
         catch (InvalidOperationException)
         {

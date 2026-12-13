@@ -52,7 +52,7 @@ public sealed class CursorAgentService : AgentService
             // Cancel off the key thread: Cancel() runs the process-tree kill callback inline.
             // A faulted kill callback must not vanish with the discarded task.
             _ = turn.CancelAsync().ContinueWith(
-                task => _logger.LogWarning(task.Exception, "Interrupting the in-flight cursor-agent turn failed."),
+                task => _logger.LogWarning(task.Exception, "Interrupting the in-flight cursor-agent turn failed"),
                 TaskContinuationOptions.OnlyOnFaulted);
             return true;
         }
@@ -62,7 +62,7 @@ public sealed class CursorAgentService : AgentService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Could not interrupt the in-flight cursor-agent turn.");
+            _logger.LogWarning(ex, "Could not interrupt the in-flight cursor-agent turn");
             return false;
         }
     }
@@ -97,7 +97,7 @@ public sealed class CursorAgentService : AgentService
     }
 
     /// <inheritdoc />
-    public override IReadOnlyList<AgentService.SessionSummary> ListSessions(string targetDirectory) =>
+    public override IReadOnlyList<SessionSummary> ListSessions(string targetDirectory) =>
         ListSessions(DefaultSessionRoot(), targetDirectory);
 
     /// <summary>The cursor session store: <c>~/.cursor</c>.</summary>
@@ -108,7 +108,7 @@ public sealed class CursorAgentService : AgentService
     /// Lists stored agent sessions for a target directory, newest first.
     /// Combines native CLI chat metadata with IDE agent transcripts.
     /// </summary>
-    public static IReadOnlyList<AgentService.SessionSummary> ListSessions(
+    public static IReadOnlyList<SessionSummary> ListSessions(
         string sessionRoot, string targetDirectory)
     {
         var dir = Path.Combine(sessionRoot, "projects",
@@ -118,7 +118,7 @@ public sealed class CursorAgentService : AgentService
             {
                 var id = Path.GetFileName(d);
                 var jsonl = Path.Combine(d, id + ".jsonl");
-                return new AgentService.SessionSummary(
+                return new SessionSummary(
                     id,
                     File.Exists(jsonl) ? File.GetLastWriteTime(jsonl) : File.GetLastWriteTime(d),
                     null,
@@ -149,7 +149,7 @@ public sealed class CursorAgentService : AgentService
                     var lastActivity = timestamp.ValueKind == JsonValueKind.Number && timestamp.TryGetInt64(out var milliseconds)
                         ? DateTimeOffset.FromUnixTimeMilliseconds(milliseconds).LocalDateTime
                         : File.GetLastWriteTime(metadataPath);
-                    transcripts.Add(new AgentService.SessionSummary(Path.GetFileName(chat), lastActivity, null, "(CLI conversation)"));
+                    transcripts.Add(new SessionSummary(Path.GetFileName(chat), lastActivity, null, "(CLI conversation)"));
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
                 {
@@ -179,13 +179,13 @@ public sealed class CursorAgentService : AgentService
     }
 
     /// <inheritdoc />
-    public override void VerifyAvailable() => VerifyAvailable(Executable);
+    public override void VerifyAvailable() => CursorAgentService.VerifyAvailable();
 
-    internal sealed record CliLaunch(string Executable, IReadOnlyList<string> PrefixArguments, string? InvokedAs = null)
+    internal sealed record CliLaunch(string Command, IReadOnlyList<string> PrefixArguments, string? InvokedAs = null)
     {
         public ProcessStartInfo CreateStartInfo(AgentLaunchOptions options)
         {
-            var info = options.CreateStartInfo(Executable, PrefixArguments);
+            var info = options.CreateStartInfo(Command, PrefixArguments);
             if (InvokedAs is not null) info.Environment["CURSOR_INVOKED_AS"] = InvokedAs;
             return info;
         }

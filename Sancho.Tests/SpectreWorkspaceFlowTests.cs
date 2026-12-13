@@ -1,4 +1,5 @@
 using Sancho.Console;
+using Sancho.Console.Audio;
 using Sancho.Console.Cli;
 using Sancho.Console.Input;
 using Xunit;
@@ -94,17 +95,41 @@ public class SpectreWorkspaceFlowTests
     }
 
     [Fact]
+    public void EmptyRosterResizesWithoutKeyboardOrAudioEvents()
+    {
+        using var writer = new StringWriter();
+        var screen = new TestScreen();
+        using var display = new Display([], writer, screen.Measure, OutputMode.Interactive, () => true, showRoster: true);
+        var orchestrator = OrchestratorTestSeams.CreateWithWorkspaces(
+            null!, null!, CliArgs.Parse([]), [], display, new AudioLevelMonitor());
+        display.Start(Help);
+        display.AppendEmptyLine("waiting for agent");
+
+        screen.Size = (70, 24);
+        orchestrator.RenderStatus();
+        Assert.Contains(display.LastFrame, row => row.Contains("Terminal too small"));
+
+        screen.Size = (120, 40);
+        orchestrator.RenderStatus();
+        Assert.Equal(40, display.LastFrame.Count);
+        Assert.Contains(display.LastFrame, row => row.Contains("waiting for agent"));
+        var length = writer.GetStringBuilder().Length;
+        orchestrator.RenderStatus();
+        Assert.Equal(length, writer.GetStringBuilder().Length);
+    }
+
+    [Fact]
     public void ResizeRecomputesOnTheNextMonitorTick()
     {
         using var writer = new StringWriter();
-        (int, int) size = (80, 24);
-        using var display = Interactive(writer, () => size);
+        var screen = new TestScreen();
+        using var display = Interactive(writer, screen.Measure);
 
         display.Start(Help);
         display.History.AppendLine("chat line");
         Assert.Equal(24, display.LastFrame.Count);
 
-        size = (120, 40);
+        screen.Size = (120, 40);
         display.Transcript.SetStatus(
             "transcription: connected", "transcription: connected", Display.HistoryColor.Ok);
 
@@ -116,18 +141,18 @@ public class SpectreWorkspaceFlowTests
     public void TooSmallKeepsCaptureStateAndRestoresOnEnlarge()
     {
         using var writer = new StringWriter();
-        (int, int) size = (80, 24);
-        using var display = Interactive(writer, () => size);
+        var screen = new TestScreen();
+        using var display = Interactive(writer, screen.Measure);
 
         display.Start(Help);
         display.History.AppendLine("chat-visible");
 
-        size = (70, 30);
+        screen.Size = (70, 30);
         display.Transcript.SetStatus(
             "transcription: connected", "transcription: connected", Display.HistoryColor.Ok);
         Assert.Contains(display.LastFrame, row => row.Contains("Terminal too small"));
 
-        size = (120, 40);
+        screen.Size = (120, 40);
         display.Transcript.SetStatus(
             "transcription: connected", "transcription: connected", Display.HistoryColor.Ok);
         Assert.Contains(display.LastFrame, row => row.Contains("chat-visible"));
@@ -427,22 +452,22 @@ public class SpectreWorkspaceFlowTests
     public void ResizePreservesTheDraftAndRepaintsIt()
     {
         using var writer = new StringWriter();
-        (int, int) size = (80, 24);
-        using var display = Interactive(writer, () => size);
+        var screen = new TestScreen();
+        using var display = Interactive(writer, screen.Measure);
         display.Start(Help);
         display.InputRow.Append('h');
         display.InputRow.Append('i');
 
-        size = (120, 40);
+        screen.Size = (120, 40);
         display.Transcript.SetStatus("status", "status", Display.HistoryColor.Ok);
         Assert.Contains("❯ hi▌", display.LastFrame[^2]);
 
-        size = (70, 30);
+        screen.Size = (70, 30);
         display.Transcript.SetStatus("status", "status", Display.HistoryColor.Ok);
         Assert.Contains(display.LastFrame, row => row.Contains("Terminal too small"));
         Assert.DoesNotContain(display.LastFrame, row => row.Contains("❯"));
 
-        size = (120, 40);
+        screen.Size = (120, 40);
         display.Transcript.SetStatus("status", "status", Display.HistoryColor.Ok);
         Assert.Contains("❯ hi▌", display.LastFrame[^2]);
     }

@@ -179,6 +179,7 @@ public class MultiAgentProcessTests
 
 
     /// <summary>A Unix ffmpeg shim that satisfies the preflight check without capture.</summary>
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     private static string CreateFfmpegShim(string root)
     {
         var shims = Path.Combine(root, "shims");

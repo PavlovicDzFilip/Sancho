@@ -16,9 +16,9 @@ internal static class ClosedUnionAssertions
             .GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic)
             .Where(type => type.IsSubclassOf(typeof(T)))
             .Select(type => type.Name)
-            .OrderBy(name => name)
+            .OrderBy(name => name, StringComparer.Ordinal)
             .ToArray();
 
-        Assert.Equal(expectedNames.OrderBy(name => name).ToArray(), cases);
+        Assert.Equal(expectedNames.OrderBy(name => name, StringComparer.Ordinal).ToArray(), cases);
     }
 }

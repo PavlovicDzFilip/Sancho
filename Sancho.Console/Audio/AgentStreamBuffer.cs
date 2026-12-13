@@ -4,14 +4,14 @@ using System.Threading.Channels;
 namespace Sancho.Console.Audio;
 
 /// <summary>A bounded per-agent audio stream that drops its oldest chunk under load.</summary>
-internal sealed class AgentStreamBuffer(int capacity, Sancho.Console.Transcription.TranscriptionStreamMetrics? metrics = null)
+internal sealed class AgentStreamBuffer(int capacity, Transcription.TranscriptionStreamMetrics? metrics = null)
 {
     private readonly object _gate = new();
     private readonly CancellationTokenSource _abort = new();
-    private readonly Channel<byte[]> _channel = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(capacity)
+    private Channel<byte[]> ChannelBuffer { get; } = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(capacity)
     {
         FullMode = BoundedChannelFullMode.Wait,
-        SingleReader = true,
+        SingleReader = false,
         SingleWriter = false,
     });
     private long _droppedChunks;
@@ -24,25 +24,23 @@ internal sealed class AgentStreamBuffer(int capacity, Sancho.Console.Transcripti
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _abort.Token);
-        await foreach (var chunk in _channel.Reader.ReadAllAsync(linked.Token))
+        await foreach (var chunk in ChannelBuffer.Reader.ReadAllAsync(linked.Token))
         {
             metrics?.ChunkConsumed();
             yield return chunk;
         }
     }
 
-    internal void Complete() => _channel.Writer.TryComplete();
+    internal void Complete() => ChannelBuffer.Writer.TryComplete();
 
     internal void Abort()
     {
         _abort.Cancel();
         lock (_gate)
         {
-                while (_channel.Reader.TryRead(out _))
-            {
-                    metrics?.ChunkConsumed();
-            }
-            _channel.Writer.TryComplete();
+            while (ChannelBuffer.Reader.TryRead(out _))
+                metrics?.ChunkConsumed();
+            ChannelBuffer.Writer.TryComplete();
         }
     }
 
@@ -53,16 +51,16 @@ internal sealed class AgentStreamBuffer(int capacity, Sancho.Console.Transcripti
             // Account before publishing: the consumer can read as soon as the
             // channel accepts the chunk, without racing a later increment.
             metrics?.ChunkQueued();
-            if (_channel.Writer.TryWrite(chunk))
+            if (ChannelBuffer.Writer.TryWrite(chunk))
                 return true;
             metrics?.ChunkConsumed();
-            if (!_channel.Reader.TryRead(out _))
+            if (!ChannelBuffer.Reader.TryRead(out _))
                 return false;
             Interlocked.Increment(ref _droppedChunks);
             metrics?.AddDroppedChunks();
             metrics?.ChunkConsumed();
             metrics?.ChunkQueued();
-            if (!_channel.Writer.TryWrite(chunk))
+            if (!ChannelBuffer.Writer.TryWrite(chunk))
             {
                 metrics?.ChunkConsumed();
                 return false;

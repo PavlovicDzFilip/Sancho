@@ -1,12 +1,15 @@
 using System.Threading.Channels;
 
+using Microsoft.Extensions.Logging;
+
 namespace Sancho.Console.Audio;
 
 /// <summary>Owns one loopback source, capture channel, and fan-out pump.</summary>
 internal sealed class LoopbackCaptureSession : IAsyncDisposable
 {
+    private readonly ILogger _logger;
     private readonly IAudioSource _source;
-    private readonly StreamFanOut _fanOut;
+    internal StreamFanOut FanOut { get; }
     private readonly Func<IEnumerable<AudioLevelMonitor>> _monitors;
     private readonly CancellationTokenSource _stop;
     private readonly Channel<byte[]> _channel = Channel.CreateBounded<byte[]>(
@@ -18,10 +21,11 @@ internal sealed class LoopbackCaptureSession : IAsyncDisposable
         IAudioSource source,
         StreamFanOut fanOut,
         Func<IEnumerable<AudioLevelMonitor>> monitors,
-        CancellationToken runToken)
+        CancellationToken runToken, ILogger logger)
     {
+        _logger = logger;
         _source = source;
-        _fanOut = fanOut;
+        FanOut = fanOut;
         _monitors = monitors;
         _stop = CancellationTokenSource.CreateLinkedTokenSource(runToken);
     }
@@ -55,7 +59,7 @@ internal sealed class LoopbackCaptureSession : IAsyncDisposable
         {
             foreach (var monitor in _monitors())
                 monitor.Update(chunk);
-            _fanOut.Publish(chunk);
+            FanOut.Publish(chunk);
         }
     }
 
@@ -70,8 +74,9 @@ internal sealed class LoopbackCaptureSession : IAsyncDisposable
         catch (OperationCanceledException) when (_stop.IsCancellationRequested)
         {
         }
-        catch
+        catch (Exception ex)
         {
+            _logger.LogDebug(ex, "System audio stopped during cleanup");
         }
         finally
         {
@@ -86,8 +91,9 @@ internal sealed class LoopbackCaptureSession : IAsyncDisposable
         catch (OperationCanceledException) when (_stop.IsCancellationRequested)
         {
         }
-        catch
+        catch (Exception ex)
         {
+            _logger.LogDebug(ex, "System audio stopped during cleanup");
         }
         finally
         {

@@ -73,8 +73,7 @@ internal static class OrchestratorTestSeams
             display,
             micMonitor,
             commandRunner ?? NoLocalCommands.Instance,
-            factory.CreateLogger<AgentWorkspace>(),
-            factory.CreateLogger<LocalLane>());
+            factory);
         workspace.InitializeDisplay();
         return workspace;
     }
@@ -88,7 +87,7 @@ internal static class OrchestratorTestSeams
         AudioLevelMonitor micMonitor,
         ILogger<Orchestrator>? logger = null,
         IReadOnlyList<AgentRosterEntry>? rosterEntries = null,
-        Func<int, string?, string, (AgentWorkspace Workspace, AgentRosterEntry Entry)>? createWorkspace = null,
+        Func<Display, int, string?, string, (AgentWorkspace Workspace, AgentRosterEntry Entry)>? createWorkspace = null,
         Action<IReadOnlyList<AgentRosterEntry>>? persistRoster = null,
         KeyboardInput? keyboard = null,
         IReadOnlyList<string>? installedBackends = null,
@@ -97,7 +96,9 @@ internal static class OrchestratorTestSeams
         Func<string, bool>? pickerDirectoryExists = null,
         Func<string, string[]>? pickerGetDirectories = null)
         => new(audioSourceFactory, transcriptionService, cliArgs, workspaces, display, micMonitor,
-            logger ?? NullLogger<Orchestrator>.Instance, rosterEntries, createWorkspace, persistRoster,
+            logger ?? NullLogger<Orchestrator>.Instance, rosterEntries,
+            createWorkspace is null ? null : (number, backend, directory) => createWorkspace(display, number, backend, directory),
+            persistRoster,
             keyboard, installedBackends, defaultBackend, launchDirectory,
             pickerDirectoryExists, pickerGetDirectories);
 

@@ -73,7 +73,7 @@ internal sealed class LocalLane : IDisposable
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogError(ex, "Local command failed.");
+                    _logger.LogError(ex, "Local command failed");
                 }
             }
         }

@@ -58,15 +58,7 @@ if (cliArgs.ShowVersion)
     return 0;
 }
 
-/// <summary>
-/// Resolves the global default agent CLI, with precedence
-/// config file &gt; first-run PATH discovery.
-/// Discovery: exactly one installed CLI is picked and persisted to the
-/// config; several prompt the user with a selector (like the microphone
-/// picker); none fails with install hints. A roster with no backend inherits
-/// this one value, so detection runs once for the process. Returns
-/// <c>null</c> on fatal failure.
-/// </summary>
+// Resolve the default backend once for all roster entries without a backend.
 static string? ResolveAgent(SanchoConfig stored)
 {
     var explicitName = stored.Agent?.ToLowerInvariant();
@@ -129,8 +121,8 @@ async Task<int> Run()
     var targetDir = Path.TrimEndingDirectorySeparator(Directory.GetCurrentDirectory());
     // ── Resolve configuration (defaults < ~/.sancho/config.json < flags) ──
     var stored = ConfigStore.Load();
-    var interactiveRun = !System.Console.IsInputRedirected
-        && !System.Console.IsOutputRedirected
+    var interactiveRun = !Console.IsInputRedirected
+        && !Console.IsOutputRedirected
         && WorkspaceView.IsTerminalAnsiCapable();
 
     // The whisper model size: config key or --model flag; small is the default.
@@ -190,9 +182,7 @@ async Task<int> Run()
                 globalBackend,
                 false,
                 null,
-                Thread: null)
-            {
-            },
+                Thread: null),
             new AgentDescriptor(targetDir, 1, displayName),
             MissingDirectory: false));
     }
@@ -228,11 +218,6 @@ async Task<int> Run()
         return 2;
     }
 
-    var backendNames = planned
-        .Select(agent => agent.Entry.Backend ?? globalBackend)
-        .Where(backend => backend is not null)
-        .Distinct()
-        .ToArray();
     // ffmpeg is the capture backend on Linux/macOS; Windows uses the bundled
     // NAudio package and needs nothing beyond the .NET runtime.
     if (!OperatingSystem.IsWindows())
@@ -286,9 +271,9 @@ async Task<int> Run()
         new DisplayAudioStatus(provider.GetRequiredService<Display>()));
     services.AddSingleton<AudioLevelMonitor>();
     services.AddSingleton(sp => new AudioSourceFactory(
-        sp.GetRequiredService<ILoggerFactory>(), sp.GetRequiredService<IAudioStatusSink>(), cliArgs.SelectMicrophone));
+        sp.GetRequiredService<ILoggerFactory>(), sp.GetRequiredService<IAudioStatusSink>()));
     services.AddSingleton<ILocalCommandRunner, ShellCommandRunner>();
-    services.AddSingleton<WhisperModelSpec>(whisperSpec); // resolved above: defaults < config < flags
+    services.AddSingleton(whisperSpec); // resolved above: defaults < config < flags
     services.AddSingleton<LocalSttModels>();
     services.AddSingleton<LocalTranscriptionService>();
     services.AddSingleton(cliArgs);
@@ -453,8 +438,7 @@ async Task<int> Run()
                 display,
                 micMonitor,
                 commandRunner,
-                loggerFactory.CreateLogger<AgentWorkspace>(),
-                loggerFactory.CreateLogger<LocalLane>());
+                loggerFactory);
             workspace.InitializeDisplay();
             if (plannedAgent.ThreadNote is { } note)
             {
@@ -488,23 +472,19 @@ async Task<int> Run()
                 name = $"{leaf}#{suffix}";
 
             string? thread = null;
-            AgentService? agent = null;
-            if (backend is not null)
-            {
-                VerifyOnce(backend);
-                if (backend != "dummy")
-                    ClaudeCodeAgentService.EnsureSystemPrompt(directory);
-                // A runtime-created agent always starts a fresh session. The
-                // catalog only auto-claims existing sessions during startup;
-                // resolving here could accidentally claim another live agent's
-                // newly-created session before its id is in the startup claim set.
-                agent = catalog.Create(
-                    backend,
-                    directory,
-                    sessionId: null,
-                    permissionMode,
-                    additionalArguments);
-            }
+            VerifyOnce(backend);
+            if (backend != "dummy")
+                ClaudeCodeAgentService.EnsureSystemPrompt(directory);
+            // A runtime-created agent always starts a fresh session. The
+            // catalog only auto-claims existing sessions during startup;
+            // resolving here could accidentally claim another live agent's
+            // newly-created session before its id is in the startup claim set.
+            var agent = catalog.Create(
+                backend,
+                directory,
+                sessionId: null,
+                permissionMode,
+                additionalArguments);
             var entry = new AgentRosterEntry(
                 name,
                 directory,
@@ -529,8 +509,7 @@ async Task<int> Run()
                 display,
                 micMonitor,
                 commandRunner,
-                loggerFactory.CreateLogger<AgentWorkspace>(),
-                loggerFactory.CreateLogger<LocalLane>());
+                loggerFactory);
             return (workspace, entry);
         }
 
@@ -570,8 +549,7 @@ async Task<int> Run()
                 display,
                 micMonitor,
                 commandRunner,
-                loggerFactory.CreateLogger<AgentWorkspace>(),
-                loggerFactory.CreateLogger<LocalLane>());
+                loggerFactory);
         }
 
         void PersistRuntimeRoster(IReadOnlyList<AgentRosterEntry> entries)

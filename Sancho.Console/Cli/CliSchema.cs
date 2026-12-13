@@ -9,7 +9,6 @@ internal static class CliSchema
     {
         var root = new RootCommand("Sancho — voice assistant: microphone → on-device transcription → your agent CLI.");
         root.Directives.Clear();
-        root.Options.Add(new Option<bool>("--select-microphone") { Description = "Choose and remember the preferred microphone." });
         root.SetAction(_ => 0);
         root.Options.Single(option => option.Name == "--version").Aliases.Add("-v");
         root.Options.Single(option => option.Name == "--version").Recursive = true;

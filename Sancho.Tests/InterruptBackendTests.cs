@@ -539,7 +539,11 @@ public class InterruptBackendTests
 
     private static bool IsRunning(int pid)
     {
-        try { using var process = Process.GetProcessById(pid); return !process.HasExited; }
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            return !process.HasExited;
+        }
         catch (ArgumentException) { return false; }
     }
 }

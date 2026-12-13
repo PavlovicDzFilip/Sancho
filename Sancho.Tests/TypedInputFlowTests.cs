@@ -111,8 +111,8 @@ public class TypedInputFlowTests
     public void TypedCommitDoesNotDrainPendingSpeech()
     {
         var session = new Session();
-        var clock = 0L;
-        session.Orchestrator.Clock = () => clock;
+        var clock = new ManualClock();
+        session.Orchestrator.Clock = clock.Read;
         Assert.True(session.Orchestrator.SubmitUtterance("spoken", fromMic: true));
         session.Type("hello");
         Assert.True(session.Commit());
@@ -121,7 +121,7 @@ public class TypedInputFlowTests
         Assert.Equal(new[] { "hello" }, session.Agent.Sent);
         Assert.Contains(session.Display.LastFrame, row => row.Contains("spoken"));
         Assert.Equal(new[] { "💬 hello" }, session.Chat.Select(line => line.Text).ToArray());
-        clock = 4000;
+        clock.Now = 4000;
         session.Orchestrator.InputQueue.MarkReady();
         session.Orchestrator.TryFlushBuffer();
         Assert.Equal(new[] { "hello", "spoken" }, session.Agent.Sent);
@@ -133,14 +133,14 @@ public class TypedInputFlowTests
     {
         var session = new Session(subscribesToOthers: true);
 
-        var clock = 0L;
-        session.Orchestrator.Clock = () => clock;
+        var clock = new ManualClock();
+        session.Orchestrator.Clock = clock.Read;
         session.Type("hi");
         Assert.True(session.Commit());
         Assert.Contains(session.Display.LastFrame, row => row.Contains("Me: hi"));
         using var capture = new CancellationTokenSource();
         await session.Orchestrator.ConsumeTranscriptionEvents(
-            Scripted(new[] { new TranscriptionEvent.Completed("others", FromMic: false) }, TestContext.Current.CancellationToken),
+            Scripted(new TranscriptionEvent[] { new TranscriptionEvent.Completed("others", FromMic: false) }, TestContext.Current.CancellationToken),
             capture, TestContext.Current.CancellationToken);
         Assert.Contains(session.Display.LastFrame, row => row.Contains("Others: others"));
         session.Orchestrator.InputQueue.MarkReady();
@@ -148,7 +148,7 @@ public class TypedInputFlowTests
         Assert.Equal(new[] { "Me: hi" }, session.Agent.Sent);
         Assert.Contains(session.Chat, line => line.Text == "💬 Me: hi");
         Assert.DoesNotContain(session.Chat, line => line.Text == "💬 Others: others");
-        clock = 4000;
+        clock.Now = 4000;
         session.Orchestrator.InputQueue.MarkReady();
         session.Orchestrator.TryFlushBuffer();
         Assert.Equal(new[] { "Me: hi", "Others: others" }, session.Agent.Sent);
@@ -223,7 +223,7 @@ public class TypedInputFlowTests
         using var capture = new CancellationTokenSource();
         await session.Orchestrator.ConsumeTranscriptionEvents(
             Scripted(
-                new[] { new TranscriptionEvent.Failed("mic lost") },
+                new TranscriptionEvent[] { new TranscriptionEvent.Failed("mic lost") },
                 TestContext.Current.CancellationToken),
             capture, TestContext.Current.CancellationToken);
 
@@ -277,34 +277,22 @@ public class TypedInputFlowTests
     [Fact]
     public void CtrlCInterruptKeepsTheDraft()
     {
-        var clock = 0L;
+        var clock = new ManualClock();
         var session = new Session();
-        session.Orchestrator.Clock = () => clock;
+        session.Orchestrator.Clock = clock.Read;
         session.Type("hello");
 
-        clock = 100;
+        clock.Now = 100;
         Assert.True(session.Orchestrator.HandleCommand(new InputCommand.InterruptOrQuit()));
         Assert.Equal("hello", session.Display.InputRow.Draft);
 
-        clock = 500; // inside the quit window armed by the idle press
+        clock.Now = 500; // inside the quit window armed by the idle press
         Assert.False(session.Orchestrator.HandleCommand(new InputCommand.InterruptOrQuit()));
         Assert.Equal("hello", session.Display.InputRow.Draft);
         Assert.Empty(session.Agent.Sent);
     }
 
     // ── Helpers ────────────────────────────────────────────────────
-
-    /// <summary>
-    /// Asserts the rendered row paints <paramref name="text"/> with the colour
-    /// behind SGR <paramref name="sgr"/>. The frame is Spectre's eight-bit
-    /// rewrite of that colour, so compare parsed styles, not raw escape bytes.
-    /// </summary>
-    private static void AssertRowUsesColour(string row, string text, string sgr)
-    {
-        var expected = StyledText.Parse($"\e[{sgr}mX")[0].Style.Foreground;
-        var run = StyledText.Parse(row).Single(run => run.Text.Contains(text));
-        Assert.Equal(expected, run.Style.Foreground);
-    }
 
     private static async IAsyncEnumerable<TranscriptionEvent> Scripted(
         TranscriptionEvent[] events, [EnumeratorCancellation] CancellationToken ct = default)

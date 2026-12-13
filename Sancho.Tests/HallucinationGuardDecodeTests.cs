@@ -38,7 +38,7 @@ public class HallucinationGuardDecodeTests
 
         var seam = Assert.IsType<TranscriptCandidate.Rejected>(
             LocalTranscriptionService.DecideCandidate(
-                "Thank you.", LocalTranscriptionService.ResampleTo16k(SyntheticAudio.ToFloats(roomTone))));
+                "Thank you.", LocalTranscriptionService.ResampleTo16K(SyntheticAudio.ToFloats(roomTone))));
         Assert.Equal(CandidateRejection.TooQuiet, seam.Reason);
     }
 
@@ -55,7 +55,7 @@ public class HallucinationGuardDecodeTests
         Assert.Equal(0, events.Completed);
         var seam = Assert.IsType<TranscriptCandidate.Rejected>(
             LocalTranscriptionService.DecideCandidate(
-                "Thank you.", LocalTranscriptionService.ResampleTo16k(SyntheticAudio.ToFloats(zeros))));
+                "Thank you.", LocalTranscriptionService.ResampleTo16K(SyntheticAudio.ToFloats(zeros))));
         Assert.Equal(CandidateRejection.TooQuiet, seam.Reason);
     }
 
@@ -74,7 +74,7 @@ public class HallucinationGuardDecodeTests
 
         var seam = Assert.IsType<TranscriptCandidate.Rejected>(
             LocalTranscriptionService.DecideCandidate(
-                "Thank you.", LocalTranscriptionService.ResampleTo16k(SyntheticAudio.ToFloats(noise))));
+                "Thank you.", LocalTranscriptionService.ResampleTo16K(SyntheticAudio.ToFloats(noise))));
         Assert.Equal(CandidateRejection.TooQuiet, seam.Reason);
     }
 
@@ -87,9 +87,9 @@ public class HallucinationGuardDecodeTests
         if (!ModelAvailable(WhisperModels.Small))
             Assert.Skip("small.en not downloaded — run sancho once (downloads small.en).");
 
-        var pcm = await AudioFixture.LoadAs24kMonoPcm16Async(fixture, TestContext.Current.CancellationToken);
+        var pcm = await AudioFixture.LoadAs24KMonoPcm16Async(fixture, TestContext.Current.CancellationToken);
         var floats = SyntheticAudio.ToFloats(pcm);
-        var normalized = AudioFixture.NormalizeToRms(floats, -20.0);
+        var normalized = AudioFixture.NormalizeToRms(floats);
         var attenuated = SyntheticAudio.Attenuate(normalized, 20.0);
         var events = await RunAsync(WhisperModels.Small, SyntheticAudio.ToPcm16(attenuated),
             TestContext.Current.CancellationToken);
@@ -108,9 +108,9 @@ public class HallucinationGuardDecodeTests
         if (!ModelAvailable(WhisperModels.Small))
             Assert.Skip("small.en not downloaded — run sancho once (downloads small.en).");
 
-        var pcm = await AudioFixture.LoadAs24kMonoPcm16Async(fixture, TestContext.Current.CancellationToken);
+        var pcm = await AudioFixture.LoadAs24KMonoPcm16Async(fixture, TestContext.Current.CancellationToken);
         var floats = SyntheticAudio.ToFloats(pcm);
-        var normalized = AudioFixture.NormalizeToRms(floats, -20.0);
+        var normalized = AudioFixture.NormalizeToRms(floats);
         var attenuated = SyntheticAudio.ToPcm16(SyntheticAudio.Attenuate(normalized, 20.0));
         var micSilence = SyntheticAudio.Zeros(24000, 3);
 
@@ -164,8 +164,8 @@ public class HallucinationGuardDecodeTests
         if (!ModelAvailable(WhisperModels.Small))
             Assert.Skip("small.en not downloaded — run sancho once (downloads small.en).");
 
-        var pcm = await AudioFixture.LoadAs24kMonoPcm16Async(fixture, TestContext.Current.CancellationToken);
-        var normalized = AudioFixture.NormalizeToRms(SyntheticAudio.ToFloats(pcm), -20.0);
+        var pcm = await AudioFixture.LoadAs24KMonoPcm16Async(fixture, TestContext.Current.CancellationToken);
+        var normalized = AudioFixture.NormalizeToRms(SyntheticAudio.ToFloats(pcm));
         // Speech, then silence to close the segment, then low-level non-speech
         // that reaches the shutdown flush.
         var audio = SyntheticAudio.ToPcm16(normalized)
@@ -262,7 +262,7 @@ public class HallucinationGuardDecodeTests
                     .Contains(Path.GetExtension(f).ToLowerInvariant()))
             : null;
         return recording is not null
-            ? await AudioFixture.LoadAs24kMonoPcm16Async(recording, ct)
+            ? await AudioFixture.LoadAs24KMonoPcm16Async(recording, ct)
             : SyntheticAudio.Hum(24000, 10, 220, 8, -50, amHz: 3, amDepthDb: 15);
     }
 

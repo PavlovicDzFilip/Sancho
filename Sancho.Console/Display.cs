@@ -41,7 +41,7 @@ public sealed class Display : IDisposable
 
     private OutputMode _mode;
     private IReadOnlyList<string> _help = [];
-    private AgentPane _selectedPane = null!;
+    private AgentPane? _selectedPane;
     private int _selectedRowIndex;
     private bool _started;
     private bool _alternateScreen;
@@ -135,7 +135,7 @@ public sealed class Display : IDisposable
             _panesById.Add(pane.Id, pane);
         }
 
-        _selectedPane = _panes.FirstOrDefault()!;
+        _selectedPane = _panes.FirstOrDefault();
     }
 
     public HistoryPanel History => SelectedPane.History;
@@ -297,7 +297,7 @@ public sealed class Display : IDisposable
                     insertIndex++;
 
                 _panes.Insert(insertIndex, pane);
-                _selectedRowIndex = _panes.IndexOf(_selectedPane);
+                _selectedRowIndex = _panes.IndexOf(SelectedPane);
             }
             else
             {
@@ -323,7 +323,7 @@ public sealed class Display : IDisposable
             if (ReferenceEquals(_selectedPane, pane))
             {
                 _selectedPane = _panesById.GetValueOrDefault(fallbackSelectedId)
-                    ?? _panes.FirstOrDefault()!;
+                    ?? _panes.FirstOrDefault();
             }
 
             _selectedRowIndex = _selectedPane is null
@@ -351,7 +351,7 @@ public sealed class Display : IDisposable
             if (_panes.Count < 2)
                 return;
 
-            var current = _panes.IndexOf(_selectedPane);
+            var current = _panes.IndexOf(SelectedPane);
             var next = current < 0 || current == _panes.Count - 1 ? 0 : current + 1;
             _selectedPane = _panes[next];
             _selectedRowIndex = next;
@@ -462,7 +462,7 @@ public sealed class Display : IDisposable
 
     // ── Rendering ────────────────────────────────────────────────
 
-    private AgentPane SelectedPane => _selectedPane;
+    private AgentPane SelectedPane => _selectedPane ?? throw new InvalidOperationException("No agent selected.");
 
     private AgentPane PaneFor(string agentId)
         => _panesById.TryGetValue(agentId, out var pane)
@@ -470,6 +470,36 @@ public sealed class Display : IDisposable
             : throw new ArgumentOutOfRangeException(nameof(agentId), agentId, "Unknown agent id.");
 
     private bool IsSelected(AgentPane pane) => ReferenceEquals(_selectedPane, pane);
+
+    private string? _microphone;
+    private string? _systemOutput;
+    private string? _audioStatus;
+    private string? _renderedAudioStatus;
+
+    internal void SetAudioDevice(bool microphone, string? name)
+    {
+        lock (_renderLock)
+        {
+            if (microphone)
+                _microphone = name is null ? null : $"Mic: {name}";
+            else
+                _systemOutput = name;
+
+            _audioStatus = _microphone is null || _systemOutput is null
+                ? _microphone ?? _systemOutput
+                : $"{_microphone}  {_systemOutput}";
+        }
+    }
+
+    internal void Refresh()
+    {
+        lock (_renderLock)
+        {
+            if (!IsPlain && _started && !_disposed &&
+                (_size() != (_lastWidth, _lastHeight) || _audioStatus != _renderedAudioStatus))
+                RepaintLocked();
+        }
+    }
 
     private void RepaintLocked()
     {
@@ -491,6 +521,7 @@ public sealed class Display : IDisposable
                 WriteRaw(Home);
             }
 
+            _renderedAudioStatus = _audioStatus;
             var pane = _selectedPane;
             var state = pane is null ? BuildEmptyStateLocked() : BuildStateLocked(pane);
             var rows = WorkspaceView.Render(state, width, height, ansi: true, out var cachesRefreshed);
@@ -536,7 +567,7 @@ public sealed class Display : IDisposable
             pane.Transcript.CurrentDelta,
             pane.Transcript.HintText,
             pane.Transcript.HintAnsi,
-            pane.Transcript.StatusText,
+            _audioStatus is null ? pane.Transcript.StatusText : $"{pane.Transcript.StatusText}  {_audioStatus}",
             pane.Transcript.StatusAnsi,
             _help,
             pane.ChatViewport,
@@ -558,7 +589,7 @@ public sealed class Display : IDisposable
 
     private WorkspaceState BuildEmptyStateLocked()
         => new(
-            _emptyChat, [], null, null, null, null, null, _help,
+            _emptyChat, [], null, null, null, _audioStatus, null, _help,
             _emptyChatViewport,
             _emptyQueueViewport,
             Roster: BuildRosterLinesLocked(),
@@ -743,6 +774,9 @@ public sealed class Display : IDisposable
 
         internal IReadOnlyList<StyledLine> QueueSnapshot() => _pane.QueueSnapshot;
 
+        /// <param name="queued">Pending messages.</param>
+        /// <param name="currentDelta">Partial transcript.</param>
+        /// <param name="hintColor">Colour for the fallback line.</param>
         /// <param name="hint">
         /// Fallback line drawn in the queue panel when there is no queued text
         /// or live delta — the "start talking" cue sits exactly where the next

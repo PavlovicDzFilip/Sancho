@@ -8,7 +8,7 @@ Speech-to-text runs fully locally (sherpa-onnx whisper + silero VAD), so your vo
 
 - **Hands-free agent sessions** — run `sancho` in a project and talk to your agent (Claude Code, Cursor, Hermes, or Codex) like a coworker: ask questions, request changes, talk through code while you keep your hands on the keyboard or away from it.
 - **Voice input** - Sancho transcribes while you speak and waits for four seconds of quiet before sending speech to an agent. Typed input has priority.
-- **Meeting transcripts** - Enable Meeting when creating an agent on Windows or Linux. Sancho appends timestamped Me/Others lines to `sancho-meeting-YYYY-MM-DD.md` in the workspace directory. Transcripts are saved locally, independent of assistant output.
+- **Meeting mode** - Enable Meeting when creating an agent on Windows or Linux. The agent receives microphone and system audio transcribed as Me and Others.
 - **Private by design** — the transcription engine is fully offline and on-device. Audio is processed locally and discarded; nothing is uploaded for speech-to-text.
 
 ## How it works
@@ -77,7 +77,6 @@ Run `sancho --help` for the supported startup options.
 
 ```bash
 sancho               # talk to your agent in the current directory
-sancho --select-microphone  # choose and remember a preferred input device
 sancho --model base  # smaller/faster transcription model for this run
 sancho --help
 ```
@@ -97,11 +96,11 @@ Create `~/.sancho/agents.json` (or `$SANCHO_CONFIG_DIR/agents.json`) to start mu
 
 Relative directories resolve from the launch directory. Shift+Tab cycles through agents and verified Codex child sessions. A child row is temporary and can be dismissed with Ctrl+Delete. New Agent saves the directory, backend, permission settings and Meeting choice for the next launch. Agents can share directories.
 
-F2 toggles the selected microphone input. F3 toggles system audio for a meeting agent. If a device disconnects Sancho retries available devices in preference order. Use `--select-microphone` to change that order.
+F2 toggles the selected microphone input. F3 toggles system audio for a meeting agent.
 
 The interactive terminal is a workspace: a help/controls panel on the left lists the working keys and the flags in effect, a scrollable chat occupies most of the right side with the newest content at the bottom, and a queue panel beneath it shows pending `⏳` lines and the live `▶` partial. Scroll chat with the arrows or PgUp/PgDn; when queued lines outgrow the panel, scroll them with Shift+arrows or Shift+PgUp/PgDn. A pinned status line above the queue keeps the transcription state and live mic meter visible while you read back. A reserved input row at the bottom of the right column lets you type a message and press Enter to send it through the same path as a spoken utterance; Esc clears a draft, and a redirected-stdin run shows the row as unavailable. Redirected output is a plain one-line-per-event stream with no panes, cursor addressing or meter.
 
-Typed lines can also start with a prefix. `!command` runs the rest of the line in the platform shell — PowerShell on Windows, `/bin/sh` on Unix — in the run's working directory, prints the command's merged output in chat, and never involves the agent. `!` commands run one at a time in the order you sent them, are capped at 500 lines / 64 KiB, and stay out of meeting transcripts; a non-zero exit adds one dim `↳ exit <code>` line. `/message` is sent to the agent exactly as typed, as its own message, so slash commands and skills resolve first. There is no escape syntax: a line whose first non-space character is `!` or `/` is always treated as a prefix. Only typed input is classified — speech is never treated as a command.
+Typed lines can also start with a prefix. `!command` runs the rest of the line in the platform shell — PowerShell on Windows, `/bin/sh` on Unix — in the run's working directory, prints the command's merged output in chat, and never involves the agent. `!` commands run one at a time in the order you sent them and are capped at 500 lines / 64 KiB; a non-zero exit adds one dim `↳ exit <code>` line. `/message` is sent to the agent exactly as typed, as its own message, so slash commands and skills resolve first. There is no escape syntax: a line whose first non-space character is `!` or `/` is always treated as a prefix. Only typed input is classified — speech is never treated as a command.
 
 Agents: `claude`, `cursor`, `hermes`, `codex` — on a fresh install Sancho auto-detects whichever are on your PATH (picking one automatically, or asking if there are several) and saves your choice to the config. The first run of each model size downloads it, so give it a minute.
 

@@ -18,7 +18,7 @@ public class CodexAgentTests
             File.WriteAllText(entrypoint, "// official entrypoint fixture");
             var launch = CodexCli.ResolveLaunch(new[] { root }, windows: true);
             var prompt = "literal & | < > %PATH% \"quotes\"\nnext line";
-            var info = launch.CreateStartInfo(new AgentLaunchOptions { WorkingDirectory = root }, new[] { "exec", "--json", prompt });
+            var info = launch.PrepareProcess(new AgentLaunchOptions { WorkingDirectory = root }, new[] { "exec", "--json", prompt });
             Assert.Equal(Path.Combine(root, "node.exe"), info.FileName);
             Assert.Equal(new[] { entrypoint, "exec", "--json", prompt }, info.ArgumentList);
             Assert.False(info.UseShellExecute);
@@ -210,7 +210,7 @@ public class CodexAgentTests
             File.WriteAllText(FileFor("eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee"), "{}\n");
 
             var listed = CodexAgentService.ListAllSessions(root, targetDirectory: null,
-                file => "preview", file =>
+                _ => "preview", file =>
                 {
                     if (file == FileFor("eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee"))
                         throw new IOException("unreadable metadata");
@@ -247,10 +247,7 @@ public class CodexAgentTests
 
             var listed = CodexAgentService.ListAllSessions(root, targetDirectory: null, getPreview: file =>
             {
-                if (file == locked)
-                    throw new IOException("Session is being written.");
-
-                return "Readable session";
+                return file == locked ? throw new IOException("Session is being written.") : "Readable session";
             });
 
             Assert.Equal(2, listed.Count);

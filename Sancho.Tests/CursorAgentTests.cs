@@ -32,7 +32,7 @@ public class CursorAgentTests
             Assert.Equal(new[] { process, user, installed }, directories);
             var launch = CursorAgentService.ResolveLaunch(directories, windows: true,
                 candidate => candidate.PrefixArguments.Count == 1);
-            Assert.Equal(Path.Combine(newVersion, "node.exe"), launch.Executable);
+            Assert.Equal(Path.Combine(newVersion, "node.exe"), launch.Command);
             Assert.Equal(Path.Combine(newVersion, "index.js"), Assert.Single(launch.PrefixArguments));
             Assert.Equal("cursor-agent.cmd", launch.InvokedAs);
             File.Delete(Path.Combine(installed, "cursor-agent.cmd"));
@@ -96,16 +96,13 @@ public class CursorAgentTests
     [Fact]
     public async Task RefusesUnexpectedSessionChange()
     {
-        await Exercise(new[]
+        var (events, _, _) = await Exercise(new[]
         {
             "{\"type\":\"system\",\"session_id\":\"expected\"}",
             "{\"type\":\"assistant\",\"session_id\":\"different\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"wrong conversation\"}]}}"
-        }, 0, 1, (events, _, _) =>
-        {
-            Assert.Contains(events, e => e is AgentEvent.Error error && error.Message.Contains("different session ID"));
-            Assert.Empty(events.OfType<AgentEvent.AssistantText>());
-            return Task.CompletedTask;
-        });
+        }, 0, 1);
+        Assert.Contains(events, e => e is AgentEvent.Error error && error.Message.Contains("different session ID"));
+        Assert.Empty(events.OfType<AgentEvent.AssistantText>());
     }
 
     [Fact]
@@ -119,25 +116,23 @@ public class CursorAgentTests
             "{\"type\":\"tool_call\",\"subtype\":\"completed\",\"call_id\":\"read-2\",\"tool_call\":{\"readToolCall\":{\"result\":{\"error\":\"missing file\"}}}}",
             "{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"answer\"}"
         };
-        await Exercise(lines, 0, 2, async (events, directory, capture) =>
-        {
-            Assert.Equal(new[] { "answer", "answer" }, events.OfType<AgentEvent.AssistantText>().Select(e => e.Text));
-            Assert.Equal(2, events.OfType<AgentEvent.ToolUse>().Count());
-            Assert.Contains(events, e => e is AgentEvent.ToolResult { ToolId: "read-1", IsError: false });
-            Assert.Contains(events, e => e is AgentEvent.ToolResult { ToolId: "read-2", IsError: true });
-            Assert.DoesNotContain(events, e => e is AgentEvent.Error);
-            using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(capture));
-            var args = doc.RootElement.GetProperty("arguments").EnumerateArray().Select(e => e.GetString()).ToArray();
-            Assert.DoesNotContain("--force", args);
-            Assert.DoesNotContain("--trust", args);
-            Assert.DoesNotContain("--approve-mcps", args);
-            Assert.DoesNotContain("--sandbox", args);
-            Assert.DoesNotContain("disabled", args);
-            Assert.Contains("--resume", args);
-            Assert.Contains("cursor-session", args);
-            Assert.Contains(args, a => a is not null && a.Contains("<sancho_instructions>\nproject rules") && a.EndsWith("--dangerous spoken text"));
-            Assert.Equal(directory, doc.RootElement.GetProperty("directory").GetString());
-        });
+        var (events, directory, capture) = await Exercise(lines, 0, 2);
+        Assert.Equal(new[] { "answer", "answer" }, events.OfType<AgentEvent.AssistantText>().Select(e => e.Text));
+        Assert.Equal(2, events.OfType<AgentEvent.ToolUse>().Count());
+        Assert.Contains(new AgentEvent.ToolResult("read-1", false), events);
+        Assert.Contains(new AgentEvent.ToolResult("read-2", true), events);
+        Assert.Empty(events.OfType<AgentEvent.Error>());
+        using var doc = JsonDocument.Parse(capture);
+        var args = doc.RootElement.GetProperty("arguments").EnumerateArray().Select(e => e.GetString()).ToArray();
+        Assert.DoesNotContain("--force", args);
+        Assert.DoesNotContain("--trust", args);
+        Assert.DoesNotContain("--approve-mcps", args);
+        Assert.DoesNotContain("--sandbox", args);
+        Assert.DoesNotContain("disabled", args);
+        Assert.Contains("--resume", args);
+        Assert.Contains("cursor-session", args);
+        Assert.Contains(args, a => a is not null && a.Contains("<sancho_instructions>\nproject rules") && a.EndsWith("--dangerous spoken text"));
+        Assert.Equal(directory, doc.RootElement.GetProperty("directory").GetString());
     }
 
     [Theory]
@@ -150,30 +145,23 @@ public class CursorAgentTests
     [InlineData("", 0, true)]
     public async Task TerminalFallbackAndFailuresCompleteExactlyOnce(string line, int exit, bool error)
     {
-        await Exercise(new[] { line }, exit, 1, (events, _, _) =>
-        {
-            Assert.Equal(error, events.OfType<AgentEvent.Error>().Any());
-            if (!error) Assert.Equal("fallback reply", Assert.Single(events.OfType<AgentEvent.AssistantText>()).Text);
-            return Task.CompletedTask;
-        });
+        var (events, _, _) = await Exercise(new[] { line }, exit, 1);
+        Assert.Equal(error, events.OfType<AgentEvent.Error>().Any());
+        if (!error) Assert.Equal("fallback reply", Assert.Single(events.OfType<AgentEvent.AssistantText>()).Text);
     }
 
     [Fact]
     public async Task SuccessfulTurnWithoutSessionIdClosesStreamInsteadOfStartingFresh()
     {
-        await Exercise(new[] { "{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"answer\"}" }, 0, 1,
-            (events, _, _) =>
-            {
-                Assert.Contains("session ID", Assert.Single(events.OfType<AgentEvent.Error>()).Message);
-                Assert.Single(events.OfType<AgentEvent.TurnComplete>());
-                Assert.Single(events.OfType<AgentEvent.Ready>());
-                Assert.IsType<AgentEvent.TurnComplete>(events[^1]);
-                return Task.CompletedTask;
-            });
+        var (events, _, _) = await Exercise(new[] { "{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"answer\"}" }, 0, 1);
+        Assert.Contains("session ID", Assert.Single(events.OfType<AgentEvent.Error>()).Message);
+        Assert.Single(events.OfType<AgentEvent.TurnComplete>());
+        Assert.Single(events.OfType<AgentEvent.Ready>());
+        Assert.IsType<AgentEvent.TurnComplete>(events[^1]);
     }
 
-    private static async Task Exercise(string[] lines, int exit, int turns,
-        Func<List<AgentEvent>, string, string, Task> check)
+    private static async Task<(List<AgentEvent> Events, string Directory, string Capture)> Exercise(
+        string[] lines, int exit, int turns)
     {
         var directory = Path.Combine(Path.GetTempPath(), "sancho-cursor-" + Guid.NewGuid());
         Directory.CreateDirectory(directory);
@@ -207,7 +195,7 @@ public class CursorAgentTests
             }
             Assert.False(timeout.IsCancellationRequested);
             Assert.Equal(turns, events.OfType<AgentEvent.TurnComplete>().Count());
-            await check(events, directory, capture);
+            return (events, directory, await File.ReadAllTextAsync(capture, TestContext.Current.CancellationToken));
         }
         finally { Directory.Delete(directory, recursive: true); }
     }

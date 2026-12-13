@@ -3,7 +3,6 @@ using Sancho.Console.Transcription;
 using Sancho.Console;
 using Sancho.Console.Audio;
 using Sancho.Console.Cli;
-using Sancho.Console.Input;
 using Xunit;
 
 namespace Sancho.Tests;

@@ -40,7 +40,7 @@ public sealed class HermesAgentService : AgentService
             // Cancel off the key thread: Cancel() runs the process-tree kill callback inline.
             // A faulted kill callback must not vanish with the discarded task.
             _ = turn.CancelAsync().ContinueWith(
-                task => _logger.LogWarning(task.Exception, "Interrupting the in-flight hermes turn failed."),
+                task => _logger.LogWarning(task.Exception, "Interrupting the in-flight hermes turn failed"),
                 TaskContinuationOptions.OnlyOnFaulted);
             return true;
         }
@@ -50,7 +50,7 @@ public sealed class HermesAgentService : AgentService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Could not interrupt the in-flight hermes turn.");
+            _logger.LogWarning(ex, "Could not interrupt the in-flight hermes turn");
             return false;
         }
     }

@@ -1,8 +1,10 @@
 using System.Text.Json;
 
 // Deliberately isolated from production and any agent SDK: this executable only exercises pipes.
-using var output = new StreamWriter(Console.OpenStandardOutput()) { AutoFlush = true };
-using var error = new StreamWriter(Console.OpenStandardError()) { AutoFlush = true };
+using var output = new StreamWriter(Console.OpenStandardOutput());
+using var error = new StreamWriter(Console.OpenStandardError());
+output.AutoFlush = true;
+error.AutoFlush = true;
 using var input = new StreamReader(Console.OpenStandardInput());
 switch (args.FirstOrDefault())
 {

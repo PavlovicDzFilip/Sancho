@@ -59,6 +59,7 @@ public sealed class LoopbackAudioSource : IAudioSource, ICaptureReadiness, IDisp
 
         _capture.RecordingStopped += (_, e) =>
         {
+            _status.SetSystemOutput(null);
             if (e.Exception is not null)
                 _logger.LogError(e.Exception, "Loopback recording stopped with error");
             else
@@ -75,11 +76,11 @@ public sealed class LoopbackAudioSource : IAudioSource, ICaptureReadiness, IDisp
             catch { /* may already be stopped */ }
         });
 
-        _status.Write("🔊 Capturing system output (other meeting participants)");
         _logger.LogDebug("Starting loopback capture: {Rate} Hz, {Channels} ch — resampling to mono {Target} Hz",
             _capture.WaveFormat.SampleRate, _capture.WaveFormat.Channels, TargetSampleRate);
 
         _capture.StartRecording();
+        _status.SetSystemOutput("System output");
         _captureReady.TrySetResult();
         return tcs.Task;
     }

@@ -1,4 +1,3 @@
-using System.CommandLine;
 
 namespace Sancho.Console.Cli;
 
@@ -6,7 +5,7 @@ namespace Sancho.Console.Cli;
 public sealed class UsageError(string message) : Exception(message);
 
 /// <summary>The supported startup arguments for <c>sancho</c>.</summary>
-public sealed record CliArgs(string? Model, bool ShowHelp, bool ShowVersion, bool SelectMicrophone = false)
+public sealed record CliArgs(string? Model, bool ShowHelp, bool ShowVersion)
 {
     public static CliArgs Parse(string[] args)
     {
@@ -26,6 +25,6 @@ public sealed record CliArgs(string? Model, bool ShowHelp, bool ShowVersion, boo
         if (!help && !version && parsed.Errors.Count > 0)
             throw new UsageError(string.Join(Environment.NewLine, parsed.Errors.Select(error => error.Message)));
 
-        return new CliArgs(parsed.GetValue<string?>("--model"), help, version, parsed.GetValue<bool>("--select-microphone"));
+        return new CliArgs(parsed.GetValue<string?>("--model"), help, version);
     }
 }

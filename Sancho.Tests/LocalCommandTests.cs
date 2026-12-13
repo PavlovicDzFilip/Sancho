@@ -70,7 +70,7 @@ public class LocalCommandTests
         var display = PlainDisplay();
         var runner = new FakeLocalCommandRunner
         {
-            Lines = ["\e[31mred\e[0m\tX\r\x01Y\e]0;title\aZ\e7W"],
+            Lines = ["\e[31mred\e[0m\tX\r\u0001Y\e]0;title\aZ\e7W"],
         };
 
         await new LocalCommand(runner, display, display.SelectedAgentId).RunAsync("colors", "/work", TestContext.Current.CancellationToken);

@@ -224,7 +224,7 @@ internal sealed class AgentCreationDialog
     }
 
     internal string SelectedBackend
-        => _selectedBackendIndex >= 0 ? _backends[_selectedBackendIndex] : "";
+        => SelectedBackendIndex >= 0 ? _backends[SelectedBackendIndex] : "";
 
     internal IReadOnlyList<AgentPermissionChoice> PermissionChoices
         => AgentPermissionModes.ForBackend(SelectedBackend);
@@ -272,7 +272,7 @@ internal sealed class AgentCreationDialog
         return comparer.Equals(NormalizeDirectory(first), NormalizeDirectory(second));
     }
 
-    private int _selectedBackendIndex => Stage == AgentCreationStage.Backend
+    private int SelectedBackendIndex => Stage == AgentCreationStage.Backend
         ? _selectedIndex
         : _backendIndex;
 

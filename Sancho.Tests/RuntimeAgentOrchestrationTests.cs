@@ -184,7 +184,7 @@ public sealed class RuntimeAgentOrchestrationTests
             NullLoggerFactory.Instance,
             new AgentLaunchOptions { WorkingDirectory = Directory.GetCurrentDirectory() },
             (_, _) => [new AgentService.SessionSummary(
-                unreadableThread, DateTime.UtcNow, null, "preview", AgentService.ResumeClassification.Unknown)]);
+                unreadableThread, DateTime.UtcNow, null, "preview")]);
         var resolution = catalog.ResolveThread("codex", Directory.GetCurrentDirectory(), unreadableThread);
 
         var service = catalog.Create("codex", Directory.GetCurrentDirectory(), resolution.SessionId);
@@ -207,7 +207,7 @@ public sealed class RuntimeAgentOrchestrationTests
         var created = new List<RuntimeAgentService>();
         var requestedNumbers = new List<int>();
         var rosterPath = Path.Combine(temp.Path, "agents.json");
-        (AgentWorkspace Workspace, AgentRosterEntry Entry) CreateRuntimeWorkspace(int number, string? backend, string directory)
+        (AgentWorkspace Workspace, AgentRosterEntry Entry) CreateRuntimeWorkspace(Display workspaceDisplay, int number, string? backend, string directory)
         {
             requestedNumbers.Add(number);
             var service = new RuntimeAgentService();
@@ -220,11 +220,10 @@ public sealed class RuntimeAgentOrchestrationTests
                 thread: null,
                 new StreamMute(),
                 new StreamMute(),
-                display,
+                workspaceDisplay,
                 new AudioLevelMonitor(),
                 NoLocalCommands.Instance,
-                NullLogger<AgentWorkspace>.Instance,
-                NullLogger<LocalLane>.Instance);
+                NullLoggerFactory.Instance);
             return (workspace, new AgentRosterEntry(workspace.Id, directory, backend, false, null, null));
         }
 
@@ -316,22 +315,21 @@ public sealed class RuntimeAgentOrchestrationTests
         var orchestrator = OrchestratorTestSeams.CreateWithWorkspaces(
             null!, null!, CliArgs.Parse([]), [], display, new AudioLevelMonitor(),
             rosterEntries: [],
-            createWorkspace: (number, backend, directory) =>
+            createWorkspace: (workspaceDisplay, number, _, directory) =>
             {
                 var workspace = new AgentWorkspace(
                     new AgentDescriptor($"worker-{number}", number, $"worker-{number}"),
                     service,
-                    temp.Path,
+                    directory,
                     subscribesToOthers: false,
                     thread: null,
                     new StreamMute(),
                     new StreamMute(),
-                    display,
+                    workspaceDisplay,
                     new AudioLevelMonitor(),
                     NoLocalCommands.Instance,
-                    NullLogger<AgentWorkspace>.Instance,
-                    NullLogger<LocalLane>.Instance);
-                return (workspace, new AgentRosterEntry(workspace.Id, temp.Path, "codex", false, null, null));
+                    NullLoggerFactory.Instance);
+                return (workspace, new AgentRosterEntry(workspace.Id, directory, "codex", false, null, null));
             },
             persistRoster: entries =>
             {
@@ -368,22 +366,21 @@ public sealed class RuntimeAgentOrchestrationTests
         var orchestrator = OrchestratorTestSeams.CreateWithWorkspaces(
             null!, null!, CliArgs.Parse([]), [], display, new AudioLevelMonitor(),
             rosterEntries: [],
-            createWorkspace: (number, backend, directory) =>
+            createWorkspace: (workspaceDisplay, number, _, directory) =>
             {
                 var workspace = new AgentWorkspace(
                     new AgentDescriptor($"worker-{number}", number, $"worker-{number}"),
                     service,
-                    temp.Path,
+                    directory,
                     subscribesToOthers: false,
                     thread: null,
                     new StreamMute(),
                     new StreamMute(),
-                    display,
+                    workspaceDisplay,
                     new AudioLevelMonitor(),
                     NoLocalCommands.Instance,
-                    NullLogger<AgentWorkspace>.Instance,
-                    NullLogger<LocalLane>.Instance);
-                return (workspace, new AgentRosterEntry(workspace.Id, temp.Path, "codex", false, null, null));
+                    NullLoggerFactory.Instance);
+                return (workspace, new AgentRosterEntry(workspace.Id, directory, "codex", false, null, null));
             },
             persistRoster: entries =>
             {
@@ -428,7 +425,7 @@ public sealed class RuntimeAgentOrchestrationTests
         var orchestrator = OrchestratorTestSeams.CreateWithWorkspaces(
             null!, null!, CliArgs.Parse([]), [initialWorkspace], display, new AudioLevelMonitor(),
             rosterEntries: [existingEntry],
-            createWorkspace: (number, backend, directory) =>
+            createWorkspace: (workspaceDisplay, _, backend, directory) =>
             {
                 var workspace = new AgentWorkspace(
                     descriptor,
@@ -438,11 +435,10 @@ public sealed class RuntimeAgentOrchestrationTests
                     thread: null,
                     new StreamMute(),
                     new StreamMute(),
-                    display,
+                    workspaceDisplay,
                     new AudioLevelMonitor(),
                     NoLocalCommands.Instance,
-                    NullLogger<AgentWorkspace>.Instance,
-                    NullLogger<LocalLane>.Instance);
+                    NullLoggerFactory.Instance);
                 return (workspace, new AgentRosterEntry("existing", directory, backend, false, null, null));
             },
             persistRoster: entries => persistSnapshots.Add(entries.Select(entry => entry.Name).ToArray()),
@@ -481,7 +477,7 @@ public sealed class RuntimeAgentOrchestrationTests
         var persisted = new List<AgentRosterEntry[]>();
         var orchestrator = OrchestratorTestSeams.CreateWithWorkspaces(
             null!, null!, CliArgs.Parse([]), [], display, new AudioLevelMonitor(),
-            createWorkspace: (number, backend, directory) =>
+            createWorkspace: (workspaceDisplay, number, backend, directory) =>
             {
                 requested.Add((backend, directory));
                 var workspace = new AgentWorkspace(
@@ -492,11 +488,10 @@ public sealed class RuntimeAgentOrchestrationTests
                     thread: null,
                     new StreamMute(),
                     new StreamMute(),
-                    display,
+                    workspaceDisplay,
                     new AudioLevelMonitor(),
                     NoLocalCommands.Instance,
-                    NullLogger<AgentWorkspace>.Instance,
-                    NullLogger<LocalLane>.Instance);
+                    NullLoggerFactory.Instance);
                 return (workspace, new AgentRosterEntry(workspace.Id, directory, backend, false, null, null));
             },
             persistRoster: entries => persisted.Add(entries.ToArray()),
@@ -550,7 +545,7 @@ public sealed class RuntimeAgentOrchestrationTests
         var persistCalls = 0;
         var orchestrator = OrchestratorTestSeams.CreateWithWorkspaces(
             null!, null!, CliArgs.Parse([]), [], display, new AudioLevelMonitor(),
-            createWorkspace: (_, backend, directory) =>
+            createWorkspace: (_, _, _, _) =>
             {
                 factoryCalls++;
                 throw new InvalidOperationException("Should not create after cancel.");
@@ -595,7 +590,7 @@ public sealed class RuntimeAgentOrchestrationTests
         var orchestrator = OrchestratorTestSeams.CreateWithWorkspaces(
             null!, null!, CliArgs.Parse([]), [existing], display, new AudioLevelMonitor(),
             rosterEntries: [new AgentRosterEntry(descriptor.Id, existing.Directory, "codex", false, null, null)],
-            createWorkspace: (_, _, _) =>
+            createWorkspace: (_, _, _, _) =>
             {
                 createCalls++;
                 throw new InvalidOperationException("Simulated creation failure");

@@ -116,13 +116,13 @@ public class MuteDisplayTests
     public void ControlCArmsThenQuitsWithoutTogglingMute()
     {
         var (orchestrator, display) = Create([]);
-        var clock = 0L;
-        orchestrator.Clock = () => clock;
+        var clock = new ManualClock();
+        orchestrator.Clock = clock.Read;
 
         // With no agent there is no turn: the first press arms the quit and the
         // second inside the window stops the run.
         Assert.True(orchestrator.HandleCommand(new InputCommand.InterruptOrQuit()));
-        clock = 1_000;
+        clock.Now = 1_000;
         Assert.False(orchestrator.HandleCommand(new InputCommand.InterruptOrQuit()));
 
         orchestrator.RenderStatus();
@@ -148,8 +148,8 @@ public class MuteDisplayTests
             null!, null!, CliArgs.Parse([]), workspaces, display, new AudioLevelMonitor(),
             NullLogger<Orchestrator>.Instance);
         display.SelectAgent("two");
-        var clock = 0L;
-        orchestrator.Clock = () => clock;
+        var clock = new ManualClock();
+        orchestrator.Clock = clock.Read;
 
         Assert.True(orchestrator.HandleCommand(new InputCommand.InterruptOrQuit()));
         Assert.Contains("Nothing to interrupt", OrchestratorTestSeams.History(display));
@@ -327,13 +327,13 @@ public class MuteDisplayTests
     [Fact]
     public void LoudMicSignalWhileMutedKeepsMeterAndWarnsForPhysicalClipping()
     {
-        var monitorClock = 0L;
-        var mic = new AudioLevelMonitor(() => monitorClock);
+        var monitorClock = new ManualClock();
+        var mic = new AudioLevelMonitor(monitorClock.Read);
         var (orchestrator, display) = Create([], mic);
 
         // Ten seconds of rail samples make IsClipped true — but do not render
         // yet: RenderStatus latches _clipWarned, which would defeat the test.
-        for (; monitorClock <= 10_100; monitorClock += 100)
+        for (; monitorClock.Now <= 10_100; monitorClock.Now += 100)
             mic.Update(RailSignal());
         Assert.True(mic.IsClipped, "precondition: the mic must be clipping before muting");
 

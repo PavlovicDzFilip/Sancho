@@ -35,14 +35,14 @@ public class DecodeTests
         if (!Directory.Exists(modelDir))
             Assert.Skip("Whisper model not downloaded yet — run sancho once (downloads small.en).");
 
-        var pcm = await AudioFixture.LoadAs24kMonoPcm16Async(fixture, TestContext.Current.CancellationToken);
+        var pcm = await AudioFixture.LoadAs24KMonoPcm16Async(fixture, TestContext.Current.CancellationToken);
         var service = new LocalTranscriptionService(
             NullLogger<LocalTranscriptionService>.Instance,
             new LocalSttModels(NullLogger<LocalSttModels>.Instance, WhisperModels.Small));
 
         var completed = new List<string>();
         await foreach (var evt in service.TranscribeAsync(
-            AudioFixture.Chunked(pcm, ChunkSamples: 2400), TestContext.Current.CancellationToken))
+            AudioFixture.Chunked(pcm, chunkSamples: 2400), TestContext.Current.CancellationToken))
         {
             if (evt is TranscriptionEvent.Completed c)
                 completed.Add(c.Transcript);

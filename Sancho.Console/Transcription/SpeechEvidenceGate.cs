@@ -51,16 +51,16 @@ internal static class SpeechEvidenceGate
     private const double Floor = 1e-12;
 
     /// <summary>Accepts when any 25 ms frame reaches <see cref="MinFrameLevelDb"/>.</summary>
-    internal static SpeechEvidence Evaluate(ReadOnlySpan<float> samples16k)
+    internal static SpeechEvidence Evaluate(ReadOnlySpan<float> samples16K)
     {
-        if (samples16k.Length < FrameSamples)
+        if (samples16K.Length < FrameSamples)
             return new SpeechEvidence.Rejected(CandidateRejection.TooShort);
 
         var loudest = double.NegativeInfinity;
-        for (var start = 0; start + FrameSamples <= samples16k.Length; start += HopSamples)
+        for (var start = 0; start + FrameSamples <= samples16K.Length; start += HopSamples)
         {
             double sum = 0;
-            var frame = samples16k.Slice(start, FrameSamples);
+            var frame = samples16K.Slice(start, FrameSamples);
             foreach (var sample in frame)
                 sum += sample * (double)sample;
 

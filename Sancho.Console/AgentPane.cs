@@ -14,7 +14,7 @@ internal enum OthersSubscription
 {
     NotSubscribed,
     Live,
-    Muted,
+    Muted
 }
 
 /// <summary>The dynamic half of an agent's roster row; Display composes the static half.</summary>

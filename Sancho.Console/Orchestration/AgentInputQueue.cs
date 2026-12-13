@@ -20,14 +20,14 @@ internal enum SpeechEnqueueResult
 {
     Accepted,
     DroppedOldestSpeech,
-    Refused,
+    Refused
 }
 
 /// <summary>Serializes one agent's queued speech and verbatim lanes against Ready.</summary>
 internal sealed class AgentInputQueue
 {
     internal const int SpeechCapacity = 100;
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
     private readonly List<QueuedItem> _pending = [];
     private readonly List<QueuedItem> _verbatim = [];
     private bool _ready;

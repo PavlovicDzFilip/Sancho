@@ -46,8 +46,8 @@ public static class AgentRoster
                 Mode = "agent",
                 Others = entry.Others,
                 PermissionMode = entry.PermissionMode,
-                AdditionalArguments = entry.AdditionalArguments.ToList(),
-            }).Cast<AgentRosterJsonEntry?>().ToList(),
+                AdditionalArguments = entry.AdditionalArguments.ToList()
+            }).Cast<AgentRosterJsonEntry?>().ToList()
         };
         var json = JsonSerializer.Serialize(document, AgentRosterJsonContext.Default.AgentRosterDocument);
         var directory = Path.GetDirectoryName(Path.GetFullPath(path))!;
@@ -156,7 +156,7 @@ public static class AgentRoster
                 entry.Others, entry.Thread)
             {
                 PermissionMode = entry.PermissionMode,
-                AdditionalArguments = entry.AdditionalArguments,
+                AdditionalArguments = entry.AdditionalArguments
             })
             .ToArray();
 

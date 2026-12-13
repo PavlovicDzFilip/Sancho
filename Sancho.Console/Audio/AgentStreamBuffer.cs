@@ -6,13 +6,13 @@ namespace Sancho.Console.Audio;
 /// <summary>A bounded per-agent audio stream that drops its oldest chunk under load.</summary>
 internal sealed class AgentStreamBuffer(int capacity, Transcription.TranscriptionStreamMetrics? metrics = null)
 {
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
     private readonly CancellationTokenSource _abort = new();
     private Channel<byte[]> ChannelBuffer { get; } = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(capacity)
     {
         FullMode = BoundedChannelFullMode.Wait,
         SingleReader = false,
-        SingleWriter = false,
+        SingleWriter = false
     });
     private long _droppedChunks;
 

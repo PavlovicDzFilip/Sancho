@@ -21,7 +21,7 @@ internal sealed class AgentWorkspace : IDisposable
         Ready,
         Working,
         Error,
-        Stopped,
+        Stopped
     }
 
     private const string MutedIndicator = "🔇 muted";
@@ -36,7 +36,7 @@ internal sealed class AgentWorkspace : IDisposable
     private string? _hintText;
     private Display.HistoryColor _hintColor = Display.HistoryColor.Dim;
     private AgentStatus _rowStatus = AgentStatus.Ready;
-    private readonly object _speechGate = new();
+    private readonly Lock _speechGate = new();
     private readonly SpeechHold _speechHold = new();
     private readonly Dictionary<bool, TranscriptionStreamMetrics> _speechMetrics = [];
     private bool _speechLimitReported;
@@ -300,7 +300,7 @@ internal sealed class AgentWorkspace : IDisposable
         TypedCommand.EmptyLocal => RenderPrefixError("⚠ Nothing to run after !"),
         TypedCommand.EmptyAgent => RenderPrefixError("⚠ Nothing to send after /"),
         TypedCommand.InvalidLocal => RenderPrefixError("⚠ Local commands must be one line"),
-        _ => throw new UnreachableException($"Unhandled typed command: {command.GetType().Name}"),
+        _ => throw new UnreachableException($"Unhandled typed command: {command.GetType().Name}")
     };
 
     /// <summary>
@@ -554,7 +554,7 @@ internal sealed class AgentWorkspace : IDisposable
                 // This agent failed; the process and every other agent keep
                 // running. The workspace is not restarted.
                 Fail("Assistant stopped — restart Sancho to resume.");
-                lifetime.Cancel();
+                await lifetime.CancelAsync();
             }
             else
             {
@@ -790,7 +790,7 @@ internal sealed class AgentWorkspace : IDisposable
         (false, false) => "🎤 Me · 🔊 Others — listening…",
         (true, false) => "🔇 Me muted — 🔊 Others still listening (F2 to unmute)",
         (false, true) => "🔊 Others muted — 🎤 Me still listening (F3 to unmute)",
-        (true, true) => "🔇 Me and 🔊 Others muted (F2/F3 to unmute)",
+        (true, true) => "🔇 Me and 🔊 Others muted (F2/F3 to unmute)"
     };
 
     private static string SingleStreamIdleHint(bool micMuted) => micMuted
@@ -830,7 +830,7 @@ internal sealed class AgentWorkspace : IDisposable
     {
         _rowStatus = status;
         var others = SubscribesToOthers
-            ? (OthersMute.IsMuted ? OthersSubscription.Muted : OthersSubscription.Live)
+            ? OthersMute.IsMuted ? OthersSubscription.Muted : OthersSubscription.Live
             : OthersSubscription.NotSubscribed;
         _display.SetAgentRow(Id, new AgentRowState(MicMute.IsMuted, others));
     }

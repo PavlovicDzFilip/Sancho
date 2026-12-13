@@ -7,7 +7,7 @@ namespace Sancho.Console;
 internal enum OutputMode
 {
     Interactive,
-    Plain,
+    Plain
 }
 
 /// <summary>
@@ -447,12 +447,12 @@ public sealed class Display : IDisposable
             var viewport = target switch
             {
                 ScrollTarget.Chat => pane.ChatViewport,
-                ScrollTarget.Queue => pane.QueueViewport,
+                ScrollTarget.Queue => pane.QueueViewport
             };
             Action scroll = unit switch
             {
                 ScrollUnit.Line => () => viewport.ScrollLine(direction),
-                ScrollUnit.Page => () => viewport.ScrollPage(direction),
+                ScrollUnit.Page => () => viewport.ScrollPage(direction)
             };
 #pragma warning restore CS8524
             scroll();
@@ -535,8 +535,7 @@ public sealed class Display : IDisposable
 
             DiffWrite(rows);
             _lastFrame = rows.ToArray();
-            if (pane is not null)
-                pane.LastRenderedChat = state.Chat;
+            pane?.LastRenderedChat = state.Chat;
         }
         catch (Exception ex) when (IsTerminalIo(ex))
         {
@@ -600,7 +599,7 @@ public sealed class Display : IDisposable
             RenameDialog: _renameDialog);
 
     /// <summary>Builds one audio-state roster row for each agent pane.</summary>
-    private IReadOnlyList<StyledLine> BuildRosterLinesLocked()
+    private StyledLine[] BuildRosterLinesLocked()
     {
         if (!_showRoster)
             return [];
@@ -614,7 +613,7 @@ public sealed class Display : IDisposable
             {
                 OthersSubscription.NotSubscribed => "",
                 OthersSubscription.Live => " 🔊",
-                OthersSubscription.Muted => " 🔇",
+                OthersSubscription.Muted => " 🔇"
             };
 #pragma warning restore CS8524
             var agentLabel = pane.ParentId is null
@@ -718,7 +717,7 @@ public sealed class Display : IDisposable
             {
                 ("", _) => ToolCallLabel,
                 (var name, "") => $"{ToolCallLabel} {name}",
-                (var name, var preview) => $"{ToolCallLabel} {name}: {preview}",
+                (var name, var preview) => $"{ToolCallLabel} {name}: {preview}"
             };
 
         private static string ToolCallTail(ToolCallSummary summary)
@@ -857,13 +856,13 @@ public sealed class Display : IDisposable
         }
 
         private static (int Appended, int Trimmed) CountQueueChange(
-            IReadOnlyList<StyledLine> previous, IReadOnlyList<StyledLine> current)
+            IReadOnlyList<StyledLine> previous, StyledLine[] current)
         {
             // The queue appends at the end and sends from the front, so the
             // retained block is the longest run that ends the previous list and
             // starts the current one. Counting both sides explicitly keeps a
             // rotation (one sent, one added) from netting to zero.
-            var max = Math.Min(previous.Count, current.Count);
+            var max = Math.Min(previous.Count, current.Length);
             var retained = 0;
             for (var length = max; length > 0; length--)
             {
@@ -884,7 +883,7 @@ public sealed class Display : IDisposable
                 }
             }
 
-            return (current.Count - retained, previous.Count - retained);
+            return (current.Length - retained, previous.Count - retained);
         }
     }
 

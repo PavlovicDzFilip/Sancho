@@ -52,6 +52,6 @@ public static class WhisperModels
         "base" => Base,
         "small" => Small,
         "medium" => Medium,
-        _ => null,
+        _ => null
     };
 }

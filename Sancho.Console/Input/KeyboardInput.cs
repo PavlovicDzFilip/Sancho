@@ -94,10 +94,10 @@ public sealed class KeyboardInput
             }
             finally
             {
-                registration.Dispose();
+                await registration.DisposeAsync();
                 restore();
             }
-        });
+        }, CancellationToken.None);
     }
 
     /// <summary>

@@ -38,7 +38,7 @@ public sealed class LocalSttModels(ILogger<LocalSttModels> logger, WhisperModelS
         (Spec.EncoderFile, Spec.EncoderUrl),
         (Spec.DecoderFile, Spec.DecoderUrl),
         (Spec.TokensFile, Spec.TokensUrl),
-        (SileroVadFileName, VadUrl),
+        (SileroVadFileName, VadUrl)
     ];
 
     /// <summary>

@@ -15,7 +15,7 @@ public static class AgentDetector
         ("claude", "claude", "Install the Claude CLI: https://docs.anthropic.com/en/docs/claude-code/setup"),
         ("cursor", "cursor-agent", "Install Cursor from cursor.com"),
         ("hermes", "hermes", "Install hermes from hermes.dev"),
-        ("codex", "codex", "Install the Codex CLI from OpenAI"),
+        ("codex", "codex", "Install the Codex CLI from OpenAI")
     ];
 
     /// <summary>

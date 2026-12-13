@@ -7,7 +7,7 @@ namespace Sancho.Console.Orchestration;
 internal sealed class WorkspaceRoster
 {
     private readonly List<AgentWorkspace> _workspaces;
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
     private readonly Dictionary<string, AgentWorkspace> _byId = new(StringComparer.Ordinal);
     private readonly Dictionary<string, AgentWorkspace> _byStreamId = new(StringComparer.Ordinal);
 

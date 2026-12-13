@@ -120,33 +120,33 @@ internal sealed class LocalCommand
             return escapeIndex;
 
         var introducer = text[next];
-        if (introducer == '[')
+        switch (introducer)
         {
-            // CSI: parameter/intermediate bytes, then one final byte 0x40..0x7E.
-            for (var i = next + 1; i < text.Length; i++)
-            {
-                if (text[i] >= 0x40 && text[i] <= 0x7e)
-                    return i;
-            }
+            case '[':
+                // CSI: parameter/intermediate bytes, then one final byte 0x40..0x7E.
+                for (var i = next + 1; i < text.Length; i++)
+                {
+                    if (text[i] >= 0x40 && text[i] <= 0x7e)
+                        return i;
+                }
 
-            return text.Length - 1;
+                return text.Length - 1;
+
+            case ']':
+                // OSC: terminated by BEL or ST (ESC \).
+                for (var i = next + 1; i < text.Length; i++)
+                {
+                    if (text[i] == '\a')
+                        return i;
+                    if (text[i] == '\u001b' && i + 1 < text.Length && text[i + 1] == '\\')
+                        return i + 1;
+                }
+
+                return text.Length - 1;
+
+            default:
+                // Any other escape: drop the introducer with it.
+                return next;
         }
-
-        if (introducer == ']')
-        {
-            // OSC: terminated by BEL or ST (ESC \).
-            for (var i = next + 1; i < text.Length; i++)
-            {
-                if (text[i] == '\a')
-                    return i;
-                if (text[i] == '\u001b' && i + 1 < text.Length && text[i + 1] == '\\')
-                    return i + 1;
-            }
-
-            return text.Length - 1;
-        }
-
-        // Any other escape: drop the introducer with it.
-        return next;
     }
 }

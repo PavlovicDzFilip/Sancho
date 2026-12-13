@@ -5,7 +5,7 @@ namespace Sancho.Console.Audio;
 /// <summary>Copies each captured chunk to the currently subscribed agent streams.</summary>
 internal sealed class StreamFanOut
 {
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
     private readonly Dictionary<string, ChannelWriter<byte[]>> _subscribers = new(StringComparer.Ordinal);
 
     internal void Subscribe(string agentId, ChannelWriter<byte[]> writer)

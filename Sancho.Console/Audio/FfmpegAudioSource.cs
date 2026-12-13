@@ -59,7 +59,7 @@ public sealed class FfmpegAudioSource : IAudioSource, ICaptureReadiness, IDispos
             {
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
-                UseShellExecute = false,
+                UseShellExecute = false
             };
             using var process = Process.Start(psi);
             if (process is null)
@@ -87,7 +87,7 @@ public sealed class FfmpegAudioSource : IAudioSource, ICaptureReadiness, IDispos
         ArgumentNullException.ThrowIfNull(writer);
 
         var tcs = new TaskCompletionSource();
-        _ = Task.Run(() => CaptureLoopAsync(writer, tcs, cancellationToken));
+        _ = Task.Run(() => CaptureLoopAsync(writer, tcs, cancellationToken), CancellationToken.None);
         return tcs.Task;
     }
 
@@ -155,7 +155,7 @@ public sealed class FfmpegAudioSource : IAudioSource, ICaptureReadiness, IDispos
             FileName = "ffmpeg",
             RedirectStandardOutput = true,
             RedirectStandardError = true,
-            UseShellExecute = false,
+            UseShellExecute = false
         };
         psi.ArgumentList.Add("-hide_banner");
         psi.ArgumentList.Add("-loglevel");

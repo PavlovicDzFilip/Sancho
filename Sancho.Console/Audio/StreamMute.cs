@@ -23,7 +23,7 @@ public sealed class StreamMute
     /// </summary>
     internal const int FlushBytes = 144_000;
 
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
     private int _flushRemainingBytes;
     private bool _muted;
 

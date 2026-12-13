@@ -63,7 +63,7 @@ public class AudioSourceFactory(
             "Meeting mode system audio capture is supported on Windows and Linux; macOS requires a virtual audio device and is not supported yet.");
     }
 
-    private IAudioSource CreateWindowsSource()
+    private MicrophoneAudioSource CreateWindowsSource()
     {
         var count = WaveInEvent.DeviceCount;
 
@@ -99,7 +99,7 @@ public class AudioSourceFactory(
             status);
     }
 
-    private IAudioSource CreateMacOsSource()
+    private FfmpegAudioSource CreateMacOsSource()
     {
         var devices = FfmpegDevices.ListAvFoundationAudioDevices();
         var device = PickDevice(devices);
@@ -111,7 +111,7 @@ public class AudioSourceFactory(
             status.SetMicrophone);
     }
 
-    private IAudioSource CreateLinuxSource()
+    private FfmpegAudioSource CreateLinuxSource()
     {
         var choice = LinuxAudioDevices.SelectMicrophone(LinuxAudioDevices.Discover(), devices =>
         {

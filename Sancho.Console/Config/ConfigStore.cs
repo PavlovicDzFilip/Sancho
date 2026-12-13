@@ -50,7 +50,7 @@ public static class ConfigStore
     {
         "agent" => config with { Agent = EmptyToNull(value) },
         "model" => config with { Model = EmptyToNull(value) },
-        _ => throw new ConfigException($"Unknown config key '{key}'. Valid keys: {string.Join(", ", KnownKeys)}."),
+        _ => throw new ConfigException($"Unknown config key '{key}'. Valid keys: {string.Join(", ", KnownKeys)}.")
     };
 
     /// <summary>Reads one key from <paramref name="config"/>.</summary>
@@ -58,7 +58,7 @@ public static class ConfigStore
     {
         "agent" => config.Agent,
         "model" => config.Model,
-        _ => throw new ConfigException($"Unknown config key '{key}'. Valid keys: {string.Join(", ", KnownKeys)}."),
+        _ => throw new ConfigException($"Unknown config key '{key}'. Valid keys: {string.Join(", ", KnownKeys)}.")
     };
 
     private static string? EmptyToNull(string? value) =>

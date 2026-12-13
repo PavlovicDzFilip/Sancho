@@ -21,7 +21,7 @@ namespace Sancho.Console.Transcription;
 /// <see cref="TranscriptionEvent.Completed"/> events at utterance end —
 /// there are no live deltas. No audio ever leaves the machine.
 /// </summary>
-public sealed class LocalTranscriptionService(
+public sealed partial class LocalTranscriptionService(
     ILogger<LocalTranscriptionService> logger,
     LocalSttModels models)
 {
@@ -30,7 +30,7 @@ public sealed class LocalTranscriptionService(
 
     // The recognizer is not thread-safe and decode is CPU-bound, so meeting
     // mode's two streams serialize their decodes on this lock.
-    private readonly object _decodeLock = new();
+    private readonly Lock _decodeLock = new();
     private IReadOnlyDictionary<(string AgentId, bool FromMic), TranscriptionStreamMetrics> _lastStreamMetrics
         = new Dictionary<(string AgentId, bool FromMic), TranscriptionStreamMetrics>();
 
@@ -92,7 +92,7 @@ public sealed class LocalTranscriptionService(
                 TranscriptionEvent.Reconnecting reconnecting => reconnecting,
                 TranscriptionEvent.Failed failed => failed,
                 TranscriptionEvent.Delta delta => delta,
-                _ => throw new UnreachableException($"Unknown transcription event: {evt.GetType().Name}"),
+                _ => throw new UnreachableException($"Unknown transcription event: {evt.GetType().Name}")
             };
         }
     }
@@ -110,7 +110,7 @@ public sealed class LocalTranscriptionService(
         var producer = ProduceStreamsAsync(EnumerateStreams(streams), events.Writer, metrics, ct);
         try
         {
-            await foreach (var evt in events.Reader.ReadAllAsync())
+            await foreach (var evt in events.Reader.ReadAllAsync(ct))
                 yield return evt;
         }
         finally
@@ -131,7 +131,7 @@ public sealed class LocalTranscriptionService(
         var producer = ProduceStreamsAsync(streams.ReadAllAsync(ct), events.Writer, metrics, ct);
         try
         {
-            await foreach (var evt in events.Reader.ReadAllAsync())
+            await foreach (var evt in events.Reader.ReadAllAsync(ct))
                 yield return evt;
         }
         finally
@@ -169,11 +169,10 @@ public sealed class LocalTranscriptionService(
             await RunRegisteredStreamsAsync(streams, stream =>
             {
                 TranscriptionStreamMetrics? counters = null;
-                if (metrics is not null)
-                    metrics.TryGetValue((stream.AgentId, stream.FromMic), out counters);
+                metrics?.TryGetValue((stream.AgentId, stream.FromMic), out counters);
                 return RunStreamAsync(
-                    stream.Audio, modelDir, recognizer, events, ct,
-                    stream.FromMic, stream.AgentId, counters);
+                    stream.Audio, modelDir, recognizer, events,
+                    stream.FromMic, stream.AgentId, counters, ct);
             }, ct);
         }
         catch (OperationCanceledException)
@@ -207,10 +206,10 @@ public sealed class LocalTranscriptionService(
         string modelDir,
         OfflineRecognizer recognizer,
         ChannelWriter<TranscriptionEvent> events,
-        CancellationToken ct,
         bool isMic,
         string? agentId = null,
-        TranscriptionStreamMetrics? metrics = null)
+        TranscriptionStreamMetrics? metrics = null,
+        CancellationToken ct = default)
     {
         try
         {
@@ -225,7 +224,7 @@ public sealed class LocalTranscriptionService(
             var vadBatch = new List<float>();
             var hadSpeech = false;
 
-            await ConsumeStreamAsync(audioInput, ct, chunk =>
+            await ConsumeStreamAsync(audioInput, chunk =>
             {
                 metrics?.ChunkReceived();
                 var samples = ToSamples(chunk);
@@ -254,7 +253,7 @@ public sealed class LocalTranscriptionService(
             {
                 vad.Flush();
                 DecodeReadySegments(vad, recognizer, pending, events, ref hadSpeech, isMic, agentId, metrics);
-            });
+            }, ct);
 
             // The channel completed without cancellation — force out the final
             // utterance so its text still reaches Claude on graceful shutdown.
@@ -268,9 +267,9 @@ public sealed class LocalTranscriptionService(
     /// <summary>Calls the finalizer only after graceful stream completion.</summary>
     internal static async Task ConsumeStreamAsync(
         IAsyncEnumerable<byte[]> audio,
-        CancellationToken ct,
         Action<byte[]> acceptChunk,
-        Action complete)
+        Action complete,
+        CancellationToken ct)
     {
         await foreach (var chunk in audio.WithCancellation(ct))
             acceptChunk(chunk);
@@ -471,10 +470,12 @@ public sealed class LocalTranscriptionService(
     /// </summary>
     internal static bool IsNoiseTranscript(string text)
     {
-        if (text.All(c => char.IsWhiteSpace(c) || char.IsPunctuation(c) || char.IsSymbol(c)))
-            return true;
-        return Regex.IsMatch(text, @"^\s*((\[[^\]]+\]|\([^)]+\))\s*)+$");
+        return text.All(c => char.IsWhiteSpace(c) || char.IsPunctuation(c) || char.IsSymbol(c))
+               || NoiseTranscriptPattern().IsMatch(text);
     }
+
+    [GeneratedRegex(@"^\s*((\[[^\]]+\]|\([^)]+\))\s*)+$")]
+    private static partial Regex NoiseTranscriptPattern();
 
     /// <summary>Decodes one whisper-sized window of 16 kHz samples.</summary>
     internal static string DecodeWindow(OfflineRecognizer recognizer, float[] window)

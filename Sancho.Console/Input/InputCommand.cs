@@ -7,7 +7,7 @@ public enum ScrollTarget
     Chat,
 
     /// <summary>The queued-message pane.</summary>
-    Queue,
+    Queue
 }
 
 /// <summary>How far one scroll intent moves.</summary>
@@ -17,7 +17,7 @@ public enum ScrollUnit
     Line,
 
     /// <summary>One viewport, minus the overlap row.</summary>
-    Page,
+    Page
 }
 
 /// <summary>

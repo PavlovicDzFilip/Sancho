@@ -51,7 +51,7 @@ internal sealed class ShellCommandRunner(ILogger<ShellCommandRunner> logger) : I
             var output = Channel.CreateBounded<string>(new BoundedChannelOptions(OutputBufferLines)
             {
                 SingleReader = true,
-                SingleWriter = false,
+                SingleWriter = false
             });
             var stdout = PumpAsync(process.StandardOutput, output.Writer, ct);
             var stderr = PumpAsync(process.StandardError, output.Writer, ct);
@@ -60,7 +60,7 @@ internal sealed class ShellCommandRunner(ILogger<ShellCommandRunner> logger) : I
 
             try
             {
-                using var cancelRegistration = ct.Register(() => KillProcessTree(process));
+                await using var cancelRegistration = ct.Register(() => KillProcessTree(process));
                 await foreach (var line in output.Reader.ReadAllAsync(ct))
                     onOutputLine(line);
 
@@ -108,7 +108,7 @@ internal sealed class ShellCommandRunner(ILogger<ShellCommandRunner> logger) : I
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8
         };
 
         if (windows)

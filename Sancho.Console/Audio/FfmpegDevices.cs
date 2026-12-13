@@ -8,8 +8,14 @@ namespace Sancho.Console.Audio;
 /// ffmpeg prints device lists to stderr and exits with a nonzero code on
 /// Windows, so enumeration parses the output rather than trusting exit codes.
 /// </summary>
-public static class FfmpegDevices
+public static partial class FfmpegDevices
 {
+    [GeneratedRegex("\"([^\"]+)\"\\s*\\(audio\\)")]
+    private static partial Regex DirectShowAudioDevicePattern();
+
+    [GeneratedRegex(@"\[(\d+)\]\s+(.+?)\s*$")]
+    private static partial Regex AvFoundationAudioDevicePattern();
+
     /// <summary>A named capture device; <see cref="Device.Index"/> is only meaningful for avfoundation.</summary>
     public sealed record Device(string Name, int Index);
 
@@ -21,7 +27,7 @@ public static class FfmpegDevices
         var devices = new List<Device>();
         foreach (var line in lines)
         {
-            var match = Regex.Match(line, "\"([^\"]+)\"\\s*\\(audio\\)");
+            var match = DirectShowAudioDevicePattern().Match(line);
             if (match.Success)
                 devices.Add(new Device(match.Groups[1].Value, devices.Count));
         }
@@ -47,7 +53,7 @@ public static class FfmpegDevices
             if (!inAudioSection)
                 continue;
 
-            var match = Regex.Match(line, "\\[(\\d+)\\]\\s+(.+?)\\s*$");
+            var match = AvFoundationAudioDevicePattern().Match(line);
             if (!match.Success)
                 break; // audio section ended
 
@@ -69,7 +75,7 @@ public static class FfmpegDevices
             FileName = "ffmpeg",
             RedirectStandardOutput = true,
             RedirectStandardError = true,
-            UseShellExecute = false,
+            UseShellExecute = false
         };
         psi.ArgumentList.Add("-hide_banner");
         foreach (var arg in args)

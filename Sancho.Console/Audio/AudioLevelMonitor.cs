@@ -35,7 +35,7 @@ public sealed class AudioLevelMonitor
     private long _levelBits;
     private long _meanLevelBits;
     private long _silentSince = -1;
-    private readonly object _clipGate = new();
+    private readonly Lock _clipGate = new();
     private long _clippedSince = -1;
     private long _lastClippedUpdate = -1;
     private int _seenSignal;
@@ -127,12 +127,13 @@ public sealed class AudioLevelMonitor
             Volatile.Write(ref _seenSignal, 1);
         }
 
+        var clipping = count > 0 && (double)railSamples / count >= ClippedSampleFraction;
+        var now = clipping ? _clock() : 0;
         // Keep the streak start and latest sample time coherent for the UI.
         lock (_clipGate)
         {
-            if (count > 0 && (double)railSamples / count >= ClippedSampleFraction)
+            if (clipping)
             {
-                var now = _clock();
                 if (_clippedSince < 0 || now - _lastClippedUpdate > MaximumClipUpdateGapMilliseconds)
                     _clippedSince = now;
                 _lastClippedUpdate = now;

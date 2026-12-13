@@ -14,14 +14,13 @@ namespace Sancho.Console.Agents;
 /// turn's <c>thread.started</c> event carries the session id, which later
 /// turns resume via <c>codex exec resume &lt;id&gt; --json</c>.
 /// </summary>
-public sealed class CodexAgentService : AgentService
+public sealed partial class CodexAgentService : AgentService
 {
     private const string Executable = "codex";
 
     // Session ids are UUIDs, embedded in rollout file names and session_meta.
-    private static readonly Regex SessionIdPattern = new(
-        "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}",
-        RegexOptions.Compiled);
+    [GeneratedRegex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")]
+    private static partial Regex SessionIdPattern();
 
     private readonly string? _resumeSessionId;
     private readonly ILogger<CodexAgentService> _logger;
@@ -91,12 +90,12 @@ public sealed class CodexAgentService : AgentService
 
         try
         {
-            await foreach (var evt in events.Reader.ReadAllAsync())
+            await foreach (var evt in events.Reader.ReadAllAsync(lifetime.Token))
                 yield return evt;
         }
         finally
         {
-            lifetime.Cancel();
+            await lifetime.CancelAsync();
             await worker;
         }
     }
@@ -133,7 +132,7 @@ public sealed class CodexAgentService : AgentService
             .Where(file => MatchesDirectory(file, targetDirectory))
             .Select(file =>
             {
-                var match = SessionIdPattern.Match(Path.GetFileNameWithoutExtension(file));
+                var match = SessionIdPattern().Match(Path.GetFileNameWithoutExtension(file));
                 var id = match.Success ? match.Value : Path.GetFileNameWithoutExtension(file);
                 string preview;
                 try
@@ -231,7 +230,7 @@ public sealed class CodexAgentService : AgentService
             var resume = source.GetString() switch
             {
                 "cli" or "vscode" or "exec" or "mcp" => ResumeClassification.Root,
-                _ => ResumeClassification.Unknown,
+                _ => ResumeClassification.Unknown
             };
             return new SessionDetails(resume, parentThreadId, subagentName);
         }
@@ -450,14 +449,14 @@ public sealed class CodexAgentService : AgentService
         }
     }
 
-    private IReadOnlyList<string> PermissionArguments()
+    private string[] PermissionArguments()
         => _launchOptions.PermissionMode switch
         {
             null or "default" => Array.Empty<string>(),
             "read-only" => ["--sandbox", "read-only", "--ask-for-approval", "on-request"],
             "workspace-write" => ["--sandbox", "workspace-write", "--ask-for-approval", "on-request"],
             "full-access" => ["--sandbox", "danger-full-access", "--ask-for-approval", "never"],
-            var mode => throw new InvalidOperationException($"Unsupported Codex permission mode '{mode}'."),
+            var mode => throw new InvalidOperationException($"Unsupported Codex permission mode '{mode}'.")
         };
 
     private static async Task WriteInputAsync(Process process, string sentence, CancellationToken ct)
@@ -466,7 +465,7 @@ public sealed class CodexAgentService : AgentService
         finally { process.StandardInput.Close(); }
     }
 
-    private async Task ReadStderrAsync(Process process, ChannelWriter<AgentEvent> writer, CancellationToken ct)
+    private static async Task ReadStderrAsync(Process process, ChannelWriter<AgentEvent> writer, CancellationToken ct)
     {
         try
         {

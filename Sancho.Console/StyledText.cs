@@ -19,9 +19,9 @@ internal static class StyledText
     /// </summary>
     internal static string ToPlain(string text)
     {
-        if (text.IndexOf('\e') < 0)
-            return text;
-        return string.Concat(Parse(text).Select(run => run.Text));
+        return text.IndexOf('\e') < 0
+            ? text
+            : string.Concat(Parse(text).Select(run => run.Text));
     }
 
     /// <summary>

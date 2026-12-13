@@ -21,7 +21,8 @@ internal sealed class LoopbackCaptureSession : IAsyncDisposable
         IAudioSource source,
         StreamFanOut fanOut,
         Func<IEnumerable<AudioLevelMonitor>> monitors,
-        CancellationToken runToken, ILogger logger)
+        ILogger logger,
+        CancellationToken runToken)
     {
         _logger = logger;
         _source = source;

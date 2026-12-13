@@ -7,7 +7,7 @@ public enum ScrollDirection
     Older,
 
     /// <summary>Toward the newest row.</summary>
-    Newer,
+    Newer
 }
 
 /// <summary>
@@ -123,7 +123,7 @@ internal sealed class ScrollViewport
     private static int Steps(ScrollDirection direction) => direction switch
     {
         ScrollDirection.Older => 1,
-        ScrollDirection.Newer => -1,
+        ScrollDirection.Newer => -1
     };
 #pragma warning restore CS8524
 

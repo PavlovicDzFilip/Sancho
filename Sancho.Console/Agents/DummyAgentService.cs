@@ -6,7 +6,7 @@ namespace Sancho.Console.Agents;
 /// <summary>Local transcription check: echo recognized speech without a CLI or account.</summary>
 public sealed class DummyAgentService : AgentService
 {
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
     private readonly Channel<string> _input = Channel.CreateUnbounded<string>();
     private bool _started;
     private bool _ready;

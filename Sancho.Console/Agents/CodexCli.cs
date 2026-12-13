@@ -5,6 +5,7 @@ namespace Sancho.Console.Agents;
 /// <summary>Resolves Codex's native binary or official npm entrypoint without a command shell.</summary>
 internal static class CodexCli
 {
+    private static readonly string[] WindowsScriptExtensions = [".cmd", ".ps1", ".bat"];
     internal sealed record Launch(string Executable, IReadOnlyList<string> PrefixArguments)
     {
         public ProcessStartInfo PrepareProcess(AgentLaunchOptions options, IEnumerable<string> arguments) =>
@@ -51,7 +52,7 @@ internal static class CodexCli
             // npm's Windows .cmd/.ps1 wrappers cannot be launched with redirected
             // streams directly. Invoke the package entrypoint using Node instead;
             // the official entrypoint locates its platform binary and resources.
-            if (!new[] { ".cmd", ".ps1", ".bat" }.Any(extension => File.Exists(Path.Combine(directory, "codex" + extension))))
+            if (!WindowsScriptExtensions.Any(extension => File.Exists(Path.Combine(directory, "codex" + extension))))
                 continue;
             var entrypoint = Path.Combine(directory, "node_modules", "@openai", "codex", "bin", "codex.js");
             if (!File.Exists(entrypoint)) continue;

@@ -7,14 +7,14 @@ internal enum AgentCreationStage
 {
     Backend,
     Permission,
-    Directory,
+    Directory
 }
 
 internal enum AgentCreationDirectoryRowKind
 {
     UseCurrent,
     Parent,
-    Child,
+    Child
 }
 
 internal sealed record AgentCreationDirectoryRow(
@@ -95,7 +95,7 @@ internal sealed class AgentCreationDialog
         {
             AgentCreationStage.Backend => _backends.Length,
             AgentCreationStage.Permission => PermissionChoices.Count,
-            AgentCreationStage.Directory => DirectoryRows.Count,
+            AgentCreationStage.Directory => DirectoryRows.Count
         };
 #pragma warning restore CS8524
         if (count == 0)
@@ -236,7 +236,7 @@ internal sealed class AgentCreationDialog
     internal string RawArgumentBuffer => _rawArgumentBuffer.ToString();
     internal bool MeetingModeAvailable => _meetingModeAvailable;
     internal bool MeetingMode => _meetingMode;
-    internal string MeetingModeUnavailableHint
+    internal static string MeetingModeUnavailableHint
         => "System audio capture is unavailable on this platform.";
 
     internal int BackendIndex => _backendIndex;
@@ -387,7 +387,7 @@ internal sealed class AgentCreationDialog
                 new(
                     AgentCreationDirectoryRowKind.UseCurrent,
                     "Use this directory",
-                    CurrentDirectory),
+                    CurrentDirectory)
             };
 
             rows.AddRange(_getDirectories(CurrentDirectory)

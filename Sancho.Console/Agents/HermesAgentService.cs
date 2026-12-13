@@ -8,10 +8,11 @@ using Microsoft.Extensions.Logging;
 namespace Sancho.Console.Agents;
 
 /// <summary>Hermes structured one-shot turns, continued using the directly reported session ID.</summary>
-public sealed class HermesAgentService : AgentService
+public sealed partial class HermesAgentService : AgentService
 {
     private const string Executable = "hermes";
-    private static readonly Regex SessionIdPattern = new(@"\b\d{8}_\d{6}_[0-9a-fA-F]+\b", RegexOptions.Compiled);
+    [GeneratedRegex(@"\b\d{8}_\d{6}_[0-9a-fA-F]+\b")]
+    private static partial Regex SessionIdPattern();
     private readonly string? _resumeSessionId;
     private readonly ILogger<HermesAgentService> _logger;
     private readonly AgentLaunchOptions _launchOptions;
@@ -68,8 +69,8 @@ public sealed class HermesAgentService : AgentService
         var events = Channel.CreateUnbounded<AgentEvent>();
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var worker = WorkerAsync(events.Writer, lifetime.Token);
-        try { await foreach (var evt in events.Reader.ReadAllAsync()) yield return evt; }
-        finally { lifetime.Cancel(); await worker; }
+        try { await foreach (var evt in events.Reader.ReadAllAsync(lifetime.Token)) yield return evt; }
+        finally { await lifetime.CancelAsync(); await worker; }
     }
 
     public override IReadOnlyList<SessionSummary> ListSessions(string targetDirectory) =>
@@ -83,7 +84,7 @@ public sealed class HermesAgentService : AgentService
         var sessions = new List<SessionSummary>();
         foreach (var line in output.Split('\n'))
         {
-            var match = SessionIdPattern.Match(line);
+            var match = SessionIdPattern().Match(line);
             if (!match.Success) continue;
             var preview = line.Replace(match.Value, "").Trim(' ', '|', '-', '\t', '\r');
             sessions.Add(new SessionSummary(match.Value, DateTime.MinValue, null, preview.Length > 0 ? preview : "(session)"));
@@ -196,7 +197,7 @@ public sealed class HermesAgentService : AgentService
         await using var owned = OwnedAgentProcess.Start(startInfo, ct);
         var process = owned.Process;
         process.StandardInput.Close();
-        var stderrTask = process.StandardError.ReadToEndAsync();
+        var stderrTask = process.StandardError.ReadToEndAsync(ct);
         var terminal = false;
         var emittedText = false;
         var pendingText = new StringBuilder();
@@ -266,12 +267,12 @@ public sealed class HermesAgentService : AgentService
         }
     }
 
-    private IReadOnlyList<string> PermissionArguments()
+    private string[] PermissionArguments()
         => _launchOptions.PermissionMode switch
         {
             null or "default" => Array.Empty<string>(),
             "skip-approvals" => ["--yolo"],
-            var mode => throw new InvalidOperationException($"Unsupported Hermes permission mode '{mode}'."),
+            var mode => throw new InvalidOperationException($"Unsupported Hermes permission mode '{mode}'.")
         };
 
     private static string String(JsonElement element, string name) =>
@@ -288,8 +289,8 @@ public sealed class HermesAgentService : AgentService
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         await using var owned = OwnedAgentProcess.Start(options.CreateStartInfo(Executable, args), timeout.Token);
         owned.Process.StandardInput.Close();
-        var stdout = owned.Process.StandardOutput.ReadToEndAsync();
-        var stderr = owned.Process.StandardError.ReadToEndAsync();
+        var stdout = owned.Process.StandardOutput.ReadToEndAsync(timeout.Token);
+        var stderr = owned.Process.StandardError.ReadToEndAsync(timeout.Token);
         try
         {
             await owned.Process.WaitForExitAsync(timeout.Token);

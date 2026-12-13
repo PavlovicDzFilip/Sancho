@@ -13,7 +13,7 @@ internal enum CandidateRejection
     EmptyText,
 
     /// <summary>The transcript was a whisper hallucination ("[SILENCE]", punctuation).</summary>
-    NoiseTranscript,
+    NoiseTranscript
 }
 
 /// <summary>The gate's verdict for one decoded 16 kHz buffer.</summary>

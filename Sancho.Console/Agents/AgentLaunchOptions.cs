@@ -56,26 +56,26 @@ internal sealed record AgentPermissionChoice(string Value, string Label);
 internal static class AgentPermissionModes
 {
     private static readonly AgentPermissionChoice[] DefaultOnly = [new("default", "Default")];
-    private static readonly IReadOnlyDictionary<string, AgentPermissionChoice[]> Choices =
-        new Dictionary<string, AgentPermissionChoice[]>(StringComparer.OrdinalIgnoreCase)
+    private static readonly Dictionary<string, AgentPermissionChoice[]> Choices =
+        new(StringComparer.OrdinalIgnoreCase)
         {
             ["claude"] =
             [
                 .. DefaultOnly,
-                new("accept-edits", "Accept edits"),
-                new("plan", "Plan only"),
-                new("bypass-permissions", "Bypass permission checks"),
+                new AgentPermissionChoice("accept-edits", "Accept edits"),
+                new AgentPermissionChoice("plan", "Plan only"),
+                new AgentPermissionChoice("bypass-permissions", "Bypass permission checks")
             ],
             ["codex"] =
             [
                 .. DefaultOnly,
-                new("read-only", "Read only"),
-                new("workspace-write", "Workspace write"),
-                new("full-access", "Full access (no sandbox or approvals)"),
+                new AgentPermissionChoice("read-only", "Read only"),
+                new AgentPermissionChoice("workspace-write", "Workspace write"),
+                new AgentPermissionChoice("full-access", "Full access (no sandbox or approvals)")
             ],
             ["cursor"] = DefaultOnly,
-            ["hermes"] = [.. DefaultOnly, new("skip-approvals", "Skip approval prompts")],
-            ["dummy"] = DefaultOnly,
+            ["hermes"] = [.. DefaultOnly, new AgentPermissionChoice("skip-approvals", "Skip approval prompts")],
+            ["dummy"] = DefaultOnly
         };
 
     internal static IReadOnlyList<AgentPermissionChoice> ForBackend(string backend)

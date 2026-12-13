@@ -14,7 +14,7 @@ namespace Sancho.Console.Orchestration;
 internal enum InterruptSource
 {
     Key,
-    Signal,
+    Signal
 }
 
 /// <summary>What one Ctrl+C press decided.</summary>
@@ -27,7 +27,7 @@ internal enum InterruptOutcome
     Quit,
 
     /// <summary>A further press while shutdown is already requested: let the signal terminate.</summary>
-    ForceTerminate,
+    ForceTerminate
 }
 
 /// <summary>
@@ -67,7 +67,7 @@ public sealed class Orchestrator
     private readonly Dictionary<string, Action> _workspaceOthersUnregister = [];
     private readonly ConcurrentDictionary<(string ParentId, string ThreadId), byte> _dismissedCodexChildren = [];
     private readonly ConcurrentDictionary<(string ParentId, string ParentThreadId), byte> _closedCodexParents = [];
-    private readonly object _codexChildGate = new();
+    private readonly Lock _codexChildGate = new();
     private readonly SemaphoreSlim _loopbackLifecycleGate = new(1, 1);
     private StreamFanOut? _micFanOut;
     private StreamFanOut? _othersFanOut;
@@ -87,7 +87,7 @@ public sealed class Orchestrator
     // The quit arm is process-wide and remembers which workspace was targeted,
     // so another agent's turn boundary can never disarm it. The key loop and
     // the SIGINT handler can press concurrently; this gate serialises them.
-    private readonly object _quitArmGate = new();
+    private readonly Lock _quitArmGate = new();
     private QuitArm? _quitArm;
     private int _quitRequested;
     private CancellationTokenSource? _runCts;
@@ -255,7 +255,7 @@ public sealed class Orchestrator
         {
             FullMode = BoundedChannelFullMode.DropOldest,
             SingleWriter = true,
-            SingleReader = true,
+            SingleReader = true
         });
 
         // Separate from cts so a transcription failure can stop the mic
@@ -433,7 +433,7 @@ public sealed class Orchestrator
         }
         finally
         {
-            await _loopbackLifecycleGate.WaitAsync().ConfigureAwait(false);
+            await _loopbackLifecycleGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
             try
             {
                 foreach (var unregister in _workspaceOthersUnregister.Values)
@@ -984,7 +984,7 @@ public sealed class Orchestrator
                 Task.WhenAll(new[]
                     {
                         hasAgentRun ? agentRun.Task : null,
-                        hasLaneRun ? laneRun.Task : null,
+                        hasLaneRun ? laneRun.Task : null
                     }.OfType<Task>())
                     .GetAwaiter().GetResult();
             }
@@ -1361,7 +1361,7 @@ public sealed class Orchestrator
 
     private async Task HandleWorkspaceOthersFailureAsync(AgentWorkspace workspace, Action unregister)
     {
-        await _loopbackLifecycleGate.WaitAsync().ConfigureAwait(false);
+        await _loopbackLifecycleGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
         try
         {
             if (_workspaceOthersUnregister.TryGetValue(workspace.Id, out var current)
@@ -1388,23 +1388,23 @@ public sealed class Orchestrator
     {
         if (_loopbackSession is not null)
         {
-            if (!_loopbackSession.IsLive)
-                throw new InvalidOperationException("System audio capture ended before an agent could subscribe.");
-            return _loopbackSession;
+            return _loopbackSession.IsLive
+                ? _loopbackSession
+                : throw new InvalidOperationException("System audio capture ended before an agent could subscribe.");
         }
 
         var session = new LoopbackCaptureSession(
             _audioSourceFactory.CreateLoopbackCapture(),
             _othersFanOut ?? throw new InvalidOperationException("Audio fan-out is not ready."),
-            () => _roster.All.Select(workspace => workspace.OthersMonitor), runToken, _logger);
+            () => _roster.All.Select(workspace => workspace.OthersMonitor), _logger, runToken);
         _loopbackSession = session;
         try
         {
             await session.StartAsync().ConfigureAwait(false);
             _ = ObserveLoopbackSessionAsync(session, runToken);
-            if (!session.IsLive)
-                throw new InvalidOperationException("System audio capture ended before an agent could subscribe.");
-            return session;
+            return session.IsLive
+                ? session
+                : throw new InvalidOperationException("System audio capture ended before an agent could subscribe.");
         }
         catch
         {
@@ -1450,7 +1450,7 @@ public sealed class Orchestrator
             _logger.LogError(ex, "System audio capture ended unexpectedly");
         }
 
-        await _loopbackLifecycleGate.WaitAsync().ConfigureAwait(false);
+        await _loopbackLifecycleGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
         try
         {
             if (runToken.IsCancellationRequested || !ReferenceEquals(_loopbackSession, session))
@@ -1518,11 +1518,13 @@ public sealed class Orchestrator
         public override ValueTask<bool> WaitToWriteAsync(CancellationToken cancellationToken = default)
             => inner.WaitToWriteAsync(cancellationToken);
 
-        public override async ValueTask WriteAsync(byte[] item, CancellationToken cancellationToken = default)
+        public override ValueTask WriteAsync(byte[] item, CancellationToken cancellationToken = default)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            if (cancellationToken.IsCancellationRequested)
+                return ValueTask.FromCanceled(cancellationToken);
             if (!TryWrite(item))
-                throw new ChannelClosedException();
+                return ValueTask.FromException(new ChannelClosedException());
+            return ValueTask.CompletedTask;
         }
 
         public override bool TryComplete(Exception? error = null) => inner.TryComplete(error);
@@ -1544,7 +1546,7 @@ public sealed class Orchestrator
         await foreach (var evt in events.WithCancellation(ct))
         {
             if (evt is TranscriptionEvent.Failed)
-                captureCts.Cancel();
+                await captureCts.CancelAsync();
             if (evt is TranscriptionEvent.Connected)
                 _transcriptionConnected = true;
             if (evt is TranscriptionEvent.Connected or TranscriptionEvent.Failed or TranscriptionEvent.Reconnecting)
@@ -1616,6 +1618,6 @@ public sealed class Orchestrator
     /// </summary>
     internal static Display.HistoryColor? SpeakerColor(bool fromMic, bool meeting)
         => meeting
-            ? (fromMic ? Display.HistoryColor.Me : Display.HistoryColor.Others)
+            ? fromMic ? Display.HistoryColor.Me : Display.HistoryColor.Others
             : null;
 }

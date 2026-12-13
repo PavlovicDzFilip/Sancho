@@ -137,7 +137,7 @@ internal static class WorkspaceView
             var helpViewport = state.HelpViewport ?? new ScrollViewport();
             agentsViewport.Sync(rosterRows.Count, agentsContentRows, appended: 0, trimmed: 0);
             helpViewport.Sync(helpRows.Length, helpContentRows, appended: 0, trimmed: 0);
-            var selectedRow = rosterRows.FindIndex(row => row.Text.StartsWith("▸", StringComparison.Ordinal));
+            var selectedRow = rosterRows.FindIndex(row => row.Text.StartsWith('▸'));
             if (selectedRow >= 0)
                 agentsViewport.Reveal(selectedRow);
             var visibleAgents = agentsViewport.Resolve(rosterRows, agentsContentRows, () => new StyledLine(""));
@@ -152,11 +152,10 @@ internal static class WorkspaceView
                 new Layout("help").Size(helpHeight).Update(helpPanel));
         }
 
-        var queueFold = state.QueueFold is not null
-            ? state.QueueFold.Refresh(
-                state.Queue, state.LiveDelta, state.Hint, state.HintAnsi, contentWidth, state.QueueAppended)
-            : QueueFoldCache.Compose(
-                state.Queue, state.LiveDelta, state.Hint, state.HintAnsi, contentWidth, state.QueueAppended);
+        var queueFold = state.QueueFold?.Refresh(
+                            state.Queue, state.LiveDelta, state.Hint, state.HintAnsi, contentWidth, state.QueueAppended)
+                        ?? QueueFoldCache.Compose(
+                            state.Queue, state.LiveDelta, state.Hint, state.HintAnsi, contentWidth, state.QueueAppended);
 
         var queueContentRows = QueueContentRows(height, queueFold.Rows.Count);
         var queueRegionRows = queueContentRows + 2;
@@ -166,9 +165,8 @@ internal static class WorkspaceView
         if (chatContentRows < 4)
             return TooSmallNotice(width, height);
 
-        var chatFold = state.ChatFold is not null
-            ? state.ChatFold.Refresh(state.Chat, contentWidth, state.ChatAppended)
-            : TextFold.FoldStyledWithSuffix(state.Chat, state.ChatAppended, contentWidth);
+        var chatFold = state.ChatFold?.Refresh(state.Chat, contentWidth, state.ChatAppended)
+                       ?? TextFold.FoldStyledWithSuffix(state.Chat, state.ChatAppended, contentWidth);
 
         cachesRefreshed = true;
 
@@ -198,7 +196,7 @@ internal static class WorkspaceView
         return RenderToRows(root, width, height, ansi);
     }
 
-    private static IReadOnlyList<string> RenderCreationDialog(
+    private static string[] RenderCreationDialog(
         AgentCreationDialog dialog, int width, int height, bool ansi)
     {
         if (!Enum.IsDefined(dialog.Stage))
@@ -308,7 +306,7 @@ internal static class WorkspaceView
         {
             AgentCreationStage.Backend => "New Agent · Backend",
             AgentCreationStage.Permission => "New Agent · Permissions",
-            AgentCreationStage.Directory => "New Agent · Directory",
+            AgentCreationStage.Directory => "New Agent · Directory"
         };
 #pragma warning restore CS8524
 
@@ -337,14 +335,14 @@ internal static class WorkspaceView
         return frame;
     }
 
-    private static IReadOnlyList<string> RenderRenameDialog(
+    private static string[] RenderRenameDialog(
         SessionRenameDialog dialog, int width, int height, bool ansi)
     {
         var lines = new List<StyledLine>
         {
             new("Rename the selected session"),
             new("Current: " + dialog.CurrentName),
-            new("New name: " + dialog.Buffer),
+            new("New name: " + dialog.Buffer)
         };
         if (dialog.Error is { Length: > 0 } error)
             lines.Add(new StyledLine(error, "\e[33m"));
@@ -377,7 +375,7 @@ internal static class WorkspaceView
     private static int TextRowHeight(string text, int contentWidth)
         => Math.Max(1, (text.GetCellWidth() + contentWidth - 1) / contentWidth);
 
-    private static IReadOnlyList<int> VisibleDirectoryChildren(
+    private static int[] VisibleDirectoryChildren(
         IReadOnlyList<AgentCreationDirectoryRow> rows,
         int selectedChildIndex,
         int rowBudget,
@@ -451,7 +449,7 @@ internal static class WorkspaceView
         {
             Expand = true,
             Padding = new Padding(0, 0, 0, 0),
-            UseSafeBorder = true,
+            UseSafeBorder = true
         };
 
     private static Paragraph ParagraphFor(IEnumerable<StyledLine> rows)
@@ -459,7 +457,7 @@ internal static class WorkspaceView
         var paragraph = new Paragraph
         {
             Justification = Justify.Left,
-            Overflow = Overflow.Fold,
+            Overflow = Overflow.Fold
         };
 
         var first = true;
@@ -480,7 +478,7 @@ internal static class WorkspaceView
         var paragraph = new Paragraph
         {
             Justification = Justify.Left,
-            Overflow = Overflow.Crop,
+            Overflow = Overflow.Crop
         };
 
         foreach (var run in runs)
@@ -574,7 +572,7 @@ internal static class WorkspaceView
     /// Keeps whole runs while they fit and cuts the last one at the cell budget.
     /// Runs are ANSI-free, so an escape sequence is never split.
     /// </summary>
-    private static IReadOnlyList<StyledText.Run> TruncateRuns(
+    private static List<StyledText.Run> TruncateRuns(
         IReadOnlyList<StyledText.Run> runs, int maxCells)
     {
         var kept = new List<StyledText.Run>();
@@ -603,7 +601,7 @@ internal static class WorkspaceView
         return kept;
     }
 
-    private static IReadOnlyList<string> RenderToRows(IRenderable renderable, int width, int height, bool ansi)
+    private static List<string> RenderToRows(IRenderable renderable, int width, int height, bool ansi)
     {
         using var writer = new StringWriter();
         var console = AnsiConsole.Create(new AnsiConsoleSettings
@@ -611,7 +609,7 @@ internal static class WorkspaceView
             Ansi = ansi ? AnsiSupport.Yes : AnsiSupport.No,
             ColorSystem = ansi ? ColorSystemSupport.EightBit : ColorSystemSupport.NoColors,
             Interactive = InteractionSupport.No,
-            Out = new AnsiConsoleOutput(writer),
+            Out = new AnsiConsoleOutput(writer)
         });
         console.Profile.Width = width;
         console.Profile.Height = height;
@@ -630,7 +628,7 @@ internal static class WorkspaceView
         return lines.Select(line => PadToCells(line, width)).ToList();
     }
 
-    private static IReadOnlyList<string> TooSmallNotice(int width, int height)
+    private static List<string> TooSmallNotice(int width, int height)
     {
         if (width <= 0 || height <= 0)
             return [];
@@ -640,12 +638,12 @@ internal static class WorkspaceView
             rows.Add(new string(' ', width));
 
         const string notice = "Terminal too small — please resize";
-        if (notice.GetCellWidth() <= width)
-        {
-            var row = height / 2;
-            var pad = (width - notice.GetCellWidth()) / 2;
-            rows[row] = new string(' ', pad) + notice + new string(' ', width - pad - notice.Length);
-        }
+        if (notice.GetCellWidth() > width)
+            return rows;
+
+        var row = height / 2;
+        var pad = (width - notice.GetCellWidth()) / 2;
+        rows[row] = new string(' ', pad) + notice + new string(' ', width - pad - notice.Length);
 
         return rows;
     }

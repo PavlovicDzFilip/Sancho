@@ -42,7 +42,7 @@ public static class AlsaMixerCheck
             {
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
-                UseShellExecute = false,
+                UseShellExecute = false
             };
             using var process = Process.Start(psi);
             if (process is null)

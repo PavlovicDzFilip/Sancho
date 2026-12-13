@@ -289,12 +289,12 @@ public sealed class ClaudeCodeAgentService : AgentService
         var worker = RunProcessAsync(events.Writer, lifetime.Token);
         try
         {
-            await foreach (var evt in events.Reader.ReadAllAsync())
+            await foreach (var evt in events.Reader.ReadAllAsync(lifetime.Token))
                 yield return evt;
         }
         finally
         {
-            lifetime.Cancel();
+            await lifetime.CancelAsync();
             await worker;
         }
     }
@@ -328,14 +328,14 @@ public sealed class ClaudeCodeAgentService : AgentService
                 await completed;
                 // Stop accepting input immediately, but preserve the buffered output of a
                 // process that just exited. Descendants retaining pipe handles get a bound.
-                lifetime.Cancel();
+                await lifetime.CancelAsync();
                 await owned.StopAsync();
                 readers.CancelAfter(TimeSpan.FromSeconds(3));
                 await Task.WhenAll(stdout, stderr);
                 if (!ct.IsCancellationRequested)
                 {
                     writer.TryWrite(new AgentEvent.Error($"{_executable} process stopped unexpectedly"));
-                    if (_turnComplete?.TrySetCanceled() == true)
+                    if (_turnComplete?.TrySetCanceled(CancellationToken.None) == true)
                         writer.TryWrite(AgentEvent.TurnComplete.Instance);
                 }
                 try { await exit; }
@@ -343,11 +343,11 @@ public sealed class ClaudeCodeAgentService : AgentService
             }
             finally
             {
-                lifetime.Cancel();
+                await lifetime.CancelAsync();
                 await owned.StopAsync();
-                readers.Cancel();
+                await readers.CancelAsync();
                 await Task.WhenAll(stdout, stderr, input);
-                _stdin.Dispose();
+                await _stdin.DisposeAsync();
                 _stdin = null;
                 _process = null;
             }
@@ -356,7 +356,7 @@ public sealed class ClaudeCodeAgentService : AgentService
         catch (Exception ex)
         {
             writer.TryWrite(new AgentEvent.Error($"{_executable} failed: {ex.Message}"));
-            if (_turnComplete?.TrySetCanceled() == true)
+            if (_turnComplete?.TrySetCanceled(CancellationToken.None) == true)
                 writer.TryWrite(AgentEvent.TurnComplete.Instance);
         }
         finally
@@ -367,14 +367,14 @@ public sealed class ClaudeCodeAgentService : AgentService
         }
     }
 
-    private IReadOnlyList<string> PermissionArguments()
+    private string[] PermissionArguments()
         => _launchOptions.PermissionMode switch
         {
             null or "default" => Array.Empty<string>(),
             "accept-edits" => ["--permission-mode", "acceptEdits"],
             "plan" => ["--permission-mode", "plan"],
             "bypass-permissions" => ["--permission-mode", "bypassPermissions"],
-            var mode => throw new InvalidOperationException($"Unsupported Claude permission mode '{mode}'."),
+            var mode => throw new InvalidOperationException($"Unsupported Claude permission mode '{mode}'.")
         };
 
     // ── Input processor ────────────────────────────────────────────
@@ -477,7 +477,7 @@ public sealed class ClaudeCodeAgentService : AgentService
 
     // ── Stderr reader ──────────────────────────────────────────────
 
-    private async Task ReadStderrAsync(
+    private static async Task ReadStderrAsync(
         Process process, ChannelWriter<AgentEvent> writer, CancellationToken ct)
     {
         try

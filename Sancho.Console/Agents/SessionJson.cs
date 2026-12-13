@@ -96,7 +96,7 @@ internal static class SessionJson
                 using var doc = JsonDocument.Parse(line);
                 var entry = TryRead(doc.RootElement, format);
                 if (entry is { Text: { Length: > 0 } text })
-                    return text.Substring(0, Math.Min(120, text.Length));
+                    return text[..Math.Min(120, text.Length)];
             }
             catch (JsonException)
             {

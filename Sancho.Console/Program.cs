@@ -125,7 +125,7 @@ async Task<int> Run()
 
     // A roster entry with no explicit backend inherits config >
     // auto-detect, resolved once for the whole process.
-    var needsGlobalBackend = roster is null || (roster.Entries.Any(entry => entry.Backend is null) || interactiveRun);
+    var needsGlobalBackend = roster is null || roster.Entries.Any(entry => entry.Backend is null) || interactiveRun;
     string? globalBackend = null;
     if (needsGlobalBackend)
     {
@@ -241,7 +241,7 @@ async Task<int> Run()
 
     try
     {
-        using var provider = services.BuildServiceProvider();
+        await using var provider = services.BuildServiceProvider();
 
         var display = provider.GetRequiredService<Display>();
         var loggerFactory = provider.GetRequiredService<ILoggerFactory>();
@@ -274,7 +274,7 @@ async Task<int> Run()
         void VerifyOnce(string backend)
         {
             if (verified.Add(backend))
-                catalog.Verify(backend);
+                AgentCatalog.Verify(backend);
         }
 
         // Pinned threads claim before any unpinned entry.
@@ -302,16 +302,16 @@ async Task<int> Run()
                 {
                     Session = null,
                     ThreadNote =
-                    $"Pinned thread '{plannedAgent.Entry.Thread}' was not found — starting a fresh session.",
+                    $"Pinned thread '{plannedAgent.Entry.Thread}' was not found — starting a fresh session."
                 },
                 ThreadResolution.PinnedUnavailable => plannedAgent with
                 {
                     Session = null,
                     ThreadNote =
-                    $"Pinned thread '{plannedAgent.Entry.Thread}' is unavailable for resume — starting a fresh session.",
+                    $"Pinned thread '{plannedAgent.Entry.Thread}' is unavailable for resume — starting a fresh session."
                 },
                 ThreadResolution.Fresh => plannedAgent with { Session = null },
-                _ => throw new UnreachableException("Unhandled thread resolution."),
+                _ => throw new UnreachableException("Unhandled thread resolution.")
             };
         }
 
@@ -339,7 +339,7 @@ async Task<int> Run()
                 ThreadResolution.Fresh => plannedAgent with { Session = null },
                 ThreadResolution.PinnedMissing or ThreadResolution.PinnedUnavailable
                     => throw new UnreachableException("Unpinned resolution returned a pinned result."),
-                _ => throw new UnreachableException("Unhandled thread resolution."),
+                _ => throw new UnreachableException("Unhandled thread resolution.")
             };
         }
 
@@ -426,7 +426,7 @@ async Task<int> Run()
             var backend = choice switch
             {
                 AgentCreationChoice.BackendChoice selected => selected.Backend,
-                _ => throw new UnreachableException($"Unknown agent creation choice: {choice.GetType().Name}."),
+                _ => throw new UnreachableException($"Unknown agent creation choice: {choice.GetType().Name}.")
             };
             var backendChoice = (AgentCreationChoice.BackendChoice)choice;
             var permissionMode = backendChoice.PermissionMode;
@@ -460,7 +460,7 @@ async Task<int> Run()
                 thread)
             {
                 PermissionMode = permissionMode,
-                AdditionalArguments = additionalArguments,
+                AdditionalArguments = additionalArguments
             };
 
             var descriptor = new AgentDescriptor(name, number, name);

@@ -38,7 +38,7 @@ internal sealed class AgentCatalog
     internal static bool IsKnownBackend(string name) => KnownBackends.Contains(name);
 
     /// <summary>Throws when the backend is not usable; the no-roster run keeps today's exit 2.</summary>
-    internal void Verify(string backend)
+    internal static void Verify(string backend)
     {
         switch (backend)
         {
@@ -124,7 +124,7 @@ internal sealed class AgentCatalog
         {
             WorkingDirectory = directory,
             PermissionMode = permissionMode,
-            AdditionalAgentArguments = additionalArguments ?? Array.Empty<string>(),
+            AdditionalAgentArguments = additionalArguments ?? Array.Empty<string>()
         };
         switch (backend)
         {

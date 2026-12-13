@@ -15,9 +15,12 @@ namespace Sancho.Console.Agents;
 /// passing <c>--resume &lt;session_id&gt;</c>, where the session id is
 /// captured from the first turn's init event.
 /// </summary>
-public sealed class CursorAgentService : AgentService
+public sealed partial class CursorAgentService : AgentService
 {
     private const string Executable = "cursor-agent";
+
+    [GeneratedRegex(@"^(\d{4})\.(\d{1,2})\.(\d{1,2})(-\d{2}-\d{2}-\d{2})?-[a-f0-9]+$")]
+    private static partial Regex VersionDirectoryPattern();
 
     private readonly string _targetDirectory;
     private readonly string? _resumeSessionId;
@@ -86,12 +89,12 @@ public sealed class CursorAgentService : AgentService
 
         try
         {
-            await foreach (var evt in events.Reader.ReadAllAsync())
+            await foreach (var evt in events.Reader.ReadAllAsync(lifetime.Token))
                 yield return evt;
         }
         finally
         {
-            lifetime.Cancel();
+            await lifetime.CancelAsync();
             await worker;
         }
     }
@@ -245,7 +248,7 @@ public sealed class CursorAgentService : AgentService
         var versions = Path.Combine(directory, "versions");
         if (Directory.Exists(versions))
             candidates.AddRange(Directory.GetDirectories(versions)
-                .Select(path => (Path: path, Match: Regex.Match(Path.GetFileName(path), @"^(\d{4})\.(\d{1,2})\.(\d{1,2})(-\d{2}-\d{2}-\d{2})?-[a-f0-9]+$")))
+                .Select(path => (Path: path, Match: VersionDirectoryPattern().Match(Path.GetFileName(path))))
                 .Where(item => item.Match.Success)
                 .OrderByDescending(item => int.Parse(item.Match.Groups[1].Value))
                 .ThenByDescending(item => int.Parse(item.Match.Groups[2].Value))
@@ -464,14 +467,14 @@ public sealed class CursorAgentService : AgentService
         }
     }
 
-    private IReadOnlyList<string> PermissionArguments()
+    private string[] PermissionArguments()
         => _launchOptions.PermissionMode switch
         {
             null or "default" => Array.Empty<string>(),
-            var mode => throw new InvalidOperationException($"Unsupported Cursor permission mode '{mode}'."),
+            var mode => throw new InvalidOperationException($"Unsupported Cursor permission mode '{mode}'.")
         };
 
-    private async Task ReadStderrAsync(Process process, ChannelWriter<AgentEvent> writer, CancellationToken ct)
+    private static async Task ReadStderrAsync(Process process, ChannelWriter<AgentEvent> writer, CancellationToken ct)
     {
         try
         {
@@ -531,7 +534,7 @@ public sealed class CursorAgentService : AgentService
 
             case "result":
                 state.Terminal = true;
-                state.SuccessfulTerminal = !IsError(root) && (String(root, "subtype") is null or "success");
+                state.SuccessfulTerminal = !IsError(root) && String(root, "subtype") is null or "success";
                 if (IsError(root) || String(root, "subtype") is { } subtype && subtype != "success")
                     writer.TryWrite(new AgentEvent.Error(String(root, "result") ?? String(root, "error") ?? "Cursor turn failed."));
                 else if (!state.HasAssistantText && String(root, "result") is { Length: > 0 } result)

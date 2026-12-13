@@ -1,25 +1,13 @@
 namespace Sancho.Console;
 
-/// <summary>
-/// Composes the left panel's short logical lines: the controls this run
-/// actually supports and the flags it was started with. No rendering.
-/// </summary>
 internal static class WorkspaceHelp
 {
-    /// <summary>
-    /// Always returns at least one line so the sidebar is never an empty
-    /// bordered body. Interactive controls appear only when the key reader is
-    /// available; a redirected-stdin run gets flags only.
-    /// </summary>
     internal static IReadOnlyList<string> Compose(bool keyboardAvailable)
     {
         var lines = new List<string> { "Sancho" };
 
         if (keyboardAvailable)
         {
-            // Keep every line within the 24-row sidebar when all flags are set;
-            // WorkspaceViewTests.HelpFitsTheSidebarAtMinimumSize enforces it, so
-            // the lists render without section headers.
             lines.Add("Ctrl+C: interrupt/quit");
             lines.Add("F2: mute mic");
             lines.Add("Arrows, PgUp/PgDn: chat");

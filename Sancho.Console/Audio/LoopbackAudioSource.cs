@@ -5,16 +5,10 @@ using NAudio.Wave.SampleProviders;
 
 namespace Sancho.Console.Audio;
 
-/// <summary>
-/// Captures the system audio output (other meeting participants) via NAudio's
-/// WASAPI loopback (Windows only) and writes it as 16-bit PCM mono chunks at
-/// 24000 Hz — the same format the mic source produces, so the transcription
-/// pipeline treats both streams identically.
-/// </summary>
 public sealed class LoopbackAudioSource : IAudioSource, ICaptureReadiness, IDisposable
 {
     private const int TargetSampleRate = 24000;
-    private const int ChunkSamples = TargetSampleRate / 10; // 100 ms chunks, same cadence as the mic
+    private const int ChunkSamples = TargetSampleRate / 10;
 
     private readonly ILogger<LoopbackAudioSource> _logger;
     private readonly IAudioStatusSink _status;
@@ -33,7 +27,7 @@ public sealed class LoopbackAudioSource : IAudioSource, ICaptureReadiness, IDisp
         _status = status;
     }
 
-    /// <inheritdoc />
+
     public Task CaptureAsync(ChannelWriter<byte[]> writer, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(writer);
@@ -45,8 +39,7 @@ public sealed class LoopbackAudioSource : IAudioSource, ICaptureReadiness, IDisp
 
         var tcs = new TaskCompletionSource();
 
-        // DataAvailable fires on one capture thread, so no locking is needed
-        // around the queue and the pending buffer.
+
         _capture.DataAvailable += (_, e) =>
         {
             if (e.BytesRecorded <= 0)
@@ -72,8 +65,13 @@ public sealed class LoopbackAudioSource : IAudioSource, ICaptureReadiness, IDisp
         cancellationToken.Register(() =>
         {
             _logger.LogDebug("Cancellation requested — stopping loopback recording");
-            try { _capture?.StopRecording(); }
-            catch { /* may already be stopped */ }
+            try
+            {
+                _capture?.StopRecording();
+            }
+            catch
+            {
+            }
         });
 
         _logger.LogDebug("Starting loopback capture: {Rate} Hz, {Channels} ch — resampling to mono {Target} Hz",
@@ -91,7 +89,7 @@ public sealed class LoopbackAudioSource : IAudioSource, ICaptureReadiness, IDisp
         _capture = null;
     }
 
-    /// <summary>Converts one interleaved float capture buffer into mono samples.</summary>
+
     internal static float[] ToMono(byte[] buffer, int bytesRecorded, int bytesPerSample, int channels)
     {
         var frameCount = bytesRecorded / (bytesPerSample * channels);
@@ -107,7 +105,7 @@ public sealed class LoopbackAudioSource : IAudioSource, ICaptureReadiness, IDisp
         return mono;
     }
 
-    /// <summary>Pulls whatever the resampler has ready and emits whole 100 ms chunks.</summary>
+
     private void DrainResampler(ChannelWriter<byte[]> writer)
     {
         var scratch = new float[ChunkSamples];
@@ -131,14 +129,13 @@ public sealed class LoopbackAudioSource : IAudioSource, ICaptureReadiness, IDisp
 
             _pendingSamples.RemoveRange(0, ChunkSamples);
 
-            // TryWrite keeps the capture thread non-blocking; a full or
-            // completed channel drops the chunk.
+
             if (!writer.TryWrite(chunk))
                 _logger.LogWarning("Dropped loopback chunk — channel is full or completed");
         }
     }
 
-    /// <summary>Feeds the resampler from a queue of mono float buffers.</summary>
+
     private sealed class QueuedMonoProvider(Queue<float[]> queue, int sourceRate) : ISampleProvider
     {
         private float[]? _current;

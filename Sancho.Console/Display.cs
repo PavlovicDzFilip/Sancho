@@ -3,12 +3,6 @@ using Sancho.Console.Input;
 
 namespace Sancho.Console;
 
-/// <summary>
-/// The run's display facade: it owns the panes, selection, the alternate-screen
-/// lifecycle and the per-row diff writer. The
-/// orchestrator pushes per-agent state here; this type never calls back into
-/// orchestration. Panel geometry belongs to <see cref="WorkspaceView"/>.
-/// </summary>
 public sealed class Display : IDisposable
 {
     internal const int ChatCapacity = 2000;
@@ -47,26 +41,22 @@ public sealed class Display : IDisposable
     private AgentCreationDialog? _creationDialog;
     private SessionRenameDialog? _renameDialog;
 
-    // ── Value objects ─────────────────────────────────────────────
 
     public sealed class HistoryColor
     {
         public static readonly HistoryColor Default = new("\e[0m");
         public static readonly HistoryColor Claude = new("\e[38;5;214m");
         public static readonly HistoryColor Dim = new("\e[38;5;240m");
-        public static readonly HistoryColor Error = new("\e[1;31m"); // bold red — fatal failures
-        public static readonly HistoryColor Ok = new("\e[32m");       // green — healthy state
-        public static readonly HistoryColor Warn = new("\e[33m");     // yellow — transient issues
-        public static readonly HistoryColor Me = new("\e[36m");       // cyan — the user's microphone
-        public static readonly HistoryColor Others = new("\e[35m");   // magenta — system output
+        public static readonly HistoryColor Error = new("\e[1;31m");
+        public static readonly HistoryColor Ok = new("\e[32m");
+        public static readonly HistoryColor Warn = new("\e[33m");
+        public static readonly HistoryColor Me = new("\e[36m");
+        public static readonly HistoryColor Others = new("\e[35m");
         public string Ansi { get; }
         private HistoryColor(string ansi) => Ansi = ansi;
     }
 
-    /// <summary>
-    /// One queued transcript line plus the speaker styling to render it with.
-    /// <see cref="Color"/> is <c>null</c> outside meeting mode.
-    /// </summary>
+
     public readonly record struct TranscriptLine(string Text, HistoryColor? Color = null);
 
     public Display() : this(
@@ -83,10 +73,7 @@ public sealed class Display : IDisposable
     {
     }
 
-    /// <summary>
-    /// The descriptor overload used by Program to build the panes.
-    /// <paramref name="showRoster"/> renders their rows in the left panel.
-    /// </summary>
+
     internal Display(IReadOnlyList<AgentDescriptor> agents, bool showRoster = false) : this(
         agents,
         new ResolvingTextWriter(() => System.Console.Out),
@@ -121,14 +108,10 @@ public sealed class Display : IDisposable
     public HistoryPanel History => SelectedPane.History;
     public TranscriptPanel Transcript => SelectedPane.Transcript;
 
-    /// <summary>
-    /// The selected pane's single draft and its availability. Named
-    /// <c>InputRow</c> rather than <c>Input</c> so it does not shadow the
-    /// <c>Sancho.Console.Input</c> namespace the facade already imports.
-    /// </summary>
+
     public InputPanel InputRow => SelectedPane.InputRow;
 
-    /// <summary>True when a roster exists and the Agents panel is visible.</summary>
+
     internal bool ShowRoster => _showRoster;
 
     internal bool HasAgents => _panes.Count > 0;
@@ -172,29 +155,25 @@ public sealed class Display : IDisposable
         }
     }
 
-    /// <summary>The last rendered frame (test seam; empty before the first frame).</summary>
+
     internal IReadOnlyList<string> LastFrame => _lastFrame ?? [];
 
-    /// <summary>The selected pane's chat scroll state (test seam).</summary>
+
     internal ScrollViewport ChatViewport => SelectedPane.ChatViewport;
 
-    /// <summary>The selected pane's queue scroll state (test seam).</summary>
+
     internal ScrollViewport QueueViewport => SelectedPane.QueueViewport;
 
-    /// <summary>Raw chat lines folded so far in the selected pane (test seam).</summary>
+
     internal int ChatLinesFolded => SelectedPane.ChatFold.LinesFolded;
 
-    /// <summary>The chat list handed to the last render (test seam; the retained list itself).</summary>
+
     internal IReadOnlyList<StyledLine> LastRenderedChat => SelectedPane.LastRenderedChat ?? [];
 
-    /// <summary>The ordered pane ids (test seam and future roster surface).</summary>
+
     internal IReadOnlyList<string> AgentIds => _panes.Select(pane => pane.Id).ToArray();
 
-    /// <summary>
-    /// The one selected pane's id; the orchestrator targets this agent. Takes
-    /// the render lock so P1's quit-arm path can read it without inverting the
-    /// documented lock order.
-    /// </summary>
+
     internal string SelectedAgentId
     {
         get
@@ -207,7 +186,6 @@ public sealed class Display : IDisposable
     internal static string FormatLine(string text, HistoryColor color)
         => $"{color.Ansi}{text}{HistoryColor.Default.Ansi}";
 
-    // ── Push API (orchestration → display) ───────────────────────
 
     internal void AppendLine(string agentId, string text, HistoryColor? color = null)
         => PaneFor(agentId).History.AppendLine(text, color);
@@ -246,7 +224,7 @@ public sealed class Display : IDisposable
         }
     }
 
-    /// <summary>The one selection mutation; the next frame reads the selected pane.</summary>
+
     internal void SelectAgent(string id)
     {
         lock (_renderLock)
@@ -300,7 +278,7 @@ public sealed class Display : IDisposable
             if (ReferenceEquals(_selectedPane, pane))
             {
                 _selectedPane = _panesById.GetValueOrDefault(fallbackSelectedId)
-                    ?? _panes.FirstOrDefault();
+                                ?? _panes.FirstOrDefault();
             }
 
             _selectedRowIndex = _selectedPane is null
@@ -320,7 +298,7 @@ public sealed class Display : IDisposable
         }
     }
 
-    /// <summary>Selects the next agent in roster order, wrapping at the end.</summary>
+
     internal void SelectNextAgent()
     {
         lock (_renderLock)
@@ -336,11 +314,7 @@ public sealed class Display : IDisposable
         }
     }
 
-    // ── Lifecycle ────────────────────────────────────────────────
 
-    /// <summary>
-    /// Starts the interactive surface and paints the first frame.
-    /// </summary>
     public void Start(IReadOnlyList<string> help)
     {
         lock (_renderLock)
@@ -370,7 +344,7 @@ public sealed class Display : IDisposable
         }
     }
 
-    /// <summary>Leaves the alternate screen and writes the farewell exactly once.</summary>
+
     public void Complete()
     {
         lock (_renderLock)
@@ -392,17 +366,14 @@ public sealed class Display : IDisposable
         }
     }
 
-    // ── Scrolling ────────────────────────────────────────────────
 
-    /// <summary>Moves the selected pane's view, then repaints; mute and turn state are untouched.</summary>
     internal void Scroll(ScrollTarget target, ScrollUnit unit, ScrollDirection direction)
     {
         lock (_renderLock)
         {
             var pane = SelectedPane;
 
-            // CS8524 only guards unnamed enum values; every named case stays
-            // exhaustive and CS8509 remains an error.
+
 #pragma warning disable CS8524
             var viewport = target switch
             {
@@ -420,7 +391,6 @@ public sealed class Display : IDisposable
         }
     }
 
-    // ── Rendering ────────────────────────────────────────────────
 
     private AgentPane SelectedPane => _selectedPane ?? throw new InvalidOperationException("No agent selected.");
 
@@ -484,7 +454,7 @@ public sealed class Display : IDisposable
             _renderedAudioStatus = _audioStatus;
             var pane = _selectedPane;
             var state = pane is null ? BuildEmptyStateLocked() : BuildStateLocked(pane);
-            var rows = WorkspaceView.Render(state, width, height, ansi: true, out var cachesRefreshed);
+            var rows = WorkspaceView.Render(state, width, height, out var cachesRefreshed);
             if (pane is not null && cachesRefreshed)
             {
                 pane.ChatAppended = 0;
@@ -555,7 +525,7 @@ public sealed class Display : IDisposable
             CreationDialog: _creationDialog,
             RenameDialog: _renameDialog);
 
-    /// <summary>Builds one audio-state roster row for each agent pane.</summary>
+
     private StyledLine[] BuildRosterLinesLocked()
     {
         if (!_showRoster)
@@ -623,9 +593,7 @@ public sealed class Display : IDisposable
         }
     }
 
-    // ── Nested panels ────────────────────────────────────────────
 
-    /// <summary>Chat history — scrolls inside its own pane.</summary>
     public sealed class HistoryPanel
     {
         private const string ToolCallLabel = "🔧 Tool Call";
@@ -635,7 +603,7 @@ public sealed class Display : IDisposable
 
         internal HistoryPanel(Display display, AgentPane pane) => (_display, _pane) = (display, pane);
 
-        /// <summary>The retained raw chat lines themselves, no copy (render input).</summary>
+
         internal IReadOnlyList<StyledLine> Lines => _pane.ChatLines;
 
         internal IReadOnlyList<StyledLine> Snapshot()
@@ -644,15 +612,11 @@ public sealed class Display : IDisposable
                 return _pane.ChatLines.ToArray();
         }
 
-        /// <summary>Append one complete line to the chat pane.</summary>
+
         public void AppendLine(string text, HistoryColor? color = null)
             => AppendStyled(new StyledLine(text, (color ?? HistoryColor.Default).Ansi));
 
-        /// <summary>
-        /// Appends the one dim line for a closed tool-call run. The full logical
-        /// line is retained; the fold hint marks it for single-row trimming so a
-        /// resize re-trims it and the count/failure tail survives.
-        /// </summary>
+
         internal void AppendToolCall(ToolCallSummary summary)
         {
             var tail = ToolCallTail(summary);
@@ -693,7 +657,7 @@ public sealed class Display : IDisposable
         }
     }
 
-    /// <summary>The queue, hint and status state, rendered by the workspace view.</summary>
+
     public sealed class TranscriptPanel
     {
         private readonly Display _display;
@@ -701,10 +665,10 @@ public sealed class Display : IDisposable
 
         internal TranscriptPanel(Display display, AgentPane pane) => (_display, _pane) = (display, pane);
 
-        /// <summary>The hint last passed to <see cref="Set"/> (test seam; no rendering side effects).</summary>
+
         internal string? LastHint => _pane.HintText;
 
-        /// <summary>The full status text last passed to <see cref="SetStatus"/> (test seam).</summary>
+
         internal string? LastStatus => _pane.StatusText;
 
         internal string? CurrentDelta => _pane.CurrentDelta;
@@ -715,14 +679,7 @@ public sealed class Display : IDisposable
 
         internal IReadOnlyList<StyledLine> QueueSnapshot() => _pane.QueueSnapshot;
 
-        /// <param name="queued">Pending messages.</param>
-        /// <param name="currentDelta">Partial transcript.</param>
-        /// <param name="hintColor">Colour for the fallback line.</param>
-        /// <param name="hint">
-        /// Fallback line drawn in the queue panel when there is no queued text
-        /// or live delta — the "start talking" cue sits exactly where the next
-        /// transcribed sentence will appear.
-        /// </param>
+
         public void Set(
             IReadOnlyList<TranscriptLine> queued,
             string? currentDelta,
@@ -748,9 +705,7 @@ public sealed class Display : IDisposable
             }
         }
 
-        /// <summary>
-        /// Updates the pinned status row.
-        /// </summary>
+
         public void SetStatus(string text, HistoryColor color)
         {
             lock (_display._renderLock)
@@ -765,11 +720,7 @@ public sealed class Display : IDisposable
 
         public void Clear() => Set([], null);
 
-        /// <summary>
-        /// Builds the coloured queue rows used by the view: queued lines, the
-        /// live delta, else the hint. Forwards to the one composer in
-        /// <see cref="WorkspaceView"/> so there is no second queue renderer.
-        /// </summary>
+
         internal static IReadOnlyList<string> ComposeContent(
             IReadOnlyList<TranscriptLine> queued,
             string? currentDelta,
@@ -791,10 +742,6 @@ public sealed class Display : IDisposable
         private static (int Appended, int Trimmed) CountQueueChange(
             IReadOnlyList<StyledLine> previous, StyledLine[] current)
         {
-            // The queue appends at the end and sends from the front, so the
-            // retained block is the longest run that ends the previous list and
-            // starts the current one. Counting both sides explicitly keeps a
-            // rotation (one sent, one added) from netting to zero.
             var max = Math.Min(previous.Count, current.Length);
             var retained = 0;
             for (var length = max; length > 0; length--)
@@ -820,12 +767,7 @@ public sealed class Display : IDisposable
         }
     }
 
-    /// <summary>
-    /// The one draft owner: a single <see cref="Input.DraftText"/> plus whether
-    /// commits can be delivered. Every mutation takes the display's render lock
-    /// and repaints the selected pane, so a transcription, meter or resize frame
-    /// sees a stable snapshot and the draft survives every repaint.
-    /// </summary>
+
     public sealed class InputPanel
     {
         private readonly Display _display;
@@ -833,7 +775,7 @@ public sealed class Display : IDisposable
 
         internal InputPanel(Display display, AgentPane pane) => (_display, _pane) = (display, pane);
 
-        /// <summary>The raw draft text (test seam).</summary>
+
         internal string Draft
         {
             get
@@ -843,7 +785,7 @@ public sealed class Display : IDisposable
             }
         }
 
-        /// <summary>True when a commit can be delivered (test seam).</summary>
+
         internal bool Available
         {
             get
@@ -853,7 +795,7 @@ public sealed class Display : IDisposable
             }
         }
 
-        /// <summary>The trimmed text to deliver, or <c>null</c> when blank (test seam).</summary>
+
         internal string? PendingText
         {
             get
@@ -882,7 +824,7 @@ public sealed class Display : IDisposable
         }
     }
 
-    /// <summary>Production writer that resolves <see cref="System.Console.Out"/> per write.</summary>
+
     private sealed class ResolvingTextWriter(Func<TextWriter> resolve) : TextWriter
     {
         public override Encoding Encoding => resolve().Encoding;

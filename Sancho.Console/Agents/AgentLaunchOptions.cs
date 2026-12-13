@@ -2,18 +2,17 @@ using System.Diagnostics;
 
 namespace Sancho.Console.Agents;
 
-/// <summary>Shared launch context. Adapters translate instructions and permissions into native CLI options.</summary>
 public sealed record AgentLaunchOptions
 {
     public string WorkingDirectory { get; init; } = Directory.GetCurrentDirectory();
     public string? Instructions { get; init; }
     public string? Executable { get; init; }
-    /// <summary>Arguments inherited from the command line for every agent.</summary>
+
     public IReadOnlyList<string> PrefixArguments { get; init; } = Array.Empty<string>();
     public string? PermissionMode { get; init; }
     public IReadOnlyList<string> AdditionalAgentArguments { get; init; } = Array.Empty<string>();
 
-    /// <summary>Append backend-native permission arguments and this agent's arguments in order.</summary>
+
     public void AppendAgentArguments(ProcessStartInfo info, IEnumerable<string>? permissionArguments = null)
     {
         if (permissionArguments is not null)
@@ -23,7 +22,7 @@ public sealed record AgentLaunchOptions
             info.ArgumentList.Add(argument);
     }
 
-    /// <summary>Resolve instructions once, in the target directory, without changing the process-wide directory.</summary>
+
     public string ReadInstructions()
     {
         if (Instructions is not null)
@@ -32,7 +31,7 @@ public sealed record AgentLaunchOptions
         return File.Exists(path) ? File.ReadAllText(path).Trim() : string.Empty;
     }
 
-    /// <summary>Build a shell-free launch, preserving every argument verbatim. Prefix arguments support a test host.</summary>
+
     public ProcessStartInfo CreateStartInfo(string defaultExecutable, IEnumerable<string> arguments)
     {
         var info = new ProcessStartInfo
@@ -56,6 +55,7 @@ internal sealed record AgentPermissionChoice(string Value, string Label);
 internal static class AgentPermissionModes
 {
     private static readonly AgentPermissionChoice[] DefaultOnly = [new("default", "Default")];
+
     private static readonly Dictionary<string, AgentPermissionChoice[]> Choices =
         new(StringComparer.OrdinalIgnoreCase)
         {

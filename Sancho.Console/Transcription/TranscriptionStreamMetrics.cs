@@ -2,7 +2,6 @@ using System.Diagnostics;
 
 namespace Sancho.Console.Transcription;
 
-/// <summary>Thread-safe counters for one agent's physical transcription stream.</summary>
 internal sealed class TranscriptionStreamMetrics
 {
     private long _chunksReceived;
@@ -20,11 +19,16 @@ internal sealed class TranscriptionStreamMetrics
     internal long DroppedChunks => Interlocked.Read(ref _droppedChunks);
     internal long QueuedChunks => Interlocked.Read(ref _queuedChunks);
     internal long ActiveDecodes => Interlocked.Read(ref _activeDecodes);
-    internal TimeSpan DecodeTime => TimeSpan.FromSeconds((double)Interlocked.Read(ref _decodeTicks) / Stopwatch.Frequency);
-    internal TimeSpan LockWaitTime => TimeSpan.FromSeconds((double)Interlocked.Read(ref _lockWaitTicks) / Stopwatch.Frequency);
+
+    internal TimeSpan DecodeTime =>
+        TimeSpan.FromSeconds((double)Interlocked.Read(ref _decodeTicks) / Stopwatch.Frequency);
+
+    internal TimeSpan LockWaitTime =>
+        TimeSpan.FromSeconds((double)Interlocked.Read(ref _lockWaitTicks) / Stopwatch.Frequency);
 
     internal void ChunkReceived() => Interlocked.Increment(ref _chunksReceived);
     internal void DecodeStarted() => Interlocked.Increment(ref _decodesAttempted);
+
     internal void DecodeCompleted(TimeSpan elapsed)
     {
         Interlocked.Increment(ref _decodesCompleted);

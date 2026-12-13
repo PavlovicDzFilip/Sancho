@@ -13,28 +13,19 @@ using Serilog;
 using Serilog.Core;
 using Spectre.Console;
 
-// Display is in the root namespace
 
-// Unicode output: Windows consoles default to a legacy codepage and render
-// sancho's emoji/box-drawing UI as '?'. UTF-8 also keeps redirected output
-// decodable.
 try
 {
     Console.OutputEncoding = Encoding.UTF8;
 }
 catch (Exception ex) when (ex is IOException or PlatformNotSupportedException)
 {
-    // headless environment that can't change its encoding — degrade gracefully
 }
 
-// sherpa-onnx's native logger writes INFO noise to stderr; it reads the
-// level once at first use, so set it here, before any sherpa code runs.
-// WARNING keeps real errors. (The LOGE "Creating a resampler" message is
-// avoided structurally: LocalTranscriptionService feeds the model its
-// native 16 kHz, so sherpa never builds a resampler.)
+
 Environment.SetEnvironmentVariable("SHERPA_ONNX_LOG_LEVEL", "WARNING");
 
-// Resolve the default backend once for all roster entries without a backend.
+
 static string? ResolveAgent(SanchoConfig stored)
 {
     var explicitName = stored.Agent?.ToLowerInvariant();
@@ -92,18 +83,17 @@ static string? ResolveAgent(SanchoConfig stored)
     }
 }
 
-// ── Run path ───────────────────────────────────────────────────────
 
 async Task<int> Run()
 {
     TerminalSupport.EnsureAnsiSupport();
 
     var targetDir = Path.TrimEndingDirectorySeparator(Directory.GetCurrentDirectory());
-    // ── Resolve configuration (defaults < ~/.sancho/config.json < flags) ──
+
     var stored = ConfigStore.Load();
     var interactiveRun = !Console.IsInputRedirected;
 
-    // ── Roster ────────────────────────────────────────────────────
+
     AgentRosterLoadResult? roster;
     try
     {
@@ -117,14 +107,11 @@ async Task<int> Run()
 
     if (roster is not null)
     {
-        // With a roster, each entry owns its directory/mode/subscription.
-        // Roster and model warnings print before the alternate screen.
         foreach (var warning in roster.Warnings)
             AnsiConsole.MarkupLine($"[grey]{Markup.Escape(warning)}[/]");
     }
 
-    // A roster entry with no explicit backend inherits config >
-    // auto-detect, resolved once for the whole process.
+
     var needsGlobalBackend = roster is null || roster.Entries.Any(entry => entry.Backend is null) || interactiveRun;
     string? globalBackend = null;
     if (needsGlobalBackend)
@@ -134,7 +121,7 @@ async Task<int> Run()
             return 2;
     }
 
-    // One planned entry per endpoint: the implicit agent or a roster entry.
+
     var planned = new List<PlannedAgent>();
     if (roster is null && !interactiveRun)
     {
@@ -160,16 +147,14 @@ async Task<int> Run()
                 new AgentDescriptor(entry.Name, index + 1, entry.Name),
                 MissingDirectory: missingDirectory));
 
-            // A directory missing on restore is an errored row, never an
-            // exit-2 validation failure: the other entries must still start.
+
             if (missingDirectory)
                 AnsiConsole.MarkupLine(
                     $"[grey]Agent '{Markup.Escape(entry.Name)}': directory '{Markup.Escape(entry.Directory)}' does not exist — this agent is unavailable.[/]");
         }
     }
 
-    // Thread identity is validated across entries before any session lookup:
-    // two entries may share a directory, but not a (backend, thread) pair.
+
     try
     {
         AgentRoster.ValidateThreads(
@@ -181,8 +166,7 @@ async Task<int> Run()
         return 2;
     }
 
-    // ffmpeg is the capture backend on Linux/macOS; Windows uses the bundled
-    // NAudio package and needs nothing beyond the .NET runtime.
+
     if (!OperatingSystem.IsWindows())
     {
         try
@@ -196,7 +180,7 @@ async Task<int> Run()
         }
     }
 
-    // Dummy needs no system prompt; each agent directory owns its .sancho.md.
+
     foreach (var agent in planned)
     {
         var backend = agent.Entry.Backend ?? globalBackend;
@@ -217,13 +201,13 @@ async Task<int> Run()
         }
     }
 
-    // ── Composition root ──────────────────────────────────────────────
+
     var services = new ServiceCollection();
     services.AddLogging(builder =>
     {
         builder.ClearProviders();
-        // Message-only console output: ANSI styling in messages renders raw,
-        // with no level, category, or timestamp prefix.
+
+
         builder.AddSerilog(ConsoleLogging.CreateLogger(), dispose: true);
     });
     services.AddSingleton(stored);
@@ -248,10 +232,7 @@ async Task<int> Run()
         var micMonitor = provider.GetRequiredService<AudioLevelMonitor>();
         var commandRunner = provider.GetRequiredService<ILocalCommandRunner>();
 
-        // The one backend-name mapping. P1 keeps mutes shared across agents
-        // (per-agent gates are P2). Session identity is the thread: pinned
-        // threads claim first, then unpinned entries claim the newest
-        // unclaimed session in their directory in roster order.
+
         var catalog = new AgentCatalog(loggerFactory, new AgentLaunchOptions
         {
             WorkingDirectory = targetDir
@@ -259,7 +240,7 @@ async Task<int> Run()
         var micMute = new StreamMute();
         var othersMute = new StreamMute();
 
-        // Verification spawns the backend CLI; do it once per distinct name.
+
         var availability = new Dictionary<string, bool>(StringComparer.Ordinal);
 
         bool IsAvailable(string backend)
@@ -277,7 +258,7 @@ async Task<int> Run()
                 AgentCatalog.Verify(backend);
         }
 
-        // Pinned threads claim before any unpinned entry.
+
         for (var index = 0; index < planned.Count; index++)
         {
             var plannedAgent = planned[index];
@@ -315,7 +296,7 @@ async Task<int> Run()
             };
         }
 
-        // Unpinned entries claim the newest unclaimed session, in roster order.
+
         for (var index = 0; index < planned.Count; index++)
         {
             var plannedAgent = planned[index];
@@ -343,9 +324,7 @@ async Task<int> Run()
             };
         }
 
-        // The planner owns the start/errored-row decision; this only
-        // constructs the service once the decision is Start. No roster keeps
-        // today's exit-2 on an unavailable explicit backend.
+
         (AgentService? Agent, string? Failure) CreateAgentFor(
             AgentRosterEntry entry, string backend, string? session)
         {
@@ -442,10 +421,8 @@ async Task<int> Run()
             VerifyOnce(backend);
             if (backend != "dummy")
                 ClaudeCodeAgentService.EnsureSystemPrompt(directory);
-            // A runtime-created agent always starts a fresh session. The
-            // catalog only auto-claims existing sessions during startup;
-            // resolving here could accidentally claim another live agent's
-            // newly-created session before its id is in the startup claim set.
+
+
             var agent = catalog.Create(
                 backend,
                 directory,
@@ -531,11 +508,7 @@ async Task<int> Run()
 
         using var cts = new CancellationTokenSource();
 
-        // ── Model download ─────────────────────────────────────────────
-        // The selected whisper size was resolved above; download it now, at
-        // the very start, so the run never stalls mid-transcription waiting
-        // for model files. (The transcription service re-checks later, but
-        // that is a fast path once the files are on disk.)
+
         try
         {
             var models = provider.GetRequiredService<LocalSttModels>();
@@ -548,7 +521,7 @@ async Task<int> Run()
         }
         catch (OperationCanceledException)
         {
-            return 0; // cancelled before the run began (Ctrl+C)
+            return 0;
         }
 
         var orchestrator = new Orchestrator(
@@ -572,7 +545,6 @@ async Task<int> Run()
     }
     catch (InvalidOperationException ex)
     {
-        // e.g. the agent factory's VerifyAvailable failed.
         AnsiConsole.MarkupLine($"[red]{Markup.Escape(ex.Message)}[/]");
         return 2;
     }
@@ -580,7 +552,7 @@ async Task<int> Run()
 
 return await Run();
 
-/// <summary>One planned endpoint: validated roster data, display identity and restore state.</summary>
+
 internal sealed record PlannedAgent(
     AgentRosterEntry Entry,
     AgentDescriptor Descriptor,
@@ -588,13 +560,9 @@ internal sealed record PlannedAgent(
     string? Session = null,
     string? ThreadNote = null);
 
-/// <summary>Console logging in Sancho's raw display style.</summary>
+
 internal static class ConsoleLogging
 {
-    /// <summary>
-    /// Message-only console sink (no level, category, or timestamp prefix), so
-    /// ANSI escape codes in messages render as colour rather than literal text.
-    /// </summary>
     internal static Logger CreateLogger() =>
         new LoggerConfiguration()
             .MinimumLevel.Information()

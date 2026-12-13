@@ -32,11 +32,12 @@ internal abstract record AgentCreationChoice(string Directory)
         bool MeetingMode = false) : AgentCreationChoice(Directory)
     {
         internal BackendChoice(string backend, string directory)
-            : this(backend, directory, "default", Array.Empty<string>()) { }
+            : this(backend, directory, "default", Array.Empty<string>())
+        {
+        }
     }
 }
 
-/// <summary>State and navigation rules for the modal New Agent picker.</summary>
 internal sealed class AgentCreationDialog
 {
     private readonly string[] _backends;
@@ -90,7 +91,7 @@ internal sealed class AgentCreationDialog
         if (!Enum.IsDefined(Stage))
             throw new InvalidOperationException($"Unknown creation stage value: {(int)Stage}.");
 
-#pragma warning disable CS8524 // Undefined enum values are rejected above; CS8509 still catches new named stages.
+#pragma warning disable CS8524
         var count = Stage switch
         {
             AgentCreationStage.Backend => _backends.Length,
@@ -236,6 +237,7 @@ internal sealed class AgentCreationDialog
     internal string RawArgumentBuffer => _rawArgumentBuffer.ToString();
     internal bool MeetingModeAvailable => _meetingModeAvailable;
     internal bool MeetingMode => _meetingMode;
+
     internal static string MeetingModeUnavailableHint
         => "System audio capture is unavailable on this platform.";
 
@@ -299,7 +301,7 @@ internal sealed class AgentCreationDialog
                 }
 
                 if (character == '\\' && index + 1 < text.Length
-                    && (text[index + 1] == quote || text[index + 1] == '\\'))
+                                      && (text[index + 1] == quote || text[index + 1] == '\\'))
                     character = text[++index];
 
                 argument.Append(character);
@@ -376,8 +378,11 @@ internal sealed class AgentCreationDialog
         {
             if (!_directoryExists(CurrentDirectory))
             {
-                DirectoryRows = [new AgentCreationDirectoryRow(
-                    AgentCreationDirectoryRowKind.UseCurrent, "Use this directory", CurrentDirectory)];
+                DirectoryRows =
+                [
+                    new AgentCreationDirectoryRow(
+                        AgentCreationDirectoryRowKind.UseCurrent, "Use this directory", CurrentDirectory)
+                ];
                 Error = $"Directory '{CurrentDirectory}' does not exist.";
                 return;
             }
@@ -402,10 +407,13 @@ internal sealed class AgentCreationDialog
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
             Error = $"Could not list subdirectories: {ex.Message}";
-            DirectoryRows = [new AgentCreationDirectoryRow(
-                AgentCreationDirectoryRowKind.UseCurrent,
-                "Use this directory",
-                CurrentDirectory)];
+            DirectoryRows =
+            [
+                new AgentCreationDirectoryRow(
+                    AgentCreationDirectoryRowKind.UseCurrent,
+                    "Use this directory",
+                    CurrentDirectory)
+            ];
         }
     }
 

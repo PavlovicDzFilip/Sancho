@@ -1,6 +1,5 @@
 namespace Sancho.Console.Orchestration;
 
-/// <summary>One queued item; typed input is always the user's own stream.</summary>
 internal abstract record QueuedItem(string Text)
 {
     internal abstract bool FromMic { get; }
@@ -23,7 +22,6 @@ internal enum SpeechEnqueueResult
     Refused
 }
 
-/// <summary>Serializes one agent's queued speech and verbatim lanes against Ready.</summary>
 internal sealed class AgentInputQueue
 {
     internal const int SpeechCapacity = 100;
@@ -34,11 +32,12 @@ internal sealed class AgentInputQueue
     private bool _stopped;
     private bool _reportedFull;
 
-    internal QueuedItem[] Snapshot() { lock (_gate) return [.. _verbatim, .. _pending]; }
+    internal QueuedItem[] Snapshot()
+    {
+        lock (_gate) return [.. _verbatim, .. _pending];
+    }
 
-    // Kept during the P2 migration so unchanged P1 tests and callers retain
-    // their established enqueue contract while the production funnel moves to
-    // the explicit speech/typed APIs.
+
     internal bool Add(string sentence) => AddSpeech(sentence, fromMic: true) != SpeechEnqueueResult.Refused;
     internal bool Add(string sentence, bool fromMic) => AddSpeech(sentence, fromMic) != SpeechEnqueueResult.Refused;
 
@@ -97,7 +96,14 @@ internal sealed class AgentInputQueue
         }
     }
 
-    internal void Stop() { lock (_gate) { _stopped = true; _ready = false; } }
+    internal void Stop()
+    {
+        lock (_gate)
+        {
+            _stopped = true;
+            _ready = false;
+        }
+    }
 
     internal QueuedItem[]? TrySend(Action<string> send)
     {
@@ -127,7 +133,13 @@ internal sealed class AgentInputQueue
         }
     }
 
-    internal bool IsReady { get { lock (_gate) return _ready && !_stopped; } }
+    internal bool IsReady
+    {
+        get
+        {
+            lock (_gate) return _ready && !_stopped;
+        }
+    }
 
     internal QueuedItem[]? TrySendTyped(Action<string> send)
     {

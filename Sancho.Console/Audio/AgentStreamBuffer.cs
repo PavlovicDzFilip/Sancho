@@ -3,17 +3,18 @@ using System.Threading.Channels;
 
 namespace Sancho.Console.Audio;
 
-/// <summary>A bounded per-agent audio stream that drops its oldest chunk under load.</summary>
 internal sealed class AgentStreamBuffer(int capacity, Transcription.TranscriptionStreamMetrics? metrics = null)
 {
     private readonly Lock _gate = new();
     private readonly CancellationTokenSource _abort = new();
+
     private Channel<byte[]> ChannelBuffer { get; } = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(capacity)
     {
         FullMode = BoundedChannelFullMode.Wait,
         SingleReader = false,
         SingleWriter = false
     });
+
     private long _droppedChunks;
 
     internal long DroppedChunks => Interlocked.Read(ref _droppedChunks);
@@ -48,8 +49,6 @@ internal sealed class AgentStreamBuffer(int capacity, Transcription.Transcriptio
     {
         lock (_gate)
         {
-            // Account before publishing: the consumer can read as soon as the
-            // channel accepts the chunk, without racing a later increment.
             metrics?.ChunkQueued();
             if (ChannelBuffer.Writer.TryWrite(chunk))
                 return true;
@@ -65,7 +64,7 @@ internal sealed class AgentStreamBuffer(int capacity, Transcription.Transcriptio
                 metrics?.ChunkConsumed();
                 return false;
             }
-            // The queue count already includes this newly published chunk.
+
             return true;
         }
     }
@@ -73,8 +72,10 @@ internal sealed class AgentStreamBuffer(int capacity, Transcription.Transcriptio
     private sealed class BufferWriter(AgentStreamBuffer buffer) : ChannelWriter<byte[]>
     {
         public override bool TryWrite(byte[] item) => buffer.TryWrite(item);
+
         public override ValueTask<bool> WaitToWriteAsync(CancellationToken cancellationToken = default)
             => ValueTask.FromResult(true);
+
         public override bool TryComplete(Exception? error = null)
         {
             buffer.Complete();

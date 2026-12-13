@@ -3,12 +3,6 @@ using Spectre.Console.Rendering;
 
 namespace Sancho.Console;
 
-/// <summary>
-/// The workspace's neutral state. It carries text and optional raw SGR strings,
-/// never a <see cref="Display"/> colour or nested type, so the view never
-/// reaches back into the facade. The optional caches are display-owned: when
-/// absent the view folds cold and still measures the same folded anchor.
-/// </summary>
 internal sealed record WorkspaceState(
     IReadOnlyList<StyledLine> Chat,
     IReadOnlyList<StyledLine> Queue,
@@ -35,18 +29,12 @@ internal sealed record WorkspaceState(
     AgentCreationDialog? CreationDialog = null,
     SessionRenameDialog? RenameDialog = null);
 
-/// <summary>
-/// Composes the Spectre layout (help sidebar, chat, pinned status, queue),
-/// folds text to the current widths and renders exactly the requested rows.
-/// It is the only type that names Spectre's Layout and Panel.
-/// </summary>
 internal static class WorkspaceView
 {
     private const int MinimumWidth = 80;
     private const int MinimumHeight = 24;
 
-    // The right column reserves the status line plus the input panel's two
-    // borders and one content row; both are fixed chrome, not scrollable panes.
+
     internal const int InputPanelRows = 3;
     private const int PinnedRowCount = 1 + InputPanelRows;
 
@@ -56,31 +44,18 @@ internal static class WorkspaceView
     private const string NewerHiddenCue = "▼ more below";
     private const int CueGap = 2;
 
-    /// <summary>
-    /// Renders the workspace to exactly <paramref name="height"/> text rows.
-    /// The layout is computed from the supplied size, never queried.
-    /// </summary>
-    internal static IReadOnlyList<string> Render(
-        WorkspaceState state, int width, int height, bool ansi = true)
-        => Render(state, width, height, ansi, out _);
 
-    /// <summary>
-    /// Renders the workspace and reports whether a valid frame consumed the
-    /// fold inputs, so the display only clears its append/trim counters after a
-    /// frame that actually refreshed the caches. A too-small frame reports false
-    /// and leaves the counters intact for the next real frame.
-    /// </summary>
     internal static IReadOnlyList<string> Render(
-        WorkspaceState state, int width, int height, bool ansi, out bool cachesRefreshed)
+        WorkspaceState state, int width, int height, out bool cachesRefreshed)
     {
         cachesRefreshed = false;
         if (width < MinimumWidth || height < MinimumHeight)
             return TooSmallNotice(width, height);
 
         if (state.CreationDialog is { } dialog)
-            return RenderCreationDialog(dialog, width, height, ansi);
+            return RenderCreationDialog(dialog, width, height);
         if (state.RenameDialog is { } renameDialog)
-            return RenderRenameDialog(renameDialog, width, height, ansi);
+            return RenderRenameDialog(renameDialog, width, height);
 
         var sidebarWidth = width / 4;
         var rightWidth = width - sidebarWidth;
@@ -93,7 +68,6 @@ internal static class WorkspaceView
         IRenderable sidebar;
         if (!showRoster)
         {
-            // No roster: today's full-height Help, with its fit gate.
             var helpRows = TextFold.FoldLines(state.Help, sidebarInterior);
             if (helpRows.Count + 2 > height)
                 return TooSmallNotice(width, height);
@@ -139,12 +113,13 @@ internal static class WorkspaceView
         var queueFold = state.QueueFold?.Refresh(
                             state.Queue, state.LiveDelta, state.Hint, state.HintAnsi, contentWidth, state.QueueAppended)
                         ?? QueueFoldCache.Compose(
-                            state.Queue, state.LiveDelta, state.Hint, state.HintAnsi, contentWidth, state.QueueAppended);
+                            state.Queue, state.LiveDelta, state.Hint, state.HintAnsi, contentWidth,
+                            state.QueueAppended);
 
         var queueContentRows = QueueContentRows(height, queueFold.Rows.Count);
         var queueRegionRows = queueContentRows + 2;
-        // Chat, status, queue, input, top to bottom: the pinned rows sit
-        // outside the queue region and the chat's two borders.
+
+
         var chatContentRows = height - PinnedRowCount - queueRegionRows - 2;
         if (chatContentRows < 4)
             return TooSmallNotice(width, height);
@@ -154,8 +129,7 @@ internal static class WorkspaceView
 
         cachesRefreshed = true;
 
-        // Sync ignores trimmed; the counters may span a skipped frame, which is
-        // harmless because the caches record trims themselves.
+
         state.ChatViewport.Sync(
             chatFold.Rows.Count, chatContentRows, chatFold.AppendedRows, state.ChatTrimmed);
         state.QueueViewport.Sync(
@@ -177,11 +151,11 @@ internal static class WorkspaceView
         var left = new Layout("left").Size(sidebarWidth).Update(sidebar);
         var root = new Layout("root").SplitColumns(left, right);
 
-        return RenderToRows(root, width, height, ansi);
+        return RenderToRows(root, width, height);
     }
 
     private static string[] RenderCreationDialog(
-        AgentCreationDialog dialog, int width, int height, bool ansi)
+        AgentCreationDialog dialog, int width, int height)
     {
         if (!Enum.IsDefined(dialog.Stage))
             throw new InvalidOperationException($"Unknown creation stage value: {(int)dialog.Stage}.");
@@ -217,7 +191,8 @@ internal static class WorkspaceView
             if (dialog.AdditionalArguments.Count > 0)
                 lines.Add(new StyledLine("Saved options: " + string.Join(" | ", dialog.AdditionalArguments)));
             lines.Add(new StyledLine("Options follow permissions; quote values containing spaces."));
-            lines.Add(new StyledLine("Enter saves options; empty Enter continues; Backspace removes one character/token.", DimAnsi));
+            lines.Add(new StyledLine(
+                "Enter saves options; empty Enter continues; Backspace removes one character/token.", DimAnsi));
         }
         else
         {
@@ -238,7 +213,7 @@ internal static class WorkspaceView
                 ? TextRowHeight(directoryError, contentWidth)
                 : 0;
             directoryFixedRows = lines.Sum(line => TextRowHeight(line.Text, contentWidth))
-                + instructionRows + errorRows + 2;
+                                 + instructionRows + errorRows + 2;
             directoryHeaderLineCount = lines.Count;
             var childRowBudget = Math.Max(0, panelHeightLimit - directoryFixedRows - 1);
             var visibleChildren = VisibleDirectoryChildren(
@@ -250,6 +225,7 @@ internal static class WorkspaceView
                 root.AddNode(SelectedDirectoryLabel(row.Label, dialog.SelectedIndex == index));
                 directoryChildRowCount += DirectoryRowHeight(row.Label, contentWidth);
             }
+
             directoryTree = root;
         }
 
@@ -285,7 +261,7 @@ internal static class WorkspaceView
             panelHeight = Math.Min(height - 2, Math.Max(8,
                 directoryFixedRows + 1 + directoryChildRowCount));
         }
-#pragma warning disable CS8524 // Undefined enum values are rejected above; CS8509 still catches new named stages.
+#pragma warning disable CS8524
         var title = dialog.Stage switch
         {
             AgentCreationStage.Backend => "New Agent · Backend",
@@ -298,7 +274,7 @@ internal static class WorkspaceView
             title,
             Justify.Left);
         panel.BorderStyle = new Style(Color.Cyan);
-        var panelRows = RenderToRows(panel, panelWidth, panelHeight, ansi);
+        var panelRows = RenderToRows(panel, panelWidth, panelHeight);
         var top = Math.Max(0, (height - panelRows.Count) / 2);
         var left = Math.Max(0, (width - panelWidth) / 2);
         var frame = Enumerable.Repeat(new string(' ', width), height).ToArray();
@@ -313,6 +289,7 @@ internal static class WorkspaceView
                 var folded = TextFold.FoldLine(new StyledLine(plain), panelWidth)[0].Text;
                 row = highlighted ? "\e[7m" + folded + "\e[0m" : folded;
             }
+
             frame[top + index] = new string(' ', left) + row;
         }
 
@@ -320,7 +297,7 @@ internal static class WorkspaceView
     }
 
     private static string[] RenderRenameDialog(
-        SessionRenameDialog dialog, int width, int height, bool ansi)
+        SessionRenameDialog dialog, int width, int height)
     {
         var lines = new List<StyledLine>
         {
@@ -337,7 +314,7 @@ internal static class WorkspaceView
         var panel = PanelFor(lines);
         panel.Header = new PanelHeader("Rename Session", Justify.Left);
         panel.BorderStyle = new Style(Color.Cyan);
-        var panelRows = RenderToRows(panel, panelWidth, Math.Min(height - 4, Math.Max(8, lines.Count + 4)), ansi);
+        var panelRows = RenderToRows(panel, panelWidth, Math.Min(height - 4, Math.Max(8, lines.Count + 4)));
         var top = Math.Max(0, (height - panelRows.Count) / 2);
         var left = Math.Max(0, (width - panelWidth) / 2);
         var frame = Enumerable.Repeat(new string(' ', width), height).ToArray();
@@ -386,6 +363,7 @@ internal static class WorkspaceView
                     added = true;
                 }
             }
+
             if (start > 0)
             {
                 var previousRows = DirectoryRowHeight(rows[start].Label, contentWidth);
@@ -396,6 +374,7 @@ internal static class WorkspaceView
                     added = true;
                 }
             }
+
             if (!added)
                 break;
         }
@@ -403,11 +382,7 @@ internal static class WorkspaceView
         return Enumerable.Range(start, end - start).ToArray();
     }
 
-    /// <summary>
-    /// The queue rows the panel shows: queued utterances in arrival order, then
-    /// the live delta, else the idle/activity hint. The live panel and the
-    /// legacy <c>ComposeContent</c> seam both use this one composer.
-    /// </summary>
+
     internal static IReadOnlyList<StyledLine> ComposeQueueRows(
         IReadOnlyList<StyledLine> queued,
         string? currentDelta,
@@ -416,15 +391,15 @@ internal static class WorkspaceView
         int width)
         => QueueFoldCache.Compose(queued, currentDelta, hint, hintAnsi, width, rawAppended: 0).Rows;
 
-    /// <summary>The queue panel grows from three content rows to the cap, then scrolls.</summary>
+
     internal static int QueueContentRows(int height, int rowCount)
         => Math.Clamp(rowCount, 3, QueueMaxContentRows(height));
 
-    /// <summary>The queue cap that still leaves the chat at least four content rows.</summary>
+
     internal static int QueueMaxContentRows(int height)
         => Math.Min(8, Math.Max(3, height - PinnedRowCount - 2 - 4 - 2));
 
-    /// <summary>Folds plain text to `width` cells, preferring spaces but never losing content.</summary>
+
     internal static IReadOnlyList<string> FoldLines(IEnumerable<string> lines, int width)
         => TextFold.FoldLines(lines, width);
 
@@ -480,13 +455,7 @@ internal static class WorkspaceView
     private static string RawText(StyledLine line)
         => line.Ansi is null ? line.Text : $"{line.Ansi}{line.Text}\e[0m";
 
-    /// <summary>
-    /// Builds the input panel's single content row: a dim placeholder when empty,
-    /// a dim unavailable notice when commits cannot be delivered, and otherwise
-    /// the draft tail with a trailing insertion marker so the marker is always
-    /// visible. The tail is sized to the panel interior so it never collides
-    /// with the border.
-    /// </summary>
+
     private static StyledLine InputRowFor(WorkspaceState state, int interiorWidth)
     {
         if (!state.InputAvailable)
@@ -500,11 +469,7 @@ internal static class WorkspaceView
         return new StyledLine(prefix + TextFold.TailAtCellWidth(state.Draft, budget) + marker);
     }
 
-    /// <summary>
-    /// Builds the single pinned status row: the status text on the left and, when
-    /// the chat window hides rows, a dim cue flush right. The row stays one row and
-    /// exactly <paramref name="width"/> cells, so the layout arithmetic is unchanged.
-    /// </summary>
+
     private static Paragraph StatusRowFor(WorkspaceState state, int width)
         => RunsParagraph(
             ComposeStatusRow(
@@ -513,13 +478,7 @@ internal static class WorkspaceView
                 state.ChatViewport.HasNewerHidden,
                 width));
 
-    /// <summary>
-    /// Composes the status text plus the scroll cue into one row of at most
-    /// <paramref name="width"/> cells. With no hidden rows the status runs are
-    /// returned untouched, so the row is identical to the pre-cue output. When a
-    /// cue is present the status truncates on its right, the row pads to the full
-    /// width with a gap before the cue, and the cue is never cut.
-    /// </summary>
+
     internal static IReadOnlyList<StyledText.Run> ComposeStatusRow(
         StyledLine status, bool olderHidden, bool newerHidden, int width)
     {
@@ -552,10 +511,7 @@ internal static class WorkspaceView
         return newerHidden ? NewerHiddenCue : "";
     }
 
-    /// <summary>
-    /// Keeps whole runs while they fit and cuts the last one at the cell budget.
-    /// Runs are ANSI-free, so an escape sequence is never split.
-    /// </summary>
+
     private static List<StyledText.Run> TruncateRuns(
         IReadOnlyList<StyledText.Run> runs, int maxCells)
     {
@@ -585,13 +541,13 @@ internal static class WorkspaceView
         return kept;
     }
 
-    private static List<string> RenderToRows(IRenderable renderable, int width, int height, bool ansi)
+    private static List<string> RenderToRows(IRenderable renderable, int width, int height)
     {
         using var writer = new StringWriter();
         var console = AnsiConsole.Create(new AnsiConsoleSettings
         {
-            Ansi = ansi ? AnsiSupport.Yes : AnsiSupport.No,
-            ColorSystem = ansi ? ColorSystemSupport.EightBit : ColorSystemSupport.NoColors,
+            Ansi = AnsiSupport.Yes,
+            ColorSystem = ColorSystemSupport.EightBit,
             Interactive = InteractionSupport.No,
             Out = new AnsiConsoleOutput(writer)
         });

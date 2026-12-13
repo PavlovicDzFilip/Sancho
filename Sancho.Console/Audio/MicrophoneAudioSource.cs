@@ -4,11 +4,6 @@ using NAudio.Wave;
 
 namespace Sancho.Console.Audio;
 
-/// <summary>
-/// Captures audio from a microphone device using NAudio (Windows only) and
-/// writes it as 16-bit PCM chunks at 24000 Hz into a channel. The writer is
-/// completed when capture ends, signalling downstream consumers to finalize.
-/// </summary>
 public sealed class MicrophoneAudioSource : IAudioSource, IDisposable
 {
     private readonly int _deviceNumber;
@@ -27,26 +22,25 @@ public sealed class MicrophoneAudioSource : IAudioSource, IDisposable
         _status = status;
     }
 
-    /// <inheritdoc />
+
     public Task CaptureAsync(ChannelWriter<byte[]> writer, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(writer);
 
-        var format = new WaveFormat(SampleRate, 16, 1); // 16-bit PCM, mono
+        var format = new WaveFormat(SampleRate, 16, 1);
         var tcs = new TaskCompletionSource();
 
         _waveIn = new WaveInEvent
         {
             DeviceNumber = _deviceNumber,
             WaveFormat = format,
-            BufferMilliseconds = 100 // balance between latency and event frequency
+            BufferMilliseconds = 100
         };
 
         _logger.LogDebug("Starting capture: {SampleRate} Hz, {Bits}-bit, {Channels} ch, buffer {BufferMs} ms",
             format.SampleRate, format.BitsPerSample, format.Channels, _waveIn.BufferMilliseconds);
 
-        // NAudio fires DataAvailable on a background thread. The buffer
-        // is reused between callbacks, so we copy before writing.
+
         _waveIn.DataAvailable += (_, e) =>
         {
             if (e.BytesRecorded <= 0)
@@ -55,8 +49,7 @@ public sealed class MicrophoneAudioSource : IAudioSource, IDisposable
             var chunk = new byte[e.BytesRecorded];
             Array.Copy(e.Buffer, chunk, e.BytesRecorded);
 
-            // TryWrite returns false if the channel is full (bounded) or
-            // completed — skip the chunk to avoid blocking the capture thread.
+
             if (!writer.TryWrite(chunk))
                 _logger.LogWarning("Dropped {Bytes} bytes — channel is full or completed", e.BytesRecorded);
         };
@@ -68,19 +61,23 @@ public sealed class MicrophoneAudioSource : IAudioSource, IDisposable
             else
                 _logger.LogDebug("Recording stopped");
 
-            // Complete the channel so downstream consumers (e.g. the recorder)
-            // finalize; the task itself reports errors only via the log.
+
             _status.SetMicrophone(null);
             writer.TryComplete();
             tcs.TrySetResult();
         };
 
-        // Stop recording when cancellation is requested
+
         cancellationToken.Register(() =>
         {
             _logger.LogDebug("Cancellation requested — stopping recording");
-            try { _waveIn?.StopRecording(); }
-            catch { /* may already be stopped */ }
+            try
+            {
+                _waveIn?.StopRecording();
+            }
+            catch
+            {
+            }
         });
 
         _waveIn.StartRecording();
@@ -88,9 +85,7 @@ public sealed class MicrophoneAudioSource : IAudioSource, IDisposable
         return tcs.Task;
     }
 
-    /// <summary>
-    /// Disposes the underlying NAudio device handle.
-    /// </summary>
+
     public void Dispose()
     {
         _waveIn?.Dispose();

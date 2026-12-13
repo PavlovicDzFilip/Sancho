@@ -2,14 +2,12 @@ using Sancho.Console.Input;
 
 namespace Sancho.Console;
 
-/// <summary>Identity and static labels for one agent's pane.</summary>
 internal sealed record AgentDescriptor(
     string Id,
     int Number,
     string DisplayName,
     string? ParentId = null);
 
-/// <summary>Whether the agent subscribes to the Others stream, and if so its gate.</summary>
 internal enum OthersSubscription
 {
     NotSubscribed,
@@ -17,17 +15,10 @@ internal enum OthersSubscription
     Muted
 }
 
-/// <summary>The dynamic half of an agent's roster row; Display composes the static half.</summary>
 internal readonly record struct AgentRowState(
     bool MicMuted,
     OthersSubscription Others);
 
-/// <summary>
-/// One agent's view state: its chat history, queue/hint/status snapshot, draft
-/// and availability, scroll viewports, fold caches, append counters and dynamic
-/// row state. <see cref="Display"/> owns the panes and delegates its selected
-/// seams here, so no view state is shared between agents.
-/// </summary>
 internal sealed class AgentPane
 {
     internal readonly List<StyledLine> ChatLines = [];
@@ -40,6 +31,7 @@ internal sealed class AgentPane
     internal readonly DraftText Draft = new();
     internal bool Available = true;
     internal IReadOnlyList<StyledLine>? LastRenderedChat;
+
     internal AgentRowState RowState =
         new(MicMuted: false, Others: OthersSubscription.NotSubscribed);
 

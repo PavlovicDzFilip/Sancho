@@ -4,10 +4,8 @@ using Sancho.Console.Agents;
 
 namespace Sancho.Console.Config;
 
-/// <summary>Raised when <c>agents.json</c> is malformed or an entry is invalid; the run exits 2.</summary>
 public sealed class RosterException(string message) : Exception(message);
 
-/// <summary>One validated roster entry with its display name and resolved directory.</summary>
 public sealed record AgentRosterEntry(
     string Name,
     string Directory,
@@ -19,19 +17,12 @@ public sealed record AgentRosterEntry(
     public IReadOnlyList<string> AdditionalArguments { get; init; } = Array.Empty<string>();
 }
 
-/// <summary>The ordered entries plus the startup warnings the roster itself produced.</summary>
 public sealed record AgentRosterLoadResult(
     IReadOnlyList<AgentRosterEntry> Entries,
     IReadOnlyList<string> Warnings);
 
-/// <summary>
-/// Loads and validates <c>~/.sancho/agents.json</c> (honouring
-/// <c>SANCHO_CONFIG_DIR</c>). An absent file or an empty <c>agents</c> array
-/// means "no roster"; every other validation failure names the entry or file.
-/// </summary>
 public static class AgentRoster
 {
-    /// <summary>Atomically persists the current ordered roster.</summary>
     internal static void Save(IReadOnlyList<AgentRosterEntry> entries, string? path = null)
     {
         path ??= SanchoPaths.AgentsFile;
@@ -65,11 +56,7 @@ public static class AgentRoster
         }
     }
 
-    /// <summary>
-    /// Loads the roster from <paramref name="path"/> (the user file by default)
-    /// resolved against <paramref name="launchDirectory"/>; <c>null</c> when no
-    /// roster is configured.
-    /// </summary>
+
     public static AgentRosterLoadResult? Load(string launchDirectory, string? path = null)
     {
         path ??= SanchoPaths.AgentsFile;
@@ -172,11 +159,7 @@ public static class AgentRoster
         string? PermissionMode,
         IReadOnlyList<string> AdditionalArguments);
 
-    /// <summary>
-    /// Rejects two entries resuming the same backend session. The backend is
-    /// resolved (`entry.Backend ?? globalBackend`) because session ids are
-    /// backend-scoped; a null backend cannot form a pair.
-    /// </summary>
+
     internal static void ValidateThreads(
         IReadOnlyList<AgentRosterEntry> entries, string? globalBackend)
     {
@@ -188,7 +171,7 @@ public static class AgentRoster
                 continue;
             var backend = entry.Backend ?? globalBackend;
             if (backend is null)
-                continue; // Program resolves or rejects a missing backend separately.
+                continue;
             if (!seen.Add((backend, entry.Thread)))
                 throw new RosterException(
                     $"Duplicate agent thread '{entry.Thread}' for backend '{backend}' "
@@ -221,12 +204,7 @@ public static class AgentRoster
         return normalized;
     }
 
-    /// <summary>
-    /// Explicit names are registered first, so they always win; a defaulted
-    /// directory leaf that collides with a taken name gets the next
-    /// <c>#N</c> suffix in roster order. Two explicit names that collide are
-    /// an error.
-    /// </summary>
+
     private static string[] AssignNames(IReadOnlyList<ParsedEntry> rows)
     {
         var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -258,7 +236,7 @@ public static class AgentRoster
         return names;
     }
 
-    /// <summary>A directory's display name: its leaf, or the whole path for a filesystem root.</summary>
+
     internal static string DisplayNameFor(string directory)
     {
         var leaf = Path.GetFileName(directory);

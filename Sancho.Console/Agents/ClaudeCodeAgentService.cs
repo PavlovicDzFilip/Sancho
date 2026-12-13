@@ -8,13 +8,6 @@ using Microsoft.Extensions.Logging;
 
 namespace Sancho.Console.Agents;
 
-/// <summary>
-/// Agent backend for Claude-Code-protocol CLIs (the Claude CLI, and Cursor's
-/// CLI which reimplements the same stream-json interface). Call
-/// <see cref="RunAsync"/> to get a stream of <see cref="AgentEvent"/>s, then
-/// call <see cref="Send"/> when an <see cref="AgentEvent.Ready"/> event
-/// arrives.
-/// </summary>
 public sealed class ClaudeCodeAgentService : AgentService
 {
     private readonly string _executable;
@@ -47,17 +40,13 @@ public sealed class ClaudeCodeAgentService : AgentService
         _targetDirectory = _launchOptions.WorkingDirectory;
         _logger = logger;
 
-        _systemPrompt = _launchOptions.Instructions ?? File.ReadAllText(EnsureSystemPrompt(_targetDirectory).Path).Trim();
+        _systemPrompt = _launchOptions.Instructions ??
+                        File.ReadAllText(EnsureSystemPrompt(_targetDirectory).Path).Trim();
         _resumeSessionId = resumeSessionId;
         _sessionId = resumeSessionId ?? Guid.NewGuid().ToString("D");
     }
 
-    // ── Public API ─────────────────────────────────────────────────
 
-    /// <summary>
-    /// Send a sentence to the agent. Throws if the agent is not in a
-    /// <see cref="AgentEvent.Ready"/> state.
-    /// </summary>
     public override void Send(string sentence)
     {
         if (Interlocked.CompareExchange(ref _ready, 0, 1) != 1)
@@ -66,10 +55,10 @@ public sealed class ClaudeCodeAgentService : AgentService
             throw new InvalidOperationException("Agent event stream has stopped.");
     }
 
-    /// <inheritdoc />
+
     public override bool ContinueSession => _resumeSessionId is not null;
 
-    /// <inheritdoc />
+
     public override bool Interrupt()
     {
         var completion = _turnComplete;
@@ -77,13 +66,13 @@ public sealed class ClaudeCodeAgentService : AgentService
             return false;
 
         Interlocked.Exchange(ref _interruptRequested, 1);
-        // The pipe write must not run on the key thread: a wedged pipe would
-        // otherwise stop the second Ctrl+C from ever being read.
+
+
         _ = Task.Run(WriteInterruptAsync);
         return true;
     }
 
-    /// <summary>Sends the stream-json interrupt control request on the live stdin.</summary>
+
     private async Task WriteInterruptAsync()
     {
         try
@@ -113,13 +102,12 @@ public sealed class ClaudeCodeAgentService : AgentService
         }
         catch (Exception ex)
         {
-            // Reset so the next natural result is not misclassified as interrupted.
             Interlocked.Exchange(ref _interruptRequested, 0);
             _logger.LogWarning(ex, "Could not send an interrupt to {Executable}", _executable);
         }
     }
 
-    /// <summary>Lists stored sessions for a target directory, newest first.</summary>
+
     public static IReadOnlyList<SessionSummary> ListSessions(
         string sessionRoot, string targetDirectory)
     {
@@ -141,14 +129,11 @@ public sealed class ClaudeCodeAgentService : AgentService
             .ToList();
     }
 
-    /// <inheritdoc />
+
     public override IReadOnlyList<SessionSummary> ListSessions(string targetDirectory) =>
         ListSessions(_sessionRoot, targetDirectory);
 
-    /// <summary>
-    /// Reads all user/assistant text messages from the resumed (or most
-    /// recent) session, in chronological order.
-    /// </summary>
+
     public override IReadOnlyList<(bool IsUser, string Text)> GetSessionMessages()
     {
         var file = ResolveSessionFile();
@@ -170,7 +155,7 @@ public sealed class ClaudeCodeAgentService : AgentService
     private static string GetSessionsDirectory(string sessionRoot, string targetDirectory) =>
         Path.Combine(sessionRoot, "projects", SessionJson.EncodeProjectDirectory(targetDirectory));
 
-    /// <summary>Reads the saved display name for a session, if any.</summary>
+
     private static string? GetSessionTitle(string sessionRoot, string targetDirectory, string id)
     {
         try
@@ -188,7 +173,7 @@ public sealed class ClaudeCodeAgentService : AgentService
         }
     }
 
-    /// <summary>The claude-family session store: <c>CLAUDE_CONFIG_DIR</c> or <c>~/.claude</c>.</summary>
+
     public static string DefaultSessionRoot()
     {
         var configured = Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR");
@@ -197,7 +182,7 @@ public sealed class ClaudeCodeAgentService : AgentService
             : configured;
     }
 
-    /// <summary>Default prompt written to <c>.sancho.md</c> when it is missing.</summary>
+
     public const string DefaultSystemPrompt =
         """
         # Sancho Assistant
@@ -212,11 +197,7 @@ public sealed class ClaudeCodeAgentService : AgentService
 
         """;
 
-    /// <summary>
-    /// Returns the <c>.sancho.md</c> path for the given directory, creating the
-    /// file with <see cref="DefaultSystemPrompt"/> when it is missing. The
-    /// <c>Created</c> flag lets callers tell the user the file is new.
-    /// </summary>
+
     public static (string Path, bool Created) EnsureSystemPrompt(string targetDirectory)
     {
         var promptPath = Path.Combine(targetDirectory, ".sancho.md");
@@ -228,10 +209,10 @@ public sealed class ClaudeCodeAgentService : AgentService
         return (promptPath, true);
     }
 
-    /// <inheritdoc />
+
     public override void VerifyAvailable() => VerifyAvailable(_executable);
 
-    /// <summary>Checks a Claude-Code-protocol CLI is installed and authenticated.</summary>
+
     public static void VerifyAvailable(string executable)
     {
         var versionExit = RunCommand(executable, "--version");
@@ -264,6 +245,7 @@ public sealed class ClaudeCodeAgentService : AgentService
                 proc.WaitForExit(3_000);
                 throw new TimeoutException($"`{executable} {args}` timed out.");
             }
+
             Task.WhenAll(stdout, stderr).Wait(TimeSpan.FromSeconds(3));
             return proc.ExitCode;
         }
@@ -277,10 +259,7 @@ public sealed class ClaudeCodeAgentService : AgentService
         }
     }
 
-    /// <summary>
-    /// Start the agent process and return a stream of events.
-    /// Enumeration is lazy — the process starts on first MoveNext.
-    /// </summary>
+
     public override async IAsyncEnumerable<AgentEvent> RunAsync(
         [EnumeratorCancellation] CancellationToken ct = default)
     {
@@ -326,8 +305,8 @@ public sealed class ClaudeCodeAgentService : AgentService
                 var exit = _process.WaitForExitAsync(token);
                 var completed = await Task.WhenAny(exit, stdout, input);
                 await completed;
-                // Stop accepting input immediately, but preserve the buffered output of a
-                // process that just exited. Descendants retaining pipe handles get a bound.
+
+
                 await lifetime.CancelAsync();
                 await owned.StopAsync();
                 readers.CancelAfter(TimeSpan.FromSeconds(3));
@@ -338,8 +317,14 @@ public sealed class ClaudeCodeAgentService : AgentService
                     if (_turnComplete?.TrySetCanceled(CancellationToken.None) == true)
                         writer.TryWrite(AgentEvent.TurnComplete.Instance);
                 }
-                try { await exit; }
-                catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+
+                try
+                {
+                    await exit;
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                {
+                }
             }
             finally
             {
@@ -352,7 +337,9 @@ public sealed class ClaudeCodeAgentService : AgentService
                 _process = null;
             }
         }
-        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
         catch (Exception ex)
         {
             writer.TryWrite(new AgentEvent.Error($"{_executable} failed: {ex.Message}"));
@@ -377,7 +364,6 @@ public sealed class ClaudeCodeAgentService : AgentService
             var mode => throw new InvalidOperationException($"Unsupported Claude permission mode '{mode}'.")
         };
 
-    // ── Input processor ────────────────────────────────────────────
 
     private async Task ProcessInputAsync(ChannelWriter<AgentEvent> writer, CancellationToken ct)
     {
@@ -390,8 +376,7 @@ public sealed class ClaudeCodeAgentService : AgentService
             {
                 Interlocked.Exchange(ref _ready, 0);
 
-                // Clear any stale request before publishing this turn's
-                // completion, so a previous turn's interrupt cannot leak forward.
+
                 Interlocked.Exchange(ref _interruptRequested, 0);
 
                 var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -415,8 +400,7 @@ public sealed class ClaudeCodeAgentService : AgentService
                     _stdinGate.Release();
                 }
 
-                // No turn timeout — wait until Claude finishes. The watchdog
-                // completes this on process exit; cancellation aborts the wait.
+
                 await tcs.Task.WaitAsync(ct);
 
                 _turnComplete = null;
@@ -437,7 +421,6 @@ public sealed class ClaudeCodeAgentService : AgentService
         }
     }
 
-    // ── Stdout reader ──────────────────────────────────────────────
 
     private async Task ReadStdoutAsync(
         Process process, ChannelWriter<AgentEvent> writer, CancellationToken ct)
@@ -475,7 +458,6 @@ public sealed class ClaudeCodeAgentService : AgentService
         }
     }
 
-    // ── Stderr reader ──────────────────────────────────────────────
 
     private static async Task ReadStderrAsync(
         Process process, ChannelWriter<AgentEvent> writer, CancellationToken ct)
@@ -498,7 +480,6 @@ public sealed class ClaudeCodeAgentService : AgentService
         }
     }
 
-    // ── Stream-json message dispatcher ─────────────────────────────
 
     private void HandleStreamMessage(JsonElement root, ChannelWriter<AgentEvent> writer)
     {
@@ -520,29 +501,35 @@ public sealed class ClaudeCodeAgentService : AgentService
 
             case "result":
                 if (root.TryGetProperty("uuid", out var uuid) && uuid.ValueKind == JsonValueKind.String
-                    && !_completedResultIds.Add(uuid.GetString()!)) break;
+                                                              && !_completedResultIds.Add(uuid.GetString()!)) break;
                 var completion = _turnComplete;
                 if (completion is null || completion.Task.IsCompleted) break;
                 if (Interlocked.Exchange(ref _interruptRequested, 0) == 1)
                 {
-                    // The CLI ended the turn because of our control request; that
-                    // result is not a failure of this turn.
                     writer.TryWrite(AgentEvent.TurnInterrupted.Instance);
                     completion.TrySetResult();
                     break;
                 }
-                var subtype = root.TryGetProperty("subtype", out var st) && st.ValueKind == JsonValueKind.String ? st.GetString() : null;
+
+                var subtype = root.TryGetProperty("subtype", out var st) && st.ValueKind == JsonValueKind.String
+                    ? st.GetString()
+                    : null;
                 var failed = root.TryGetProperty("is_error", out var error) && error.ValueKind == JsonValueKind.True
-                    || subtype?.StartsWith("error", StringComparison.Ordinal) == true;
+                             || subtype?.StartsWith("error", StringComparison.Ordinal) == true;
                 if (failed)
                 {
-                    var details = root.TryGetProperty("errors", out var errors) && errors.ValueKind == JsonValueKind.Array
-                        ? string.Join("; ", errors.EnumerateArray().Select(e => e.ValueKind == JsonValueKind.String ? e.GetString() : e.GetRawText()))
+                    var details = root.TryGetProperty("errors", out var errors) &&
+                                  errors.ValueKind == JsonValueKind.Array
+                        ? string.Join("; ",
+                            errors.EnumerateArray().Select(e =>
+                                e.ValueKind == JsonValueKind.String ? e.GetString() : e.GetRawText()))
                         : null;
-                    if (string.IsNullOrWhiteSpace(details) && root.TryGetProperty("result", out var result) && result.ValueKind == JsonValueKind.String)
+                    if (string.IsNullOrWhiteSpace(details) && root.TryGetProperty("result", out var result) &&
+                        result.ValueKind == JsonValueKind.String)
                         details = result.GetString();
                     writer.TryWrite(new AgentEvent.Error(details ?? subtype ?? "Claude turn failed"));
                 }
+
                 writer.TryWrite(AgentEvent.TurnComplete.Instance);
                 completion.TrySetResult();
                 break;

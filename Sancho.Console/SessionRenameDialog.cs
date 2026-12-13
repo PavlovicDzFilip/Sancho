@@ -1,6 +1,5 @@
 namespace Sancho.Console;
 
-/// <summary>Editable name and validation state for renaming one current session.</summary>
 internal sealed class SessionRenameDialog(string currentName)
 {
     internal string CurrentName { get; } = currentName;

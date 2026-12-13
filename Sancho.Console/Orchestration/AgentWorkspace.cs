@@ -8,12 +8,6 @@ using Sancho.Console.Transcription;
 
 namespace Sancho.Console.Orchestration;
 
-/// <summary>
-/// One agent's runtime: identity, directory, backend, mic/Others gates,
-/// the pending queue, and the local/turn leaves below. It owns no shared
-/// process state; Program (via the orchestrator) owns the run lifetime, and
-/// disposing the workspace closes only its own leaves.
-/// </summary>
 internal sealed class AgentWorkspace : IDisposable
 {
     private enum AgentStatus
@@ -71,13 +65,13 @@ internal sealed class AgentWorkspace : IDisposable
             commandRunner, display, Id, ResolveDirectory, loggerFactory.CreateLogger<LocalLane>());
     }
 
-    /// <summary>The stable routing key: the unique entry name.</summary>
+
     internal string Id { get; }
     internal AgentDescriptor Descriptor { get; private set; }
 
     internal void InitializeDisplay() => UpdateRow(AgentStatus.Ready);
 
-    /// <summary>The display name for this agent's pane.</summary>
+
     internal string Name { get; private set; }
 
     internal void Rename(string name)
@@ -87,13 +81,13 @@ internal sealed class AgentWorkspace : IDisposable
         _display.RenameAgent(Id, name);
     }
 
-    /// <summary>The pinned or claimed backend session id; resume-only, never a routing key.</summary>
+
     internal string? Thread { get; }
 
-    /// <summary>This agent's working directory (session store key and command lane root).</summary>
+
     internal string Directory { get; }
 
-    /// <summary>The stable identifier used to route this workspace's transcription stream.</summary>
+
     internal string StreamId => Id;
 
     internal AgentService? Agent { get; }
@@ -104,10 +98,10 @@ internal sealed class AgentWorkspace : IDisposable
     internal TurnState TurnState { get; } = new();
     internal LocalLane LocalLane { get; }
 
-    /// <summary>True once the backend failed or was unavailable at startup.</summary>
+
     internal bool IsFailed { get; private set; }
 
-    /// <summary>True when this agent has an Others stream (meeting mode until P2 subscriptions).</summary>
+
     internal bool SubscribesToOthers { get; private set; }
 
     internal void SetOthersSubscription(bool subscribed)
@@ -117,13 +111,12 @@ internal sealed class AgentWorkspace : IDisposable
         UpdateTranscript();
     }
 
-    /// <summary>Raised on the consumer thread when a turn reaches its terminal event or Ready.</summary>
+
     internal event Action? TurnEnded;
-    /// <summary>Raised after a backend confirms a completed turn.</summary>
+
     internal event Action? TurnCompleted;
     internal event Action? FailedEvent;
 
-    // ── Presentation push ─────────────────────────────────────────
 
     internal void AppendLine(string text, Display.HistoryColor? color = null)
         => _display.AppendLine(Id, text, color);
@@ -141,33 +134,21 @@ internal sealed class AgentWorkspace : IDisposable
 
     internal void SetHint(string? text, Display.HistoryColor color)
     {
-        // The pane's hint is written by UpdateTranscript's single SetTranscript
-        // push, so hint and queue/delta change atomically under the render lock.
         _hintText = text;
         _hintColor = color;
     }
 
-    // ── Startup ───────────────────────────────────────────────────
 
-    /// <summary>
-    /// The lane's command root. A directory that vanished since startup makes
-    /// the lane give up (and refuse later <c>!</c> commits) instead of silently
-    /// running in the wrong place.
-    /// </summary>
     private string ResolveDirectory()
     {
         if (!System.IO.Directory.Exists(Directory))
-            throw new Exception($"Directory '{Directory}' not found"); // TODO: Handle
+            throw new Exception($"Directory '{Directory}' not found");
         return Directory;
     }
 
-    /// <summary>
-    /// Prints the resumed session's prior messages into chat in order before
-    /// live content. Internal so the display contract can prove the ordering.
-    /// </summary>
+
     internal void PrintContinuedSession()
     {
-        // Show the full previous session, in order, untruncated.
         var messages = Agent!.GetSessionMessages();
         if (messages.Count == 0)
         {
@@ -185,11 +166,7 @@ internal sealed class AgentWorkspace : IDisposable
         }
     }
 
-    /// <summary>
-    /// Marks this agent unavailable: stop its queue and lane, refuse input
-    /// and show an error row. Other agents keep running;
-    /// the process does not restart it.
-    /// </summary>
+
     internal void Fail(string message)
     {
         if (IsFailed)
@@ -204,7 +181,6 @@ internal sealed class AgentWorkspace : IDisposable
         TurnEnded?.Invoke();
     }
 
-    // ── Mutes ─────────────────────────────────────────────────────
 
     internal void ToggleMicMute()
     {
@@ -214,8 +190,6 @@ internal sealed class AgentWorkspace : IDisposable
 
     internal void ToggleOthersMute()
     {
-        // F3 is bound mode-blind; without an Others stream the intent has no
-        // effect at all.
         if (!SubscribesToOthers)
             return;
 
@@ -223,10 +197,7 @@ internal sealed class AgentWorkspace : IDisposable
         RenderMuteChange(OthersMute, "🔇 Others muted", "🔊 Others active");
     }
 
-    /// <summary>
-    /// Reports one stream's mute change with a single dim line and repaints the
-    /// hint and status from the composed state.
-    /// </summary>
+
     private void RenderMuteChange(StreamMute mute, string mutedLine, string activeLine)
     {
         AppendLine(mute.IsMuted ? mutedLine : activeLine, Display.HistoryColor.Dim);
@@ -236,16 +207,7 @@ internal sealed class AgentWorkspace : IDisposable
         RenderStatus();
     }
 
-    // ── Typed input ───────────────────────────────────────────────
 
-    /// <summary>
-    /// Classifies the input row's trimmed draft and routes it: ordinary text
-    /// through the utterance funnel, <c>!</c> to the local lane, <c>/</c> to the
-    /// unbatched agent lane, or a prefix error. The draft is cleared only when
-    /// delivery was accepted. An unavailable row or a refused send keeps the
-    /// draft, so a stop/commit race cannot silently lose text. A failed delivery
-    /// is logged, keeps the draft and never faults the key loop.
-    /// </summary>
     internal void CommitTypedDraft()
     {
         if (!_display.InputRow.Available)
@@ -265,9 +227,6 @@ internal sealed class AgentWorkspace : IDisposable
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            // The commit was not confirmed, so the text stays. Retrying is safe;
-            // see ADR-0011 for the duplicate window when the throwing send
-            // already left the line queued.
             _logger.LogError(ex, "Typed commit failed");
             return;
         }
@@ -275,8 +234,8 @@ internal sealed class AgentWorkspace : IDisposable
         if (accepted)
         {
             _display.InputRow.Clear();
-            // A busy assistant has no Ready event, so the queue panel would
-            // otherwise hide a typed commit that TryFlushBuffer did not send.
+
+
             UpdateTranscript();
         }
         else
@@ -285,16 +244,12 @@ internal sealed class AgentWorkspace : IDisposable
         }
     }
 
-    /// <summary>
-    /// One switch over the closed <see cref="TypedCommand"/> union. Each case
-    /// owns its delivery; a new case must be handled here and fails loudly
-    /// rather than being dropped.
-    /// </summary>
+
     private bool RouteTypedDraft(TypedCommand command) => command switch
     {
         TypedCommand.Ordinary ordinary => SubmitUtterance(ordinary.Text, fromMic: true, isTyped: true),
-        // TryWrite is O(1): the key loop never waits for a process. A stopped or
-        // completed lane refuses the command so the draft is kept.
+
+
         TypedCommand.LocalExecution local => LocalLane.TryPost(local.Command),
         TypedCommand.AgentMessage agent => SubmitAgentCommand(agent.Message),
         TypedCommand.EmptyLocal => RenderPrefixError("⚠ Nothing to run after !"),
@@ -303,36 +258,24 @@ internal sealed class AgentWorkspace : IDisposable
         _ => throw new UnreachableException($"Unhandled typed command: {command.GetType().Name}")
     };
 
-    /// <summary>
-    /// Delivers one typed <c>/</c> message to the unbatched agent lane. It is
-    /// never labelled, joined with speech or routed through the utterance
-    /// funnel.
-    /// </summary>
+
     private bool SubmitAgentCommand(string message)
     {
         if (!InputQueue.AddVerbatim(message))
             return false;
 
-        PresentQueuedLine();
+        TryFlushBuffer();
         return true;
     }
 
-    /// <summary>Renders one dim prefix error and treats the draft as accepted.</summary>
+
     private bool RenderPrefixError(string message)
     {
         AppendLine(message, Display.HistoryColor.Dim);
         return true;
     }
 
-    // ── Speech funnel and flush ───────────────────────────────────
 
-    /// <summary>
-    /// The single delivery funnel shared by a completed spoken utterance and an
-    /// ordinary typed commit. It owns meeting labelling, queue insertion and
-    /// the flush, and decides acceptance before
-    /// any output. Assumes a non-empty trimmed line. Returns false when delivery
-    /// was refused, so the caller can keep the user's text.
-    /// </summary>
     internal bool SubmitUtterance(string text, bool fromMic, bool isTyped = false)
     {
         if (IsFailed) return false;
@@ -350,7 +293,7 @@ internal sealed class AgentWorkspace : IDisposable
                 AddHeldSpeech(text, fromMic);
         }
 
-        PresentQueuedLine();
+        TryFlushBuffer();
         return true;
     }
 
@@ -363,11 +306,11 @@ internal sealed class AgentWorkspace : IDisposable
             _speechHold.Completed(fromMic, SpeechClock());
             AddHeldSpeech(text, fromMic);
         }
-        PresentQueuedLine();
+
+        TryFlushBuffer();
     }
 
-    // Caller holds _speechGate. The hold owns the same 100-line policy as the
-    // former speech queue, so typed commits never consume speech capacity.
+
     private void AddHeldSpeech(string text, bool fromMic)
     {
         if (_speechHold.Count >= AgentInputQueue.SpeechCapacity)
@@ -379,15 +322,8 @@ internal sealed class AgentWorkspace : IDisposable
                 _speechLimitReported = true;
             }
         }
-        _speechHold.Add(text, fromMic, SpeechClock());
-    }
 
-    /// <summary>
-    /// The shared presentation tail flushes captured speech to the agent.
-    /// </summary>
-    private void PresentQueuedLine()
-    {
-        TryFlushBuffer();
+        _speechHold.Add(text, fromMic, SpeechClock());
     }
 
     internal void SetStreamMetrics(bool fromMic, TranscriptionStreamMetrics metrics)
@@ -416,6 +352,7 @@ internal sealed class AgentWorkspace : IDisposable
                 UpdateTranscript();
                 return;
             }
+
             QueuedItem.Speech[]? batch = null;
             lock (_speechGate)
             {
@@ -423,13 +360,15 @@ internal sealed class AgentWorkspace : IDisposable
                 {
                     var speech = _speechHold.For(fromMic);
                     if (speech.Length == 0 || !_speechHold.IsDue(fromMic, SpeechClock())) continue;
-                    if (_speechMetrics.TryGetValue(fromMic, out var metrics) && (metrics.QueuedChunks > 0 || metrics.ActiveDecodes > 0)) continue;
+                    if (_speechMetrics.TryGetValue(fromMic, out var metrics) &&
+                        (metrics.QueuedChunks > 0 || metrics.ActiveDecodes > 0)) continue;
                     if (!InputQueue.TrySendSpeech(speech, Agent.Send)) continue;
                     _speechHold.Remove(fromMic);
                     batch = speech;
                     break;
                 }
             }
+
             if (batch is null) return;
             foreach (var line in batch)
                 AppendLine($"💬 {line.Text}", Orchestrator.SpeakerColor(line.FromMic, SubscribesToOthers));
@@ -443,7 +382,6 @@ internal sealed class AgentWorkspace : IDisposable
         }
     }
 
-    // ── Agent event consumer ───────────────────────────────────────
 
     internal async Task ConsumeAgentEventsAsync(
         IAsyncEnumerable<AgentEvent> events, CancellationTokenSource lifetime)
@@ -453,8 +391,6 @@ internal sealed class AgentWorkspace : IDisposable
         {
             await foreach (var evt in events.WithCancellation(ct))
             {
-                // Every event except a tool event is a run boundary: close first,
-                // so the run's line precedes the boundary event's own output.
                 if (evt is not (AgentEvent.ToolUse or AgentEvent.ToolResult))
                     CloseToolRun();
 
@@ -500,9 +436,8 @@ internal sealed class AgentWorkspace : IDisposable
 
                     case AgentEvent.Status(var msg, _) when msg.StartsWith(
                         "[claude-code:unrecognized_model]", StringComparison.Ordinal):
-                        // Claude Code's model-registry warning when a third-party backend
-                        // model id (e.g., DeepSeek) is configured — benign, keep it out of
-                        // the transcript but still available at Debug verbosity.
+
+
                         _logger.LogDebug("Ignored agent stderr diagnostic: {Msg}", msg);
                         break;
 
@@ -512,17 +447,15 @@ internal sealed class AgentWorkspace : IDisposable
                         break;
 
                     case AgentEvent.Error(var msg):
-                        // Always visible: a real failure must not be hidden by an
-                        // interrupt. It does not clear suppression, so late output
-                        // from the abandoned turn stays hidden.
+
+
                         UpdateRow(AgentStatus.Error);
                         AppendLine($"⚠ {msg}");
                         break;
 
                     default:
-                        // A new AgentEvent case must be handled here; CS8509 does not
-                        // protect switch statements, so this arm fails loudly instead
-                        // of dropping the event silently.
+
+
                         throw new UnreachableException($"Unhandled agent event: {evt.GetType().Name}");
                 }
             }
@@ -532,14 +465,10 @@ internal sealed class AgentWorkspace : IDisposable
         }
         finally
         {
-            // Close (or discard, while suppression is still set) before the flag
-            // clears, so a boundary flush and the end flush cannot double-emit.
             CloseToolRun();
             TurnState.ClearSuppression();
             if (!ct.IsCancellationRequested)
             {
-                // This agent failed; the process and every other agent keep
-                // running. The workspace is not restarted.
                 Fail("Assistant stopped — restart Sancho to resume.");
                 await lifetime.CancelAsync();
             }
@@ -550,7 +479,7 @@ internal sealed class AgentWorkspace : IDisposable
         }
     }
 
-    /// <summary>Stops accepting input and records the row's terminal status.</summary>
+
     private void StopInput(AgentStatus status)
     {
         InputQueue.Stop();
@@ -558,25 +487,15 @@ internal sealed class AgentWorkspace : IDisposable
         UpdateRow(status);
     }
 
-    /// <summary>
-    /// Renders the single interruption marker for a stopped turn and returns the
-    /// cue to the listening state. The queue is left untouched; the following
-    /// <see cref="AgentEvent.Ready"/> flushes it as the next turn.
-    /// </summary>
+
     private void RenderInterruptedTurn()
     {
-        // The press already rendered the one marker, so the acknowledgement
-        // must not add a second line; it only restores the listening cue.
         _logger.LogDebug("Assistant turn interrupted");
         SetHint(IdleHint, Display.HistoryColor.Dim);
         UpdateTranscript();
     }
 
-    /// <summary>
-    /// Emits the pending tool-call run at its boundary, or discards it while the
-    /// turn's output is suppressed. Runs only on the agent-event consumer thread;
-    /// <see cref="ToolCallRun.TryClose"/> empties the run so it cannot be emitted twice.
-    /// </summary>
+
     private void CloseToolRun()
     {
         if (TurnState.IsSuppressed)
@@ -589,25 +508,14 @@ internal sealed class AgentWorkspace : IDisposable
             _display.AppendToolCall(Id, summary);
     }
 
-    /// <summary>
-    /// Resets the per-turn key state: a turn ending stops hiding the abandoned
-    /// turn's output and lets the run owner clear the quit arm only when this
-    /// was its target. Every terminal/ready event uses this so neither half can
-    /// be forgotten.
-    /// </summary>
+
     private void EndTurnLifecycle()
     {
         TurnState.ClearSuppression();
         TurnEnded?.Invoke();
     }
 
-    // ── Transcription consumer ────────────────────────────────────
 
-    /// <summary>
-    /// Applies one transcription event to this agent's pane. The orchestrator
-    /// owns the single stream and routes every event to the selected workspace
-    /// until P2 fans capture out per agent.
-    /// </summary>
     internal void ApplyTranscriptionEvent(
         TranscriptionEvent evt, CancellationTokenSource captureCts)
     {
@@ -631,17 +539,15 @@ internal sealed class AgentWorkspace : IDisposable
                     lock (_speechGate) _speechHold.Completed(completed.FromMic, SpeechClock());
                 }
 
-                // Kept here because this refresh also covers an empty or
-                // hint-only completion, which the funnel never sees.
+
                 UpdateTranscript();
                 SetStatus("transcription: connected", Display.HistoryColor.Ok);
                 break;
 
             case TranscriptionEvent.SpeechDetected speech:
                 lock (_speechGate) _speechHold.SpeechDetected(speech.FromMic);
-                // Activity lives in the hint line — the status label only
-                // ever shows the connection state (connected/reconnecting/
-                // failed), so it stays untouched here.
+
+
                 SetHint(ListeningHint(speech.FromMic), Display.HistoryColor.Ok);
                 UpdateTranscript();
                 break;
@@ -654,9 +560,8 @@ internal sealed class AgentWorkspace : IDisposable
 
             case TranscriptionEvent.CandidateDropped dropped:
                 lock (_speechGate) _speechHold.CandidateDropped(dropped.FromMic, SpeechClock());
-                // The decode finished but the audio was judged non-speech:
-                // nothing is shown, sent or appended, and the hint returns
-                // to the idle prompt instead of staying on "Transcribing…".
+
+
                 _currentDelta = null;
                 SetHint(IdleHint, Display.HistoryColor.Dim);
                 UpdateTranscript();
@@ -671,7 +576,7 @@ internal sealed class AgentWorkspace : IDisposable
             case TranscriptionEvent.Reconnecting(var msg):
                 _logger.LogWarning("Transcription reconnect: {Message}", msg);
                 SetStatus("transcription: reconnecting", Display.HistoryColor.Warn);
-                _currentDelta = null; // the server lost its partial transcript too
+                _currentDelta = null;
                 SetHint(null, Display.HistoryColor.Dim);
                 UpdateTranscript();
                 AppendLine($"⚠ {msg}");
@@ -689,31 +594,24 @@ internal sealed class AgentWorkspace : IDisposable
                 break;
 
             default:
-                // A new TranscriptionEvent case must be handled here; the
-                // closed-union pin test fails first, and this arm fails
-                // loudly instead of dropping the event silently.
+
+
                 throw new UnreachableException(
                     $"Unhandled transcription event: {evt.GetType().Name}");
         }
     }
 
-    // ── Status bar ────────────────────────────────────────────────
 
-    /// <summary>Redraws the status bar: transcription state + live stream levels.</summary>
     internal void RenderStatus()
     {
         var micMuted = MicMute.IsMuted;
         var othersMuted = SubscribesToOthers && OthersMute.IsMuted;
 
-        // The meter is attached before per-agent gates, so it remains live
-        // while this workspace is muted. Clipping still describes the
-        // physical input and warns once per observed episode.
+
         if (_micMonitor.IsClipped)
         {
             if (!_clipWarned)
             {
-                // One-time warning per observed clipping episode. The signal
-                // alone cannot identify the microphone or hardware cause.
                 _clipWarned = true;
                 AppendLine(
                     "⚠ Microphone samples have repeatedly reached full scale (clipping). Lower the input volume or select another microphone.",
@@ -723,11 +621,7 @@ internal sealed class AgentWorkspace : IDisposable
         else
             _clipWarned = false;
 
-        // "me:" in meeting mode matches the hint vocabulary; single-stream
-        // mode keeps the long-standing "mic:" label. Each stream renders its
-        // own live meter or its muted indicator. The meters color themselves
-        // (default/white); the outer color applies to the connection label
-        // only, so it never changes with signal state.
+
         var suffix = StreamStatusSuffix(fromMic: true, micMuted);
         if (SubscribesToOthers)
             suffix += StreamStatusSuffix(fromMic: false, othersMuted);
@@ -737,13 +631,10 @@ internal sealed class AgentWorkspace : IDisposable
 
     private string MicLabel => SubscribesToOthers ? "me" : "mic";
 
-    /// <summary>The bare muted text for one stream; the caller adds colour on the interactive path only.</summary>
+
     private static string MutedStatus(string label) => $"{label}: {MutedIndicator}";
 
-    /// <summary>
-    /// One stream's physical meter plus this workspace's delivery state. The
-    /// default-colour prefix keeps the label from inheriting connection color.
-    /// </summary>
+
     private string StreamStatusSuffix(bool fromMic, bool muted)
     {
         var label = fromMic ? MicLabel : "others";
@@ -754,12 +645,7 @@ internal sealed class AgentWorkspace : IDisposable
         return $"{Display.HistoryColor.Default.Ansi}   {body}";
     }
 
-    // ── Hints ─────────────────────────────────────────────────────
 
-    // Stream-aware cue wording. In single-stream modes these are exactly the
-    // strings the UI has always shown; in meeting mode they name the stream
-    // that is still active and never tell the user to talk for a muted stream.
-    // The four mic/Others combinations are composed in one table.
     internal string IdleHint => SubscribesToOthers
         ? MeetingIdleHint(MicMute.IsMuted, OthersMute.IsMuted)
         : SingleStreamIdleHint(MicMute.IsMuted);
@@ -776,13 +662,11 @@ internal sealed class AgentWorkspace : IDisposable
         ? "🔇 Microphone muted — press F2 to unmute"
         : "🎤 Start talking…";
 
-    /// <summary>True when the event's own stream is currently muted.</summary>
+
     private bool IsStreamMuted(bool fromMic) => fromMic ? MicMute.IsMuted : OthersMute.IsMuted;
 
     private string ListeningHint(bool fromMic)
     {
-        // A muted stream is never described as listening; the composed idle
-        // cue names the state of both streams instead.
         if (IsStreamMuted(fromMic))
             return IdleHint;
         return !SubscribesToOthers
@@ -803,7 +687,6 @@ internal sealed class AgentWorkspace : IDisposable
                 : "⏳ Transcribing Others…";
     }
 
-    // ── Roster row ────────────────────────────────────────────────
 
     private void UpdateRow(AgentStatus status)
     {
@@ -814,7 +697,6 @@ internal sealed class AgentWorkspace : IDisposable
         _display.SetAgentRow(Id, new AgentRowState(MicMute.IsMuted, others));
     }
 
-    // ── Transcript panel ──────────────────────────────────────────
 
     internal void UpdateTranscript()
     {

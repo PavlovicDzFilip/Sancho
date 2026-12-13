@@ -2,32 +2,15 @@ using System.Threading.Channels;
 
 namespace Sancho.Console.Audio;
 
-/// <summary>
-/// Owns the mute state and gates every captured chunk for one stream. One
-/// instance belongs to each captured stream: the microphone and, in meeting
-/// mode, the system output. While muted the first few seconds are replaced
-/// with digital silence — enough to close the silero VAD's in-progress
-/// utterance — and everything after that is discarded, so nothing captured
-/// after the press is transcribed. Capture keeps running. Thread-safe: capture
-/// threads call <see cref="Forward"/> and the key reader calls
-/// <see cref="Toggle"/>.
-/// </summary>
 public sealed class StreamMute
 {
-    /// <summary>
-    /// Three seconds of PCM16 mono at 24 kHz (24,000 samples/s × 2 bytes × 3 s),
-    /// measured in bytes so irregular capture reads still sum to the full gap.
-    /// Verified against the real silero pipeline: two seconds of silence did not
-    /// reliably close the open segment (its 1.5 s <c>MinSilenceDuration</c> plus
-    /// decay and 500 ms batching), three seconds does.
-    /// </summary>
     internal const int FlushBytes = 144_000;
 
     private readonly Lock _gate = new();
     private int _flushRemainingBytes;
     private bool _muted;
 
-    /// <summary>True while this stream's captured audio is being suppressed.</summary>
+
     public bool IsMuted
     {
         get
@@ -37,7 +20,7 @@ public sealed class StreamMute
         }
     }
 
-    /// <summary>Flips the mute state. Repeat suppression belongs to the key reader, not here.</summary>
+
     public void Toggle()
     {
         lock (_gate)
@@ -48,10 +31,7 @@ public sealed class StreamMute
         }
     }
 
-    /// <summary>
-    /// Gates one captured chunk. Returns whether the writes it attempted
-    /// succeeded (false means the channel was full or completed).
-    /// </summary>
+
     internal bool Forward(byte[] chunk, ChannelWriter<byte[]> writer)
     {
         byte[]? silence = null;
@@ -62,7 +42,6 @@ public sealed class StreamMute
             muted = _muted;
             if (muted)
             {
-                // Emit part of the silence budget, then discard the capture.
                 var length = Math.Min(chunk.Length, _flushRemainingBytes) & ~1;
                 if (length > 0)
                 {
@@ -72,8 +51,6 @@ public sealed class StreamMute
             }
             else if (_flushRemainingBytes > 0)
             {
-                // Fast unmute: finish the gap first so pre- and post-mute speech
-                // stay separate, then forward the captured chunk unchanged.
                 silence = new byte[_flushRemainingBytes];
                 _flushRemainingBytes = 0;
             }

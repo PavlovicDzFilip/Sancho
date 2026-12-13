@@ -3,11 +3,6 @@ using System.Text.RegularExpressions;
 
 namespace Sancho.Console.Audio;
 
-/// <summary>
-/// Lists capture devices by invoking ffmpeg's platform-specific listers.
-/// ffmpeg prints device lists to stderr and exits with a nonzero code on
-/// Windows, so enumeration parses the output rather than trusting exit codes.
-/// </summary>
 public static partial class FfmpegDevices
 {
     [GeneratedRegex("\"([^\"]+)\"\\s*\\(audio\\)")]
@@ -16,10 +11,10 @@ public static partial class FfmpegDevices
     [GeneratedRegex(@"\[(\d+)\]\s+(.+?)\s*$")]
     private static partial Regex AvFoundationAudioDevicePattern();
 
-    /// <summary>A named capture device; <see cref="Device.Index"/> is only meaningful for avfoundation.</summary>
+
     public sealed record Device(string Name, int Index);
 
-    /// <summary>Audio devices available to DirectShow (Windows).</summary>
+
     public static IReadOnlyList<Device> ListDshowAudioDevices()
     {
         var lines = RunLister("-list_devices", "true", "-f", "dshow", "-i", "dummy");
@@ -35,7 +30,7 @@ public static partial class FfmpegDevices
         return devices.DistinctBy(d => d.Name).ToList();
     }
 
-    /// <summary>Audio devices available to AVFoundation (macOS).</summary>
+
     public static IReadOnlyList<Device> ListAvFoundationAudioDevices()
     {
         var lines = RunLister("-list_devices", "true", "-f", "avfoundation", "-i", "");
@@ -55,7 +50,7 @@ public static partial class FfmpegDevices
 
             var match = AvFoundationAudioDevicePattern().Match(line);
             if (!match.Success)
-                break; // audio section ended
+                break;
 
             devices.Add(new Device(match.Groups[2].Value.Trim(), int.Parse(match.Groups[1].Value)));
         }
@@ -63,11 +58,7 @@ public static partial class FfmpegDevices
         return devices;
     }
 
-    /// <summary>
-    /// Runs an ffmpeg list-devices invocation and returns every line it
-    /// printed (stderr and stdout). Throws when ffmpeg is missing, times
-    /// out, or cannot be started.
-    /// </summary>
+
     private static string[] RunLister(params string[] args)
     {
         var psi = new ProcessStartInfo
@@ -93,7 +84,7 @@ public static partial class FfmpegDevices
                 throw new InvalidOperationException("Device listing timed out.");
             }
 
-            // Read after exit so the streams can never deadlock the process.
+
             var lines = new List<string>();
             string? line;
             while ((line = process.StandardError.ReadLine()) is not null)

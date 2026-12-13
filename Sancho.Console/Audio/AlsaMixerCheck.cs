@@ -3,18 +3,11 @@ using Microsoft.Extensions.Logging;
 
 namespace Sancho.Console.Audio;
 
-/// <summary>
-/// Reads the ALSA capture-mute state on Linux by shelling out to amixer.
-/// The physical mic-mute button on many laptops toggles the mixer's Capture
-/// switch, so <c>[off]</c> there means the mic is muted. Non-Linux platforms
-/// and machines without amixer get an empty result — the live
-/// <see cref="AudioLevelMonitor"/> is the cross-platform fallback.
-/// </summary>
 public static class AlsaMixerCheck
 {
     private const int MaxCards = 8;
 
-    /// <summary>Card labels ("card 1", …) whose Capture switch is muted.</summary>
+
     public static IReadOnlyList<string> FindMutedCaptureControls(ILogger logger)
     {
         if (!OperatingSystem.IsLinux())
@@ -25,7 +18,7 @@ public static class AlsaMixerCheck
         {
             var output = RunAmixer($"-c {card} sget Capture", logger);
             if (output is null)
-                continue; // no amixer, or no such card/control
+                continue;
 
             if (output.Any(line => line.Contains("[off]", StringComparison.Ordinal)))
                 muted.Add($"card {card}");

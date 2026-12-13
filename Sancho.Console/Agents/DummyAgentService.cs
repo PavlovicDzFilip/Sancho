@@ -3,7 +3,6 @@ using System.Threading.Channels;
 
 namespace Sancho.Console.Agents;
 
-/// <summary>Local transcription check: echo recognized speech without a CLI or account.</summary>
 public sealed class DummyAgentService : AgentService
 {
     private readonly Lock _gate = new();
@@ -13,11 +12,14 @@ public sealed class DummyAgentService : AgentService
     private CancellationToken _lifetime;
     private CancellationTokenSource? _activeTurn;
 
-    /// <summary>Test seam: keeps a turn open long enough to interrupt it; zero in production.</summary>
+
     internal TimeSpan TurnDelay { get; set; }
 
     public override bool ContinueSession => false;
-    public override void VerifyAvailable() { }
+
+    public override void VerifyAvailable()
+    {
+    }
 
     public override bool Interrupt()
     {
@@ -26,15 +28,15 @@ public sealed class DummyAgentService : AgentService
             return false;
         try
         {
-            // Cancel off the caller's thread, matching the real backends' contract.
             _ = turn.CancelAsync();
             return true;
         }
         catch (ObjectDisposedException)
         {
-            return false; // the turn ended between the read and the cancel
+            return false;
         }
     }
+
     public override IReadOnlyList<SessionSummary> ListSessions(string targetDirectory) => [];
     public override IReadOnlyList<(bool IsUser, string Text)> GetSessionMessages() => [];
 
@@ -59,6 +61,7 @@ public sealed class DummyAgentService : AgentService
             _started = true;
             _lifetime = ct;
         }
+
         try
         {
             ct.ThrowIfCancellationRequested();
@@ -99,7 +102,7 @@ public sealed class DummyAgentService : AgentService
         }
     }
 
-    /// <summary>Holds the turn open for the test delay and reports whether it was interrupted.</summary>
+
     private async Task<bool> WaitForTurnAsync(CancellationToken turnToken, CancellationToken runToken)
     {
         if (TurnDelay <= TimeSpan.Zero)

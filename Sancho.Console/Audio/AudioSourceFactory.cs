@@ -4,19 +4,10 @@ using Spectre.Console;
 
 namespace Sancho.Console.Audio;
 
-/// <summary>
-/// Creates the capture sources for the current platform: NAudio on Windows
-/// (no external dependencies), ffmpeg with the avfoundation backend on macOS
-/// (with an interactive device picker), or the default pulse/ALSA device on
-/// Linux.
-/// </summary>
 public class AudioSourceFactory(
     ILoggerFactory loggerFactory,
     IAudioStatusSink status)
 {
-    /// <summary>
-    /// Creates the microphone source for this platform.
-    /// </summary>
     public virtual IAudioSource Create()
         => CreatePlatformSource();
 
@@ -34,11 +25,7 @@ public class AudioSourceFactory(
         throw new PlatformNotSupportedException("Audio capture is not supported on this platform.");
     }
 
-    /// <summary>
-    /// Creates the loopback source capturing the system audio output (other
-    /// meeting participants), using WASAPI on Windows or the default output's
-    /// PulseAudio/PipeWire monitor on Linux.
-    /// </summary>
+
     public virtual IAudioSource CreateLoopback()
         => CreatePlatformLoopback();
 

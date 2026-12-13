@@ -4,11 +4,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Sancho.Console.Agents;
 
-/// <summary>
-/// The one backend-name mapping: known names, availability, each backend's
-/// session store, and service construction for one agent directory. Program
-/// owns the constructed service's lifetime; this type owns no process.
-/// </summary>
 internal sealed class AgentCatalog
 {
     private static readonly HashSet<string> KnownBackends =
@@ -19,11 +14,7 @@ internal sealed class AgentCatalog
     private readonly Func<string, string, IReadOnlyList<AgentService.SessionSummary>> _listSessions;
     private readonly HashSet<(string Backend, string Thread)> _claimed = [];
 
-    /// <param name="loggerFactory">Creates backend loggers.</param>
-    /// <param name="baseOptions">Shared launch settings.</param>
-    /// <param name="listSessions">
-    /// Test seam for the real per-backend stores; production leaves it null.
-    /// </param>
+
     internal AgentCatalog(
         ILoggerFactory loggerFactory,
         AgentLaunchOptions baseOptions,
@@ -34,10 +25,10 @@ internal sealed class AgentCatalog
         _listSessions = listSessions ?? ListSessionsCore;
     }
 
-    /// <summary>True for every backend name the CLI and roster accept.</summary>
+
     internal static bool IsKnownBackend(string name) => KnownBackends.Contains(name);
 
-    /// <summary>Throws when the backend is not usable; the no-roster run keeps today's exit 2.</summary>
+
     internal static void Verify(string backend)
     {
         switch (backend)
@@ -61,7 +52,7 @@ internal sealed class AgentCatalog
         }
     }
 
-    /// <summary>Availability without throwing; a roster run turns a false into an errored row.</summary>
+
     internal bool IsAvailable(string backend)
     {
         try
@@ -75,19 +66,11 @@ internal sealed class AgentCatalog
         }
     }
 
-    /// <summary>
-    /// Resolves one entry's resume thread. A pinned id is claimed first and
-    /// resumed exactly; when absent or not positively resumable the entry starts
-    /// fresh with the corresponding pinned outcome.
-    /// Otherwise the newest unclaimed session in that directory is claimed, or
-    /// the entry starts fresh when none is left.
-    /// </summary>
+
     internal ThreadResolution ResolveThread(string backend, string directory, string? pinned)
     {
         if (pinned is not null)
         {
-            // Claim the pin even if the store no longer has it, so no unpinned
-            // entry can claim that identity later.
             _claimed.Add((backend, pinned));
             var match = _listSessions(backend, directory).FirstOrDefault(session => session.Id == pinned);
             if (match is null)
@@ -108,7 +91,7 @@ internal sealed class AgentCatalog
         return new ThreadResolution.Fresh();
     }
 
-    /// <summary>Constructs one backend for one agent directory; never starts a process.</summary>
+
     internal AgentService Create(
         string backend,
         string directory,
@@ -173,17 +156,22 @@ internal sealed class AgentCatalog
     }
 }
 
-/// <summary>One entry's resolved resume session; a missing pin starts fresh with a note.</summary>
 internal abstract record ThreadResolution
 {
-    private ThreadResolution() { }
+    private ThreadResolution()
+    {
+    }
 
     internal virtual string? SessionId => null;
+
     internal sealed record Resume(string Value) : ThreadResolution
     {
         internal override string SessionId => Value;
     }
+
     internal sealed record Fresh : ThreadResolution;
+
     internal sealed record PinnedMissing : ThreadResolution;
+
     internal sealed record PinnedUnavailable : ThreadResolution;
 }

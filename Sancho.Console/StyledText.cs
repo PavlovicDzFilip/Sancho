@@ -4,19 +4,11 @@ using Spectre.Console;
 
 namespace Sancho.Console;
 
-/// <summary>
-/// Translates the app's SGR-coloured strings into Spectre runs. This is the one
-/// place the app's ANSI dialect meets Spectre; nothing else parses escapes.
-/// </summary>
 internal static class StyledText
 {
-    /// <summary>One run of visible text sharing a single style.</summary>
     internal readonly record struct Run(string Text, Style Style);
 
-    /// <summary>
-    /// The visible text of an SGR-coloured string: it reuses <see cref="Parse"/>,
-    /// so the dialect's one escape loop also owns plain-string stripping.
-    /// </summary>
+
     internal static string ToPlain(string text)
     {
         return text.IndexOf('\e') < 0
@@ -24,11 +16,7 @@ internal static class StyledText
             : string.Concat(Parse(text).Select(run => run.Text));
     }
 
-    /// <summary>
-    /// Splits an SGR-coloured string into styled runs. Escape sequences are
-    /// removed from the text; unknown parameters fall back to the current
-    /// style instead of throwing.
-    /// </summary>
+
     internal static IReadOnlyList<Run> Parse(string text)
     {
         var runs = new List<Run>();
@@ -50,7 +38,7 @@ internal static class StyledText
             {
                 var end = text.IndexOf('m', i + 2);
                 if (end < 0)
-                    break; // malformed sequence: drop the rest rather than render it
+                    break;
 
                 Flush();
                 ApplySgr(text.AsSpan(i + 2, end - i - 2), ref foreground, ref decoration);
@@ -107,7 +95,7 @@ internal static class StyledText
                     foreground = Color.FromInt32(code - 30);
                     break;
                 case 38:
-                    // 38;5;n selects a 256-colour palette entry.
+
                     if (TryReadPaletteIndex(parameters, ref index, out var palette))
                         foreground = Color.FromInt32(palette);
                     break;

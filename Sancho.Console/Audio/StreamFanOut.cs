@@ -2,7 +2,6 @@ using System.Threading.Channels;
 
 namespace Sancho.Console.Audio;
 
-/// <summary>Copies each captured chunk to the currently subscribed agent streams.</summary>
 internal sealed class StreamFanOut
 {
     private readonly Lock _gate = new();

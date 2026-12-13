@@ -7,12 +7,13 @@ using Microsoft.Extensions.Logging;
 
 namespace Sancho.Console.Agents;
 
-/// <summary>Hermes structured one-shot turns, continued using the directly reported session ID.</summary>
 public sealed partial class HermesAgentService : AgentService
 {
     private const string Executable = "hermes";
+
     [GeneratedRegex(@"\b\d{8}_\d{6}_[0-9a-fA-F]+\b")]
     private static partial Regex SessionIdPattern();
+
     private readonly string? _resumeSessionId;
     private readonly ILogger<HermesAgentService> _logger;
     private readonly AgentLaunchOptions _launchOptions;
@@ -21,7 +22,8 @@ public sealed partial class HermesAgentService : AgentService
     private int _ready;
     private CancellationTokenSource? _activeTurn;
 
-    public HermesAgentService(string? resumeSessionId, ILogger<HermesAgentService> logger, AgentLaunchOptions? launchOptions = null)
+    public HermesAgentService(string? resumeSessionId, ILogger<HermesAgentService> logger,
+        AgentLaunchOptions? launchOptions = null)
     {
         _resumeSessionId = resumeSessionId;
         _sessionId = resumeSessionId;
@@ -38,8 +40,6 @@ public sealed partial class HermesAgentService : AgentService
             return false;
         try
         {
-            // Cancel off the key thread: Cancel() runs the process-tree kill callback inline.
-            // A faulted kill callback must not vanish with the discarded task.
             _ = turn.CancelAsync().ContinueWith(
                 task => _logger.LogWarning(task.Exception, "Interrupting the in-flight hermes turn failed"),
                 TaskContinuationOptions.OnlyOnFaulted);
@@ -47,7 +47,7 @@ public sealed partial class HermesAgentService : AgentService
         }
         catch (ObjectDisposedException)
         {
-            return false; // the turn ended between the read and the cancel
+            return false;
         }
         catch (Exception ex)
         {
@@ -69,12 +69,20 @@ public sealed partial class HermesAgentService : AgentService
         var events = Channel.CreateUnbounded<AgentEvent>();
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var worker = WorkerAsync(events.Writer, lifetime.Token);
-        try { await foreach (var evt in events.Reader.ReadAllAsync(lifetime.Token)) yield return evt; }
-        finally { await lifetime.CancelAsync(); await worker; }
+        try
+        {
+            await foreach (var evt in events.Reader.ReadAllAsync(lifetime.Token)) yield return evt;
+        }
+        finally
+        {
+            await lifetime.CancelAsync();
+            await worker;
+        }
     }
 
     public override IReadOnlyList<SessionSummary> ListSessions(string targetDirectory) =>
-        ParseSessionList(Capture(_launchOptions, ["sessions", "list", "--workspace", Path.GetFullPath(targetDirectory)]).Output);
+        ParseSessionList(Capture(_launchOptions, ["sessions", "list", "--workspace", Path.GetFullPath(targetDirectory)])
+            .Output);
 
     public static IReadOnlyList<SessionSummary> ListSessions() =>
         ParseSessionList(Capture(new AgentLaunchOptions(), ["sessions", "list"]).Output);
@@ -87,8 +95,10 @@ public sealed partial class HermesAgentService : AgentService
             var match = SessionIdPattern().Match(line);
             if (!match.Success) continue;
             var preview = line.Replace(match.Value, "").Trim(' ', '|', '-', '\t', '\r');
-            sessions.Add(new SessionSummary(match.Value, DateTime.MinValue, null, preview.Length > 0 ? preview : "(session)"));
+            sessions.Add(new SessionSummary(match.Value, DateTime.MinValue, null,
+                preview.Length > 0 ? preview : "(session)"));
         }
+
         return sessions;
     }
 
@@ -101,7 +111,16 @@ public sealed partial class HermesAgentService : AgentService
             var result = Capture(_launchOptions, ["sessions", "export", export, "--session-id", _sessionId]);
             return result.ExitCode == 0 && File.Exists(export) ? ReadExport(export) : Array.Empty<(bool, string)>();
         }
-        finally { try { File.Delete(export); } catch (IOException) { } }
+        finally
+        {
+            try
+            {
+                File.Delete(export);
+            }
+            catch (IOException)
+            {
+            }
+        }
     }
 
     internal static IReadOnlyList<(bool IsUser, string Text)> ReadExport(string path)
@@ -112,7 +131,9 @@ public sealed partial class HermesAgentService : AgentService
             try
             {
                 using var doc = JsonDocument.Parse(line);
-                if (doc.RootElement.ValueKind != JsonValueKind.Object || !doc.RootElement.TryGetProperty("messages", out var messages) || messages.ValueKind != JsonValueKind.Array) continue;
+                if (doc.RootElement.ValueKind != JsonValueKind.Object ||
+                    !doc.RootElement.TryGetProperty("messages", out var messages) ||
+                    messages.ValueKind != JsonValueKind.Array) continue;
                 foreach (var message in messages.EnumerateArray())
                 {
                     if (message.ValueKind != JsonValueKind.Object) continue;
@@ -122,12 +143,16 @@ public sealed partial class HermesAgentService : AgentService
                     if (!string.IsNullOrWhiteSpace(text)) result.Add((role == "user", text));
                 }
             }
-            catch (JsonException) { }
+            catch (JsonException)
+            {
+            }
         }
+
         return result;
     }
 
     public override void VerifyAvailable() => VerifyAvailable(_launchOptions.Executable ?? Executable);
+
     public static void VerifyAvailable(string executable = Executable)
     {
         if (Capture(new AgentLaunchOptions { Executable = executable }, ["--version"]).ExitCode != 0)
@@ -171,7 +196,9 @@ public sealed partial class HermesAgentService : AgentService
                 writer.TryWrite(AgentEvent.Ready.Instance);
             }
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException)
+        {
+        }
         catch (Exception ex)
         {
             writer.TryWrite(new AgentEvent.Error($"hermes failed: {ex.Message}"));
@@ -189,8 +216,14 @@ public sealed partial class HermesAgentService : AgentService
     private async Task RunTurnAsync(string sentence, ChannelWriter<AgentEvent> writer, CancellationToken ct)
     {
         var instructions = _launchOptions.ReadInstructions();
-        var prompt = instructions.Length == 0 ? sentence : $"<sancho_instructions>\n{instructions}\n</sancho_instructions>\n\n{sentence}";
-        var args = new List<string> { "--in", Path.GetFullPath(_launchOptions.WorkingDirectory), "chat", "-q", prompt, "--format", "stream-json", "--oneshot" };
+        var prompt = instructions.Length == 0
+            ? sentence
+            : $"<sancho_instructions>\n{instructions}\n</sancho_instructions>\n\n{sentence}";
+        var args = new List<string>
+        {
+            "--in", Path.GetFullPath(_launchOptions.WorkingDirectory), "chat", "-q", prompt, "--format", "stream-json",
+            "--oneshot"
+        };
         if (_sessionId is not null) args.AddRange(["--resume", _sessionId]);
         var startInfo = _launchOptions.CreateStartInfo(Executable, args);
         _launchOptions.AppendAgentArguments(startInfo, PermissionArguments());
@@ -201,8 +234,8 @@ public sealed partial class HermesAgentService : AgentService
         var terminal = false;
         var emittedText = false;
         var pendingText = new StringBuilder();
-        // Hermes text events are deltas, but the display renders each AssistantText
-        // as a complete block. Join adjacent deltas without adding separators.
+
+
         void FlushText()
         {
             if (pendingText.Length == 0) return;
@@ -216,51 +249,68 @@ public sealed partial class HermesAgentService : AgentService
             while (await process.StandardOutput.ReadLineAsync(ct) is { } line)
             {
                 if (string.IsNullOrWhiteSpace(line)) continue;
-                // Hermes can print bootstrap/workspace diagnostics before enabling JSON mode.
-                // Ignore plain text, but still reject damaged structured events and require a result.
+
+
                 var trimmed = line.AsSpan().TrimStart();
                 if (trimmed[0] is not ('{' or '[')) continue;
                 using var doc = JsonDocument.Parse(line);
                 var root = doc.RootElement;
-                if (root.ValueKind != JsonValueKind.Object) throw new InvalidOperationException("Invalid Hermes stream event.");
+                if (root.ValueKind != JsonValueKind.Object)
+                    throw new InvalidOperationException("Invalid Hermes stream event.");
                 var id = String(root, "session_id");
                 if (!string.IsNullOrWhiteSpace(id)) _sessionId = id;
                 switch (String(root, "type"))
                 {
                     case "text":
                         var text = String(root, "text");
-                        if (text.Length > 0) { emittedText = true; pendingText.Append(text); }
+                        if (text.Length > 0)
+                        {
+                            emittedText = true;
+                            pendingText.Append(text);
+                        }
+
                         break;
                     case "tool_use":
                         FlushText();
-                        writer.TryWrite(new AgentEvent.ToolUse(String(root, "name"), root.TryGetProperty("input", out var input) ? input.GetRawText() : ""));
+                        writer.TryWrite(new AgentEvent.ToolUse(String(root, "name"),
+                            root.TryGetProperty("input", out var input) ? input.GetRawText() : ""));
                         break;
                     case "tool_result":
                         FlushText();
                         var toolId = String(root, "tool_call_id");
-                        writer.TryWrite(new AgentEvent.ToolResult(toolId.Length > 0 ? toolId : String(root, "name"), root.TryGetProperty("is_error", out var error) && error.ValueKind == JsonValueKind.True));
+                        writer.TryWrite(new AgentEvent.ToolResult(toolId.Length > 0 ? toolId : String(root, "name"),
+                            root.TryGetProperty("is_error", out var error) && error.ValueKind == JsonValueKind.True));
                         break;
                     case "result":
                         FlushText();
                         terminal = true;
-                        if (root.TryGetProperty("exit_code", out var code) && code.TryGetInt32(out var value) && value != 0 || !string.IsNullOrEmpty(String(root, "error")))
-                            failure = String(root, "error") is { Length: > 0 } detail ? detail : "Hermes reported a failed turn.";
-                        if (!emittedText && String(root, "text") is { Length: > 0 } final) { emittedText = true; writer.TryWrite(new AgentEvent.AssistantText(final)); }
+                        if (root.TryGetProperty("exit_code", out var code) && code.TryGetInt32(out var value) &&
+                            value != 0 || !string.IsNullOrEmpty(String(root, "error")))
+                            failure = String(root, "error") is { Length: > 0 } detail
+                                ? detail
+                                : "Hermes reported a failed turn.";
+                        if (!emittedText && String(root, "text") is { Length: > 0 } final)
+                        {
+                            emittedText = true;
+                            writer.TryWrite(new AgentEvent.AssistantText(final));
+                        }
+
                         break;
                 }
             }
+
             await process.WaitForExitAsync(ct);
             ct.ThrowIfCancellationRequested();
             var stderr = await stderrTask;
             if (stderr.Length > 0) _logger.LogDebug("hermes stderr: {Text}", stderr);
             if (process.ExitCode != 0) failure ??= $"Hermes exited with code {process.ExitCode}: {stderr.Trim()}";
             if (!terminal) failure ??= "Hermes exited without a terminal result event.";
-            if (_sessionId is null) failure ??= "Hermes did not report a session ID; continuation cannot be guaranteed.";
+            if (_sessionId is null)
+                failure ??= "Hermes did not report a session ID; continuation cannot be guaranteed.";
             if (failure is not null) throw new InvalidOperationException(failure);
         }
         finally
         {
-            // Keep any partial reply if the stream ends or fails before a result.
             FlushText();
             await owned.StopAsync();
             await stderrTask;
@@ -276,12 +326,20 @@ public sealed partial class HermesAgentService : AgentService
         };
 
     private static string String(JsonElement element, string name) =>
-        element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() ?? "" : "";
+        element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString() ?? ""
+            : "";
 
     private static (int ExitCode, string Output) Capture(AgentLaunchOptions options, string[] args)
     {
-        try { return CaptureAsync(options, args).GetAwaiter().GetResult(); }
-        catch (Exception) { return (-1, ""); }
+        try
+        {
+            return CaptureAsync(options, args).GetAwaiter().GetResult();
+        }
+        catch (Exception)
+        {
+            return (-1, "");
+        }
     }
 
     private static async Task<(int ExitCode, string Output)> CaptureAsync(AgentLaunchOptions options, string[] args)
@@ -296,6 +354,11 @@ public sealed partial class HermesAgentService : AgentService
             await owned.Process.WaitForExitAsync(timeout.Token);
             return (owned.Process.ExitCode, await stdout);
         }
-        finally { await owned.StopAsync(); await stdout; await stderr; }
+        finally
+        {
+            await owned.StopAsync();
+            await stdout;
+            await stderr;
+        }
     }
 }

@@ -2,7 +2,6 @@ using System.Diagnostics;
 
 namespace Sancho.Console.Agents;
 
-/// <summary>Owns a CLI process until it exits, including cancellation and iterator disposal.</summary>
 internal sealed class OwnedAgentProcess : IAsyncDisposable
 {
     private readonly CancellationTokenRegistration _registration;
@@ -18,7 +17,8 @@ internal sealed class OwnedAgentProcess : IAsyncDisposable
     {
         token.ThrowIfCancellationRequested();
         return new OwnedAgentProcess(Process.Start(info)
-            ?? throw new InvalidOperationException($"Failed to start {info.FileName}."), token);
+                                     ?? throw new InvalidOperationException($"Failed to start {info.FileName}."),
+            token);
     }
 
     private void Kill()
@@ -28,7 +28,9 @@ internal sealed class OwnedAgentProcess : IAsyncDisposable
             if (!Process.HasExited)
                 Process.Kill(entireProcessTree: true);
         }
-        catch (InvalidOperationException) { } // Already exited.
+        catch (InvalidOperationException)
+        {
+        }
     }
 
     public async Task StopAsync()

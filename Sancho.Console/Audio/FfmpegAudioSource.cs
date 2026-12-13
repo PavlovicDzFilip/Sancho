@@ -4,17 +4,10 @@ using Microsoft.Extensions.Logging;
 
 namespace Sancho.Console.Audio;
 
-/// <summary>
-/// Captures microphone audio by running ffmpeg as a subprocess and reading
-/// raw 16-bit PCM from its stdout. Works on all platforms: dshow on Windows,
-/// avfoundation on macOS, pulse with an ALSA fallback on Linux. Requires
-/// ffmpeg on PATH — the installer scripts install it. The channel writer is
-/// completed when capture ends so downstream consumers can finalize.
-/// </summary>
 public sealed class FfmpegAudioSource : IAudioSource, ICaptureReadiness, IDisposable
 {
     private const int SampleRate = 24000;
-    private const int ChunkBytes = 4800; // 100 ms at 24 kHz, 16-bit mono
+    private const int ChunkBytes = 4800;
     private const int BackendStartupGraceMs = 2000;
 
     private readonly string _deviceDescription;
@@ -46,11 +39,7 @@ public sealed class FfmpegAudioSource : IAudioSource, ICaptureReadiness, IDispos
         _confirmCaptureReadiness = confirmCaptureReadiness;
     }
 
-    /// <summary>
-    /// Pre-flight check used by Program.cs: ffmpeg must be on PATH.
-    /// Throws <see cref="InvalidOperationException"/> with a friendly
-    /// message when it is missing or broken.
-    /// </summary>
+
     public static void VerifyFfmpegAvailable()
     {
         try
@@ -81,7 +70,7 @@ public sealed class FfmpegAudioSource : IAudioSource, ICaptureReadiness, IDispos
         }
     }
 
-    /// <inheritdoc />
+
     public Task CaptureAsync(ChannelWriter<byte[]> writer, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(writer);
@@ -131,8 +120,13 @@ public sealed class FfmpegAudioSource : IAudioSource, ICaptureReadiness, IDispos
             KillProcess();
             if (_stderrTask is not null)
             {
-                try { await _stderrTask.ConfigureAwait(false); }
-                catch (OperationCanceledException) { }
+                try
+                {
+                    await _stderrTask.ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                }
             }
 
             _status(null);
@@ -141,12 +135,7 @@ public sealed class FfmpegAudioSource : IAudioSource, ICaptureReadiness, IDispos
         }
     }
 
-    /// <summary>
-    /// Runs one capture attempt against a backend. Returns true if audio was
-    /// captured and the run ended naturally (cancellation or clean exit);
-    /// false if ffmpeg failed to start or exited immediately, so the caller
-    /// can fall back to the next backend.
-    /// </summary>
+
     private async Task<bool> TryCaptureAsync(
         string[] inputArgs, ChannelWriter<byte[]> writer, CancellationToken ct)
     {
@@ -184,7 +173,7 @@ public sealed class FfmpegAudioSource : IAudioSource, ICaptureReadiness, IDispos
             return false;
         }
 
-        // ffmpeg prints diagnostics to stderr; surface them without blocking the pipe.
+
         _stderrTask = LogStderrAsync(process);
 
         var started = Stopwatch.StartNew();
@@ -200,11 +189,11 @@ public sealed class FfmpegAudioSource : IAudioSource, ICaptureReadiness, IDispos
             }
             catch (OperationCanceledException)
             {
-                return true; // cancelled — the caller kills the process
+                return true;
             }
 
             if (read == 0)
-                break; // ffmpeg closed stdout
+                break;
 
             if (_confirmCaptureReadiness)
                 _captureReady.TrySetResult();
@@ -212,8 +201,7 @@ public sealed class FfmpegAudioSource : IAudioSource, ICaptureReadiness, IDispos
             var chunk = new byte[read];
             Buffer.BlockCopy(buffer, 0, chunk, 0, read);
 
-            // TryWrite keeps the capture thread non-blocking, matching the
-            // behaviour when the channel is full.
+
             if (!writer.TryWrite(chunk))
                 _logger.LogWarning("Dropped {Bytes} bytes — channel is full or completed", read);
         }
@@ -221,9 +209,7 @@ public sealed class FfmpegAudioSource : IAudioSource, ICaptureReadiness, IDispos
         await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
         await _stderrTask.ConfigureAwait(false);
 
-        // A quick non-zero exit means the backend is unavailable (e.g. no pulse
-        // server) — worth trying the fallback. A clean exit or a long session
-        // counts as "we captured audio".
+
         return process.ExitCode == 0 || started.ElapsedMilliseconds >= BackendStartupGraceMs;
     }
 
@@ -237,13 +223,10 @@ public sealed class FfmpegAudioSource : IAudioSource, ICaptureReadiness, IDispos
         }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
         {
-            // stream closed mid-read during shutdown
         }
     }
 
-    /// <summary>
-    /// Disposes the underlying ffmpeg process, if any.
-    /// </summary>
+
     public void Dispose() => KillProcess();
 
     private void KillProcess()
@@ -259,7 +242,6 @@ public sealed class FfmpegAudioSource : IAudioSource, ICaptureReadiness, IDispos
         }
         catch (InvalidOperationException)
         {
-            // already exited
         }
 
         process.Dispose();

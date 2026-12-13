@@ -1,9 +1,5 @@
 namespace Sancho.Console.Orchestration;
 
-/// <summary>
-/// Pure lookup over the ordered workspaces: by agent id, by stream id, and the
-/// first healthy entry. It owns no selection; selection lives in the display.
-/// </summary>
 internal sealed class WorkspaceRoster
 {
     private readonly List<AgentWorkspace> _workspaces;
@@ -21,19 +17,25 @@ internal sealed class WorkspaceRoster
         }
     }
 
-    /// <summary>The workspaces in roster order.</summary>
+
     internal IReadOnlyList<AgentWorkspace> All
     {
-        get { lock (_gate) return _workspaces.ToArray(); }
+        get
+        {
+            lock (_gate) return _workspaces.ToArray();
+        }
     }
 
-    /// <summary>The first entry, or null while the interactive roster is empty.</summary>
+
     internal AgentWorkspace? First
     {
-        get { lock (_gate) return _workspaces.FirstOrDefault(); }
+        get
+        {
+            lock (_gate) return _workspaces.FirstOrDefault();
+        }
     }
 
-    /// <summary>The first entry that has not failed, else the first entry.</summary>
+
     internal AgentWorkspace? FirstHealthy
     {
         get

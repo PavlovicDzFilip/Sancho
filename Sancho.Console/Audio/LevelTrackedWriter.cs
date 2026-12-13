@@ -2,12 +2,6 @@ using System.Threading.Channels;
 
 namespace Sancho.Console.Audio;
 
-/// <summary>
-/// Channel-writer decorator that feeds every audio chunk to this stream's
-/// <see cref="AudioLevelMonitor"/> before forwarding it. Lives at the shared
-/// publish boundary so each capture stream's meter is wired once, instead of
-/// in every capture adapter.
-/// </summary>
 internal sealed class LevelTrackedWriter(ChannelWriter<byte[]> inner, AudioLevelMonitor monitor)
     : ChannelWriter<byte[]>
 {

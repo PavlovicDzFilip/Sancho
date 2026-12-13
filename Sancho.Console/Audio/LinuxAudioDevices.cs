@@ -3,10 +3,10 @@ using System.Text.Json;
 
 namespace Sancho.Console.Audio;
 
-/// <summary>PulseAudio/PipeWire source discovery. Unavailable discovery is distinct from an empty device list.</summary>
 internal static class LinuxAudioDevices
 {
     internal sealed record Source(string Name, string Description, bool IsMonitor, string? Port = null);
+
     internal sealed record CaptureChoice(string Description, string[] InputArguments, string[]? FallbackArguments);
 
     internal static IReadOnlyList<Source>? Discover()
@@ -16,7 +16,10 @@ internal static class LinuxAudioDevices
             var output = RunPactl("--format=json", "list", "sources");
             return output is null ? null : ParseSources(output);
         }
-        catch (JsonException) { return null; }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     internal static string? RunPactl(params string[] arguments)
@@ -39,11 +42,15 @@ internal static class LinuxAudioDevices
                 process.WaitForExit();
                 return null;
             }
+
             var output = stdout.GetAwaiter().GetResult();
             stderr.GetAwaiter().GetResult();
             return process.ExitCode == 0 ? output : null;
         }
-        catch (System.ComponentModel.Win32Exception) { return null; }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            return null;
+        }
     }
 
     internal static IReadOnlyList<Source> ParseSources(string json)
@@ -58,34 +65,39 @@ internal static class LinuxAudioDevices
             var name = Text(source, "name");
             if (string.IsNullOrWhiteSpace(name)) continue;
             var monitor = name.EndsWith(".monitor", StringComparison.Ordinal)
-                || !string.IsNullOrWhiteSpace(Text(source, "monitor_of_sink_name"))
-                || !string.IsNullOrWhiteSpace(Text(source, "monitor_source"));
+                          || !string.IsNullOrWhiteSpace(Text(source, "monitor_of_sink_name"))
+                          || !string.IsNullOrWhiteSpace(Text(source, "monitor_source"));
             if (source.TryGetProperty("monitor_of_sink", out var sink))
-                monitor |= sink.ValueKind == JsonValueKind.Number && sink.TryGetUInt32(out var index) && index != uint.MaxValue;
+                monitor |= sink.ValueKind == JsonValueKind.Number && sink.TryGetUInt32(out var index) &&
+                           index != uint.MaxValue;
             var description = Text(source, "description");
             if (source.TryGetProperty("properties", out var properties))
             {
                 monitor |= Text(properties, "device.class") == "monitor";
                 if (string.IsNullOrWhiteSpace(description)) description = Text(properties, "device.description");
             }
+
             description = string.IsNullOrWhiteSpace(description) ? name : description;
             if (!monitor && source.TryGetProperty("ports", out var ports)
-                && ports.ValueKind == JsonValueKind.Array && ports.GetArrayLength() > 0)
+                         && ports.ValueKind == JsonValueKind.Array && ports.GetArrayLength() > 0)
             {
                 foreach (var port in ports.EnumerateArray())
                 {
                     var portName = Text(port, "name");
                     var availability = Text(port, "availability");
                     if (string.IsNullOrWhiteSpace(portName) || availability is "not available" or "no") continue;
-                    sources.Add(new Source(name, $"{description} — {Text(port, "description") ?? portName}", false, portName));
+                    sources.Add(new Source(name, $"{description} — {Text(port, "description") ?? portName}", false,
+                        portName));
                 }
             }
             else sources.Add(new Source(name, description, monitor));
         }
+
         return sources.DistinctBy(source => (source.Name, source.Port)).ToArray();
     }
 
-    internal static CaptureChoice SelectMicrophone(IReadOnlyList<Source>? sources, Func<IReadOnlyList<Source>, int> picker,
+    internal static CaptureChoice SelectMicrophone(IReadOnlyList<Source>? sources,
+        Func<IReadOnlyList<Source>, int> picker,
         Action<Source>? selectPort = null)
     {
         if (sources is null)
@@ -101,13 +113,16 @@ internal static class LinuxAudioDevices
         {
             if (selectPort is not null) selectPort(microphone);
             else if (RunPactl("set-source-port", microphone.Name, microphone.Port) is null)
-                throw new InvalidOperationException($"Could not activate microphone port: {microphone.Description}. Check your audio settings and try again.");
+                throw new InvalidOperationException(
+                    $"Could not activate microphone port: {microphone.Description}. Check your audio settings and try again.");
         }
-        // A named selection must never silently record a different default microphone.
+
         return new($"Using microphone: {microphone.Description}", ["-f", "pulse", "-i", microphone.Name], null);
     }
 
     private static string? Text(JsonElement element, string property) =>
         element.ValueKind == JsonValueKind.Object && element.TryGetProperty(property, out var value)
-        && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+                                                  && value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
 }

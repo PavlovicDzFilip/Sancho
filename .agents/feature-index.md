@@ -17,6 +17,10 @@ If a request contradicts an existing entry, surface the conflict instead of dive
 **What it does now:** Tab is inert; Shift+Tab selects the next agent in roster order with wraparound. Ctrl+N opens the New Agent picker; Ctrl+Delete removes the selected agent and its persisted roster entry. Panel focus navigation is removed.
 **Why it is there:** Panel focus was modal and obscured the selected agent; direct agent cycling and removal make roster management available from the keyboard while Ctrl+N retains agent creation.
 
+### empty-roster-new-agent-dialog — shipped
+**What it does now:** When the display is interactive, keyboard input is available, and the roster is empty at startup or after deleting its final agent, the New Agent dialog opens automatically; plain output and redirected-input behavior are preserved.
+**Why it is there:** An empty roster has no agent to work with, so the next creation step should be presented immediately.
+
 ### same-directory-agents — shipped
 **What it does now:** Backend-backed workspaces can use the same working directory while retaining distinct names, backend sessions, and runtime state.
 **Why it is there:** Multiple agents can work in the same project directory without sharing session history or runtime state.

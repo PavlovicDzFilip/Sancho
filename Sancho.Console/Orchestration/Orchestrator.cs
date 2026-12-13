@@ -271,6 +271,9 @@ public sealed class Orchestrator
             workspace.SetInputAvailable(_keyboard.IsAvailable);
         _display.Start(WorkspaceHelp.Compose(_cliArgs, _keyboard.IsAvailable));
 
+        if (_display.ShowRoster && !_display.IsPlain && _keyboard.IsAvailable && !_display.HasAgents)
+            OpenAgentCreationDialog();
+
         foreach (var workspace in active)
         {
             workspace.AppendLine("🎤 Live transcription + assistant started.");
@@ -879,6 +882,8 @@ public sealed class Orchestrator
                     _dismissedCodexChildren.TryAdd((parentId, childThreadId), 0);
             }
             RemoveWorkspace(workspace, parentId);
+            if (_display.ShowRoster && !_display.IsPlain && _keyboard.IsAvailable && !_display.HasAgents)
+                OpenAgentCreationDialog();
             return;
         }
 
@@ -927,6 +932,8 @@ public sealed class Orchestrator
                           ?? remainingIds.FirstOrDefault()
                           ?? "";
         RemoveWorkspace(workspace, fallbackId);
+        if (_display.ShowRoster && !_display.IsPlain && _keyboard.IsAvailable && !_display.HasAgents)
+            OpenAgentCreationDialog();
     }
 
     private void RemoveWorkspace(AgentWorkspace workspace, string fallbackId)

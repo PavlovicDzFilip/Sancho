@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Reflection;
+using System.Threading.Channels;
 using Microsoft.Extensions.Logging.Abstractions;
 using Sancho.Console;
 using Sancho.Console.Agents;
@@ -8,12 +9,31 @@ using Sancho.Console.Cli;
 using Sancho.Console.Config;
 using Sancho.Console.Input;
 using Sancho.Console.Orchestration;
+using Sancho.Console.Transcription;
 using Xunit;
 
 namespace Sancho.Tests;
 
 public sealed class RuntimeAgentOrchestrationTests
 {
+    [Fact]
+    public async Task EmptyInteractiveStartupAutomaticallyOpensNewAgentDialog()
+    {
+        await AssertEmptyRosterStartupDialogAsync(OutputMode.Interactive, keyboardAvailable: true, expected: true);
+    }
+
+    [Fact]
+    public async Task EmptyPlainStartupDoesNotOpenNewAgentDialogEvenWhenKeyboardIsAvailable()
+    {
+        await AssertEmptyRosterStartupDialogAsync(OutputMode.Plain, keyboardAvailable: true, expected: false);
+    }
+
+    [Fact]
+    public async Task EmptyInteractiveStartupDoesNotOpenNewAgentDialogWithoutKeyboardInput()
+    {
+        await AssertEmptyRosterStartupDialogAsync(OutputMode.Interactive, keyboardAvailable: false, expected: false);
+    }
+
     [Fact]
     public void CtrlRValidatesTrimsPersistsAndRenamesWithoutChangingSessionIdentity()
     {
@@ -629,7 +649,7 @@ public sealed class RuntimeAgentOrchestrationTests
         var secondDescriptor = new AgentDescriptor("second", 2, "second");
         using var display = new Display(
             [firstDescriptor, secondDescriptor], new StringWriter(), () => (80, 24),
-            OutputMode.Plain, () => false, showRoster: true);
+            OutputMode.Interactive, () => true, showRoster: true);
         using var runLifetime = new CancellationTokenSource();
         var factory = new DelegatingLoggerFactory(NullLogger<Orchestrator>.Instance);
         var firstService = new RuntimeAgentService();
@@ -652,7 +672,9 @@ public sealed class RuntimeAgentOrchestrationTests
         var orchestrator = OrchestratorTestSeams.CreateWithWorkspaces(
             null!, null!, CliArgs.Parse([]), workspaces, display, new AudioLevelMonitor(),
             rosterEntries: entries,
+            keyboard: new KeyboardInput(available: true),
             persistRoster: snapshot => persisted.Add(snapshot.Select(entry => entry.Name).ToArray()));
+        display.Start(WorkspaceHelp.Compose(CliArgs.Parse([]), keyboardAvailable: true));
         orchestrator.PrepareRuntimeAgentTestSeam(runLifetime);
         foreach (var workspace in workspaces)
             orchestrator.StartRuntimeWorkspaceForTests(workspace);
@@ -673,6 +695,7 @@ public sealed class RuntimeAgentOrchestrationTests
         Assert.Equal("second", display.SelectedAgentId);
         Assert.Equal(["second"], orchestrator.Workspaces.Select(workspace => workspace.Id));
         Assert.Equal(["second"], persisted[^1]);
+        Assert.Null(orchestrator.AgentCreationDialogForTests);
         Assert.True(firstService.CancellationObserved);
         Assert.False(secondService.CancellationObserved);
         Assert.Equal(1, orchestrator.RuntimeStreamCountForTests);
@@ -684,10 +707,49 @@ public sealed class RuntimeAgentOrchestrationTests
         Assert.Empty(persisted[^1]);
         Assert.True(secondService.CancellationObserved);
         Assert.Equal(0, orchestrator.RuntimeStreamCountForTests);
+        Assert.NotNull(orchestrator.AgentCreationDialogForTests);
+        Assert.Contains(display.LastFrame, row => row.Contains("New Agent"));
+
+        orchestrator.HandleCommand(new InputCommand.ClearDraft());
+        Assert.Null(orchestrator.AgentCreationDialogForTests);
+        Assert.True(orchestrator.HandleCommand(new InputCommand.OpenAgentCreationDialog()));
+        Assert.NotNull(orchestrator.AgentCreationDialogForTests);
+        orchestrator.HandleCommand(new InputCommand.ClearDraft());
+
         Assert.True(orchestrator.HandleCommand(new InputCommand.RemoveSelectedAgent()));
         Assert.Equal(2, persisted.Count);
 
         await orchestrator.StopRuntimeAgentTestSeamAsync();
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public void FinalAgentRemovalDoesNotOpenDialogWithoutInteractiveOutputAndKeyboard(
+        bool interactiveOutput,
+        bool keyboardAvailable)
+    {
+        using var temp = new TempDir();
+        var descriptor = new AgentDescriptor("first", 1, "first");
+        using var display = new Display(
+            [descriptor], new StringWriter(), () => (80, 24),
+            interactiveOutput ? OutputMode.Interactive : OutputMode.Plain, () => true, showRoster: true);
+        var factory = new DelegatingLoggerFactory(NullLogger<Orchestrator>.Instance);
+        var workspace = OrchestratorTestSeams.CreateWorkspace(
+            CliArgs.Parse([]), null, display, new AudioLevelMonitor(), null, factory,
+            directory: temp.Path, id: descriptor.Id);
+        var entry = new AgentRosterEntry("first", temp.Path, "codex", false, null, null);
+        var orchestrator = OrchestratorTestSeams.CreateWithWorkspaces(
+            null!, null!, CliArgs.Parse([]), [workspace], display, new AudioLevelMonitor(),
+            rosterEntries: [entry],
+            keyboard: new KeyboardInput(keyboardAvailable),
+            persistRoster: _ => { });
+        display.Start(WorkspaceHelp.Compose(CliArgs.Parse([]), keyboardAvailable));
+
+        Assert.True(orchestrator.HandleCommand(new InputCommand.RemoveSelectedAgent()));
+
+        Assert.Empty(orchestrator.Workspaces);
+        Assert.Null(orchestrator.AgentCreationDialogForTests);
     }
 
     [Fact]
@@ -716,7 +778,7 @@ public sealed class RuntimeAgentOrchestrationTests
         using var temp = new TempDir();
         var descriptor = new AgentDescriptor("first", 1, "first");
         using var display = new Display(
-            [descriptor], new StringWriter(), () => (80, 24), OutputMode.Plain, () => false, showRoster: true);
+            [descriptor], new StringWriter(), () => (80, 24), OutputMode.Interactive, () => true, showRoster: true);
         using var runLifetime = new CancellationTokenSource();
         var factory = new DelegatingLoggerFactory(NullLogger<Orchestrator>.Instance);
         var workspace = OrchestratorTestSeams.CreateWorkspace(
@@ -726,15 +788,54 @@ public sealed class RuntimeAgentOrchestrationTests
         var orchestrator = OrchestratorTestSeams.CreateWithWorkspaces(
             null!, null!, CliArgs.Parse([]), [workspace], display, new AudioLevelMonitor(),
             rosterEntries: [entry],
+            keyboard: new KeyboardInput(available: true),
             persistRoster: _ => throw new IOException("roster is read-only"));
+        display.Start(WorkspaceHelp.Compose(CliArgs.Parse([]), keyboardAvailable: true));
         orchestrator.PrepareRuntimeAgentTestSeam(runLifetime);
 
         Assert.True(orchestrator.HandleCommand(new InputCommand.RemoveSelectedAgent()));
 
         Assert.Equal(["first"], display.AgentIds);
         Assert.Equal(["first"], orchestrator.Workspaces.Select(item => item.Id));
+        Assert.Null(orchestrator.AgentCreationDialogForTests);
         Assert.Contains(display.History.Lines, line => line.Text.Contains("Could not remove agent"));
         await orchestrator.StopRuntimeAgentTestSeamAsync();
+    }
+
+    private static async Task AssertEmptyRosterStartupDialogAsync(
+        OutputMode outputMode,
+        bool keyboardAvailable,
+        bool expected)
+    {
+        using var temp = new TempDir();
+        using var display = new Display(
+            [], new StringWriter(), () => (80, 24), outputMode, () => true, showRoster: true);
+        var factory = new StartupAudioSourceFactory();
+        var keyboard = new KeyboardInput(keyboardAvailable)
+        {
+            ReadKey = () => throw new InvalidOperationException("The test console has no readable input."),
+        };
+        var transcription = new LocalTranscriptionService(
+            NullLogger<LocalTranscriptionService>.Instance,
+            new LocalSttModels(NullLogger<LocalSttModels>.Instance, WhisperModels.Small));
+        var orchestrator = OrchestratorTestSeams.CreateWithWorkspaces(
+            factory, transcription, CliArgs.Parse([]), [], display, new AudioLevelMonitor(),
+            keyboard: keyboard, installedBackends: ["codex"], defaultBackend: "codex",
+            launchDirectory: temp.Path);
+        using var lifetime = new CancellationTokenSource();
+        var run = orchestrator.RunAsync(lifetime.Token);
+
+        try
+        {
+            await factory.Source.CaptureStarted.Task.WaitAsync(
+                TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            Assert.Equal(expected, orchestrator.AgentCreationDialogForTests is not null);
+        }
+        finally
+        {
+            await lifetime.CancelAsync();
+            await run.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        }
     }
 
     private static void CreateFromNewAgentAction(
@@ -896,6 +997,46 @@ public sealed class RuntimeAgentOrchestrationTests
             timeout.Token, TestContext.Current.CancellationToken);
         while (!condition())
             await Task.Delay(1, linked.Token);
+    }
+
+    private sealed class StartupAudioSourceFactory : AudioSourceFactory
+    {
+        internal StartupAudioSourceFactory()
+            : base(NullLoggerFactory.Instance, new NullAudioStatusSink())
+        {
+        }
+
+        internal StartupAudioSource Source { get; } = new();
+
+        public override IAudioSource Create() => Source;
+    }
+
+    private sealed class StartupAudioSource : IAudioSource
+    {
+        internal TaskCompletionSource CaptureStarted { get; }
+            = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task CaptureAsync(ChannelWriter<byte[]> writer, CancellationToken cancellationToken = default)
+        {
+            CaptureStarted.TrySetResult();
+            try
+            {
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+            }
+            finally
+            {
+                writer.TryComplete();
+            }
+        }
+    }
+
+    private sealed class NullAudioStatusSink : IAudioStatusSink
+    {
+        public void SetMicrophone(string? name) { }
+        public void SetSystemOutput(string? name) { }
     }
 
     private sealed class TempDir : IDisposable

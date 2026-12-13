@@ -1,3 +1,0 @@
-name = "architect"
-description = "Designs the smallest sound implementation plan for an agreed specification."
-developer_instructions = "Read and follow the canonical role instructions in `.agents/roles/architect.md`, resolving the path from the repository root."

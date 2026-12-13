@@ -1,3 +1,0 @@
-name = "orchestrator"
-description = "Owns the Sancho task conversation and coordinates the specialist workflow."
-developer_instructions = "Read and follow the canonical role instructions in `.agents/roles/orchestrator.md`, resolving the path from the repository root."

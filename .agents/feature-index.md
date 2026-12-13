@@ -148,10 +148,6 @@ them:
 - **Typed commands** — C-9's typed+spoken detection, queued `!`, and mergeable `/` are
   superseded: detection is typed-only (ASR consent), `!` runs immediately, and `/` is
   never joined behind speech. C-8/C-19's verbatim forwarding still holds. Decided 2026-12-04.
-### shared-agent-workflow — shipped
-**What it does now:** Claude and Codex use one canonical set of project and role instructions, portable skills, shared handoffs, feature index and workflow notes under `.agents/`. Tool-specific files provide only native discovery metadata and pointers.
-**Why it is there:** Maintaining separate role prompts and handoff paths makes cross-tool work drift and prevents either tool from seeing the same task history.
-
 
 ### hold-while-speaking - shipped
   **What it does now:** Finalized speech waits for a per-stream four-second quiet

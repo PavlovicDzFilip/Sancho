@@ -7,11 +7,6 @@ riderModule.iml
 *.DotSettings.user
 .sancho.md
 .idea/
-# agent handoff artifacts are per-task scratch, never committed
-.claude/handoff/
-.agents/handoff/
-# temporary git worktrees created by agent isolation
-.claude/worktrees/
 # nWave activation marker (keep .nwave/local-config.json trackable)
 .nwave/*
 !.nwave/local-config.json

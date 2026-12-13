@@ -63,8 +63,3 @@ dotnet build -o bin/staging
 ```
 `bin/` is gitignored so staging builds won't be tracked. Restart Sancho from
 staging when ready to test the new build.
-
-## Shared Agent Workflow
-- Canonical project guidance, role instructions, portable skills, handoffs, feature index and retrospective live under `.agents/`.
-- Claude and Codex entry points and role adapters are discovery metadata only; update the canonical `.agents/` file when shared instructions change.
-- Create new task records under `.agents/handoff/<YYYY-MM-DD>-<slug>/`. Maintain `.agents/feature-index.md` and `.agents/retrospective.md`.

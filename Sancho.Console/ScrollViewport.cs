@@ -15,12 +15,6 @@ internal sealed class ScrollViewport
     private int _lastViewportHeight;
 
 
-    internal bool Following => _scrollFromBottom == 0;
-
-
-    internal int ScrollFromBottom => _scrollFromBottom;
-
-
     internal bool HasOlderHidden
         => TopFor(_lastTotalRows, _lastViewportHeight) > 0;
 

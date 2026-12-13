@@ -6,9 +6,6 @@ public sealed class ConfigException(string message) : Exception(message);
 
 public static class ConfigStore
 {
-    public static readonly string[] KnownKeys = ["agent", "model"];
-
-
     public static SanchoConfig Load()
     {
         var path = SanchoPaths.ConfigFile;
@@ -39,21 +36,4 @@ public static class ConfigStore
     }
 
 
-    public static SanchoConfig WithKey(SanchoConfig config, string key, string? value) => key switch
-    {
-        "agent" => config with { Agent = EmptyToNull(value) },
-        "model" => config with { Model = EmptyToNull(value) },
-        _ => throw new ConfigException($"Unknown config key '{key}'. Valid keys: {string.Join(", ", KnownKeys)}.")
-    };
-
-
-    public static string? GetValue(SanchoConfig config, string key) => key switch
-    {
-        "agent" => config.Agent,
-        "model" => config.Model,
-        _ => throw new ConfigException($"Unknown config key '{key}'. Valid keys: {string.Join(", ", KnownKeys)}.")
-    };
-
-    private static string? EmptyToNull(string? value) =>
-        string.IsNullOrWhiteSpace(value) ? null : value;
 }

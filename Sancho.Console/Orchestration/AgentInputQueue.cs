@@ -15,13 +15,6 @@ internal abstract record QueuedItem(string Text)
     }
 }
 
-internal enum SpeechEnqueueResult
-{
-    Accepted,
-    DroppedOldestSpeech,
-    Refused
-}
-
 internal sealed class AgentInputQueue
 {
     internal const int SpeechCapacity = 100;
@@ -30,44 +23,12 @@ internal sealed class AgentInputQueue
     private readonly List<QueuedItem> _verbatim = [];
     private bool _ready;
     private bool _stopped;
-    private bool _reportedFull;
 
     internal QueuedItem[] Snapshot()
     {
         lock (_gate) return [.. _verbatim, .. _pending];
     }
 
-
-    internal bool Add(string sentence) => AddSpeech(sentence, fromMic: true) != SpeechEnqueueResult.Refused;
-    internal bool Add(string sentence, bool fromMic) => AddSpeech(sentence, fromMic) != SpeechEnqueueResult.Refused;
-
-    internal SpeechEnqueueResult AddSpeech(string sentence, bool fromMic)
-    {
-        lock (_gate)
-        {
-            if (_stopped)
-                return SpeechEnqueueResult.Refused;
-
-            var result = SpeechEnqueueResult.Accepted;
-            var speechCount = _pending.Count(item => item is QueuedItem.Speech);
-            if (speechCount >= SpeechCapacity)
-            {
-                var oldestSpeech = _pending.FindIndex(item => item is QueuedItem.Speech);
-                if (oldestSpeech >= 0)
-                {
-                    _pending.RemoveAt(oldestSpeech);
-                    if (!_reportedFull)
-                    {
-                        result = SpeechEnqueueResult.DroppedOldestSpeech;
-                        _reportedFull = true;
-                    }
-                }
-            }
-
-            _pending.Add(new QueuedItem.Speech(sentence, fromMic));
-            return result;
-        }
-    }
 
     internal bool AddTyped(string text) => Enqueue(_pending, new QueuedItem.Typed(text));
 
@@ -91,7 +52,6 @@ internal sealed class AgentInputQueue
             if (!_stopped)
             {
                 _ready = true;
-                _reportedFull = false;
             }
         }
     }

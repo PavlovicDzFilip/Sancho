@@ -210,9 +210,6 @@ public sealed class ClaudeCodeAgentService : AgentService
     }
 
 
-    public override void VerifyAvailable() => VerifyAvailable(_executable);
-
-
     public static void VerifyAvailable(string executable)
     {
         var versionExit = RunCommand(executable, "--version");

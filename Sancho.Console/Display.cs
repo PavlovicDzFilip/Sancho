@@ -20,7 +20,6 @@ public sealed class Display : IDisposable
     private readonly TextWriter _output;
     private readonly Func<(int Width, int Height)> _size;
     private readonly List<AgentPane> _panes = [];
-    private readonly List<StyledLine> _emptyChat = [];
     private readonly Dictionary<string, AgentPane> _panesById = new(StringComparer.Ordinal);
     private readonly bool _showRoster;
 
@@ -105,10 +104,6 @@ public sealed class Display : IDisposable
         _selectedPane = _panes.FirstOrDefault();
     }
 
-    public HistoryPanel History => SelectedPane.History;
-    public TranscriptPanel Transcript => SelectedPane.Transcript;
-
-
     public InputPanel InputRow => SelectedPane.InputRow;
 
 
@@ -123,10 +118,6 @@ public sealed class Display : IDisposable
     }
 
     internal bool IsNewAgentSelected => _showRoster && _selectedRowIndex == _panes.Count;
-
-    internal AgentCreationDialog? CreationDialog => _creationDialog;
-
-    internal SessionRenameDialog? RenameDialog => _renameDialog;
 
     internal void SetCreationDialog(AgentCreationDialog? dialog)
     {
@@ -156,21 +147,6 @@ public sealed class Display : IDisposable
     }
 
 
-    internal IReadOnlyList<string> LastFrame => _lastFrame ?? [];
-
-
-    internal ScrollViewport ChatViewport => SelectedPane.ChatViewport;
-
-
-    internal ScrollViewport QueueViewport => SelectedPane.QueueViewport;
-
-
-    internal int ChatLinesFolded => SelectedPane.ChatFold.LinesFolded;
-
-
-    internal IReadOnlyList<StyledLine> LastRenderedChat => SelectedPane.LastRenderedChat ?? [];
-
-
     internal IReadOnlyList<string> AgentIds => _panes.Select(pane => pane.Id).ToArray();
 
 
@@ -182,10 +158,6 @@ public sealed class Display : IDisposable
                 return _selectedPane?.Id ?? "";
         }
     }
-
-    internal static string FormatLine(string text, HistoryColor color)
-        => $"{color.Ansi}{text}{HistoryColor.Default.Ansi}";
-
 
     internal void AppendLine(string agentId, string text, HistoryColor? color = null)
         => PaneFor(agentId).History.AppendLine(text, color);
@@ -288,16 +260,6 @@ public sealed class Display : IDisposable
                 RepaintLocked();
         }
     }
-
-    internal void AppendEmptyLine(string text, HistoryColor? color = null)
-    {
-        lock (_renderLock)
-        {
-            _emptyChat.Add(new StyledLine(text, color?.Ansi));
-            RepaintLocked();
-        }
-    }
-
 
     internal void SelectNextAgent()
     {
@@ -515,7 +477,7 @@ public sealed class Display : IDisposable
 
     private WorkspaceState BuildEmptyStateLocked()
         => new(
-            _emptyChat, [], null, null, null, _audioStatus, null, _help,
+            [], [], null, null, null, _audioStatus, null, _help,
             _emptyChatViewport,
             _emptyQueueViewport,
             Roster: BuildRosterLinesLocked(),
@@ -606,13 +568,6 @@ public sealed class Display : IDisposable
 
         internal IReadOnlyList<StyledLine> Lines => _pane.ChatLines;
 
-        internal IReadOnlyList<StyledLine> Snapshot()
-        {
-            lock (_display._renderLock)
-                return _pane.ChatLines.ToArray();
-        }
-
-
         public void AppendLine(string text, HistoryColor? color = null)
             => AppendStyled(new StyledLine(text, (color ?? HistoryColor.Default).Ansi));
 
@@ -666,11 +621,6 @@ public sealed class Display : IDisposable
         internal TranscriptPanel(Display display, AgentPane pane) => (_display, _pane) = (display, pane);
 
 
-        internal string? LastHint => _pane.HintText;
-
-
-        internal string? LastStatus => _pane.StatusText;
-
         internal string? CurrentDelta => _pane.CurrentDelta;
         internal string? HintText => _pane.HintText;
         internal string? HintAnsi => _pane.HintColor?.Ansi;
@@ -720,24 +670,6 @@ public sealed class Display : IDisposable
 
         public void Clear() => Set([], null);
 
-
-        internal static IReadOnlyList<string> ComposeContent(
-            IReadOnlyList<TranscriptLine> queued,
-            string? currentDelta,
-            string? hint,
-            HistoryColor? hintColor,
-            int width)
-        {
-            var neutral = queued
-                .Select(line => new StyledLine(line.Text, line.Color?.Ansi))
-                .ToArray();
-            var hintAnsi = hintColor?.Ansi ?? HistoryColor.Dim.Ansi;
-            return WorkspaceView.ComposeQueueRows(neutral, currentDelta, hint, hintAnsi, width)
-                .Select(row => row.Ansi is null
-                    ? row.Text
-                    : $"{row.Ansi}{row.Text}{HistoryColor.Default.Ansi}")
-                .ToList();
-        }
 
         private static (int Appended, int Trimmed) CountQueueChange(
             IReadOnlyList<StyledLine> previous, StyledLine[] current)

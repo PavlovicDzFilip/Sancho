@@ -17,10 +17,6 @@ public sealed class DummyAgentService : AgentService
 
     public override bool ContinueSession => false;
 
-    public override void VerifyAvailable()
-    {
-    }
-
     public override bool Interrupt()
     {
         var turn = Volatile.Read(ref _activeTurn);

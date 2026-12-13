@@ -230,18 +230,12 @@ internal sealed class AgentCreationDialog
     internal IReadOnlyList<AgentPermissionChoice> PermissionChoices
         => AgentPermissionModes.ForBackend(SelectedBackend);
 
-    internal int SelectedPermissionIndex => _selectedPermissionIndex;
     internal string PermissionMode => PermissionChoices[SelectedPermissionChoiceIndex].Value;
     internal string PermissionLabel => PermissionChoices[SelectedPermissionChoiceIndex].Label;
     internal IReadOnlyList<string> AdditionalArguments => _additionalArguments;
     internal string RawArgumentBuffer => _rawArgumentBuffer.ToString();
     internal bool MeetingModeAvailable => _meetingModeAvailable;
     internal bool MeetingMode => _meetingMode;
-
-    internal static string MeetingModeUnavailableHint
-        => "System audio capture is unavailable on this platform.";
-
-    internal int BackendIndex => _backendIndex;
 
     private int SelectedPermissionChoiceIndex
         => Stage == AgentCreationStage.Permission ? _selectedIndex : _selectedPermissionIndex;
@@ -264,14 +258,6 @@ internal sealed class AgentCreationDialog
             _rawArgumentBuffer.Length--;
         else if (Stage == AgentCreationStage.Permission && _additionalArguments.Count > 0)
             _additionalArguments.RemoveAt(_additionalArguments.Count - 1);
-    }
-
-    internal static bool DirectoriesEqual(string first, string second)
-    {
-        var comparer = OperatingSystem.IsWindows()
-            ? StringComparer.OrdinalIgnoreCase
-            : StringComparer.Ordinal;
-        return comparer.Equals(NormalizeDirectory(first), NormalizeDirectory(second));
     }
 
     private int SelectedBackendIndex => Stage == AgentCreationStage.Backend

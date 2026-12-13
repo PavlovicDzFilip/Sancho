@@ -151,8 +151,6 @@ public sealed partial class HermesAgentService : AgentService
         return result;
     }
 
-    public override void VerifyAvailable() => VerifyAvailable(_launchOptions.Executable ?? Executable);
-
     public static void VerifyAvailable(string executable = Executable)
     {
         if (Capture(new AgentLaunchOptions { Executable = executable }, ["--version"]).ExitCode != 0)

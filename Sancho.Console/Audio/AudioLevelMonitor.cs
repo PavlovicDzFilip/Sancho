@@ -2,17 +2,11 @@ namespace Sancho.Console.Audio;
 
 public sealed class AudioLevelMonitor
 {
-    private const double SilenceThreshold = 0.004;
-
-
     private const double RailSampleThreshold = 0.999;
     private const double ClippedSampleFraction = 0.01;
 
 
     private const long MaximumClipUpdateGapMilliseconds = 1_000;
-
-
-    private static readonly TimeSpan SilenceWarnDelay = TimeSpan.FromSeconds(3);
 
 
     private static readonly TimeSpan ClippedWarnDelay = TimeSpan.FromSeconds(10);
@@ -23,7 +17,6 @@ public sealed class AudioLevelMonitor
     private readonly Func<long> _clock;
     private long _levelBits;
     private long _meanLevelBits;
-    private long _silentSince = -1;
     private readonly Lock _clipGate = new();
     private long _clippedSince = -1;
     private long _lastClippedUpdate = -1;
@@ -41,16 +34,6 @@ public sealed class AudioLevelMonitor
 
     public double MeanLevel =>
         BitConverter.Int64BitsToDouble(Interlocked.Read(ref _meanLevelBits));
-
-
-    public bool IsSilent
-    {
-        get
-        {
-            var since = Interlocked.Read(ref _silentSince);
-            return since >= 0 && _clock() - since > SilenceWarnDelay.TotalMilliseconds;
-        }
-    }
 
 
     public bool IsClipped
@@ -90,16 +73,6 @@ public sealed class AudioLevelMonitor
         {
             var meanLevel = Math.Max(sum / count, MeanLevel * DecayPerUpdate);
             Interlocked.Exchange(ref _meanLevelBits, BitConverter.DoubleToInt64Bits(meanLevel));
-        }
-
-        if (level < SilenceThreshold)
-        {
-            if (Interlocked.Read(ref _silentSince) < 0)
-                Interlocked.Exchange(ref _silentSince, _clock());
-        }
-        else
-        {
-            Interlocked.Exchange(ref _silentSince, -1);
         }
 
         var clipping = count > 0 && (double)railSamples / count >= ClippedSampleFraction;

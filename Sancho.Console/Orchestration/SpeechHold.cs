@@ -25,9 +25,6 @@ internal sealed class SpeechHold
         _lines.Add(new QueuedItem.Speech(text, fromMic));
     }
 
-    internal bool IsOpen(bool fromMic) =>
-        _streams.TryGetValue(fromMic, out var state) && state.Activity != StreamActivity.Quiet;
-
     internal bool IsDue(bool fromMic, long now) => _streams.TryGetValue(fromMic, out var state)
                                                    && state.Activity == StreamActivity.Quiet && now - state.EndedAt >=
                                                    (long)QuietPeriod.TotalMilliseconds;

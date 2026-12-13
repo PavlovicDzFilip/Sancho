@@ -254,9 +254,6 @@ public sealed partial class CodexAgentService : AgentService
     }
 
 
-    public override void VerifyAvailable() => CodexAgentService.VerifyAvailable();
-
-
     public static bool IsInstalled() => CodexCli.IsInstalled();
 
 

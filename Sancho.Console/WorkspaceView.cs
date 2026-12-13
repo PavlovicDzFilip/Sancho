@@ -383,15 +383,6 @@ internal static class WorkspaceView
     }
 
 
-    internal static IReadOnlyList<StyledLine> ComposeQueueRows(
-        IReadOnlyList<StyledLine> queued,
-        string? currentDelta,
-        string? hint,
-        string? hintAnsi,
-        int width)
-        => QueueFoldCache.Compose(queued, currentDelta, hint, hintAnsi, width, rawAppended: 0).Rows;
-
-
     internal static int QueueContentRows(int height, int rowCount)
         => Math.Clamp(rowCount, 3, QueueMaxContentRows(height));
 
@@ -399,9 +390,6 @@ internal static class WorkspaceView
     internal static int QueueMaxContentRows(int height)
         => Math.Min(8, Math.Max(3, height - PinnedRowCount - 2 - 4 - 2));
 
-
-    internal static IReadOnlyList<string> FoldLines(IEnumerable<string> lines, int width)
-        => TextFold.FoldLines(lines, width);
 
     private static Panel PanelFor(IEnumerable<StyledLine> rows)
         => new(ParagraphFor(rows))

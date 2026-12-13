@@ -162,12 +162,7 @@ internal abstract record ThreadResolution
     {
     }
 
-    internal virtual string? SessionId => null;
-
-    internal sealed record Resume(string Value) : ThreadResolution
-    {
-        internal override string SessionId => Value;
-    }
+    internal sealed record Resume(string Value) : ThreadResolution;
 
     internal sealed record Fresh : ThreadResolution;
 

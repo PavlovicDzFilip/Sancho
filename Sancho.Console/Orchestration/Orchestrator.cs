@@ -140,84 +140,6 @@ public sealed class Orchestrator
     private AgentWorkspace? WorkspaceFor(string id) => _roster.ById(id) ?? _roster.First;
 
 
-    internal IReadOnlyList<AgentWorkspace> Workspaces => _roster.All;
-
-    internal ChannelReader<(string AgentId, bool FromMic, IAsyncEnumerable<byte[]> Audio)>
-        RuntimeStreamsForTests
-        => _streamReader ?? throw new InvalidOperationException("Runtime streams are not initialized.");
-
-    internal int RuntimeStreamCountForTests => _streamMetrics?.Count ?? 0;
-
-    internal void CompleteRuntimeRegistrationsForTests() => _streamWriter?.TryComplete();
-
-    internal void StartRuntimeWorkspaceForTests(AgentWorkspace workspace)
-    {
-        if (_activeCts is null || _streamMetrics is null || _micFanOut is null || _othersFanOut is null)
-            throw new InvalidOperationException("Runtime workspace tests are not initialized.");
-
-        _workspaceStreamUnregister[workspace.Id] = RegisterWorkspaceStreams(
-            workspace, initialStreams: null, _streamMetrics, _micFanOut);
-        StartWorkspace(workspace, _activeCts.Token);
-    }
-
-    internal void PrepareRuntimeAgentTestSeam(CancellationTokenSource runLifetime)
-    {
-        _micFanOut = new StreamFanOut();
-        _othersFanOut = new StreamFanOut();
-        _streamMetrics = new ConcurrentDictionary<
-            (string AgentId, bool FromMic), TranscriptionStreamMetrics>();
-        var streams = Channel.CreateUnbounded<(
-            string AgentId, bool FromMic, IAsyncEnumerable<byte[]> Audio)>();
-        _streamReader = streams.Reader;
-        _streamWriter = streams.Writer;
-        _activeCts = runLifetime;
-        _captureCts = runLifetime;
-        _agentRuns.Clear();
-        _laneRuns.Clear();
-    }
-
-    internal async Task StopRuntimeAgentTestSeamAsync()
-    {
-        if (_activeCts is { } active)
-            await active.CancelAsync();
-        _streamWriter?.TryComplete();
-        _micFanOut?.Complete();
-        _othersFanOut?.Complete();
-        foreach (var workspace in _roster.All)
-        {
-            workspace.LocalLane.Stop();
-            workspace.LocalLane.Complete();
-        }
-
-        await Task.WhenAll(
-            _agentRuns.Values.Select(run => run.Task).Concat(_laneRuns.Values.Select(run => run.Task)));
-        foreach (var run in _agentRuns.Values.Concat(_laneRuns.Values))
-            run.Lifetime.Dispose();
-        foreach (var workspace in _roster.All)
-            workspace.Dispose();
-        _activeCts = null;
-        _captureCts = null;
-    }
-
-
-    internal AudioLevelMonitor OthersMonitor
-        => _roster.First?.OthersMonitor ?? throw new InvalidOperationException("No agent workspace exists.");
-
-
-    internal StreamMute MicMute
-        => _roster.First?.MicMute ?? throw new InvalidOperationException("No agent workspace exists.");
-
-
-    internal StreamMute OthersMute
-        => _roster.First?.OthersMute ?? throw new InvalidOperationException("No agent workspace exists.");
-
-
-    internal AgentInputQueue InputQueue => SelectedWorkspace.InputQueue;
-
-
-    internal AgentWorkspace Workspace => SelectedWorkspace;
-
-
     internal IAudioSource CreateAudioSource() => _audioSourceFactory.CreateCapture();
 
     public async Task RunAsync(CancellationToken ct)
@@ -578,9 +500,6 @@ public sealed class Orchestrator
             meetingModeDefault: false);
         _display.SetCreationDialog(_agentCreationDialog);
     }
-
-    internal AgentCreationDialog? AgentCreationDialogForTests => _agentCreationDialog;
-    internal SessionRenameDialog? SessionRenameDialogForTests => _sessionRenameDialog;
 
     private bool HandleSessionRenameCommand(SessionRenameDialog dialog, InputCommand command)
     {
@@ -1133,39 +1052,6 @@ public sealed class Orchestrator
     private readonly record struct QuitArm(string WorkspaceId, long Ticks);
 
 
-    internal void CommitTypedDraft() => SelectedWorkspace.CommitTypedDraft();
-
-
-    internal bool SubmitUtterance(string text, bool fromMic)
-    {
-        SelectedWorkspace.SpeechClock = Clock;
-        return SelectedWorkspace.SubmitUtterance(text, fromMic);
-    }
-
-
-    internal void TryFlushBuffer()
-    {
-        SelectedWorkspace.SpeechClock = Clock;
-        SelectedWorkspace.TryFlushBuffer();
-    }
-
-
-    internal Task ConsumeAgentEventsAsync(
-        IAsyncEnumerable<AgentEvent> events, CancellationTokenSource lifetime)
-        => Workspace.ConsumeAgentEventsAsync(events, lifetime);
-
-
-    internal Task ConsumeTranscriptionEvents(
-        IAsyncEnumerable<TranscriptionEvent> events,
-        CancellationTokenSource captureCts,
-        CancellationToken ct)
-        => ConsumeTranscriptionEventsCore(events, captureCts, ct);
-
-
-    internal Task ConsumeLocalCommandsAsync(CancellationToken ct)
-        => Workspace.LocalLane.RunAsync(ct);
-
-
     internal void RenderStatus()
     {
         if (WorkspaceFor(_display.SelectedAgentId) is { } workspace)
@@ -1173,9 +1059,6 @@ public sealed class Orchestrator
         else
             _display.Refresh();
     }
-
-
-    internal void PrintContinuedSession() => SelectedWorkspace.PrintContinuedSession();
 
 
     private async Task RunMultiTranscriptionLoopAsync(

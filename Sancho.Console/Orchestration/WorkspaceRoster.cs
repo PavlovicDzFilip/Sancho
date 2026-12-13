@@ -83,8 +83,4 @@ internal sealed class WorkspaceRoster
         lock (_gate) return _byId.GetValueOrDefault(id);
     }
 
-    internal AgentWorkspace? ByStreamId(string streamId)
-    {
-        lock (_gate) return _byStreamId.GetValueOrDefault(streamId);
-    }
 }

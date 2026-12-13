@@ -177,8 +177,6 @@ public sealed partial class CursorAgentService : AgentService
     }
 
 
-    public override void VerifyAvailable() => CursorAgentService.VerifyAvailable();
-
     internal sealed record CliLaunch(string Command, IReadOnlyList<string> PrefixArguments, string? InvokedAs = null)
     {
         public ProcessStartInfo CreateStartInfo(AgentLaunchOptions options)

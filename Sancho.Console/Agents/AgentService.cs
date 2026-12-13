@@ -39,5 +39,4 @@ public abstract class AgentService
     public abstract IReadOnlyList<(bool IsUser, string Text)> GetSessionMessages();
 
 
-    public abstract void VerifyAvailable();
 }

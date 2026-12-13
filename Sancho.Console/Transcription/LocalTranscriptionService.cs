@@ -2,7 +2,6 @@ using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
-using System.Diagnostics;
 using System.Threading.Channels;
 using System.Collections.Concurrent;
 using Microsoft.Extensions.Logging;
@@ -20,14 +19,6 @@ public sealed partial class LocalTranscriptionService(
 
     private readonly Lock _decodeLock = new();
 
-    private IReadOnlyDictionary<(string AgentId, bool FromMic), TranscriptionStreamMetrics> _lastStreamMetrics
-        = new Dictionary<(string AgentId, bool FromMic), TranscriptionStreamMetrics>();
-
-
-    internal IReadOnlyDictionary<(string AgentId, bool FromMic), TranscriptionStreamMetrics> StreamMetrics
-        => _lastStreamMetrics;
-
-
     private const int SilencePreRollSamples = CaptureSampleRate * 2;
 
 
@@ -36,77 +27,11 @@ public sealed partial class LocalTranscriptionService(
 
     private const int WhisperOverlapSamples = VadSampleRate;
 
-    public async IAsyncEnumerable<TranscriptionEvent> TranscribeAsync(
-        IAsyncEnumerable<byte[]> audioInput,
-        [EnumeratorCancellation] CancellationToken ct = default)
-    {
-        await foreach (var evt in WithoutAgentIds(
-                           TranscribeStreamsAsync([("single", true, audioInput)], ct: ct), ct))
-            yield return evt;
-    }
-
-
-    public async IAsyncEnumerable<TranscriptionEvent> TranscribeMeetingAsync(
-        IAsyncEnumerable<byte[]> micInput,
-        IAsyncEnumerable<byte[]> loopbackInput,
-        [EnumeratorCancellation] CancellationToken ct = default)
-    {
-        await foreach (var evt in WithoutAgentIds(
-                           TranscribeStreamsAsync(
-                               [("mic", true, micInput), ("others", false, loopbackInput)], ct: ct), ct))
-            yield return evt;
-    }
-
-    private static async IAsyncEnumerable<TranscriptionEvent> WithoutAgentIds(
-        IAsyncEnumerable<TranscriptionEvent> events,
-        [EnumeratorCancellation] CancellationToken ct)
-    {
-        await foreach (var evt in events.WithCancellation(ct))
-        {
-            yield return evt switch
-            {
-                TranscriptionEvent.Completed completed => completed with { AgentId = null },
-                TranscriptionEvent.SpeechDetected detected => detected with { AgentId = null },
-                TranscriptionEvent.Decoding decoding => decoding with { AgentId = null },
-                TranscriptionEvent.CandidateDropped dropped => dropped with { AgentId = null },
-                TranscriptionEvent.Connected connected => connected,
-                TranscriptionEvent.Reconnecting reconnecting => reconnecting,
-                TranscriptionEvent.Failed failed => failed,
-                TranscriptionEvent.Delta delta => delta,
-                _ => throw new UnreachableException($"Unknown transcription event: {evt.GetType().Name}")
-            };
-        }
-    }
-
-    internal async IAsyncEnumerable<TranscriptionEvent> TranscribeStreamsAsync(
-        IReadOnlyList<(string AgentId, bool FromMic, IAsyncEnumerable<byte[]> Audio)> streams,
-        IReadOnlyDictionary<(string AgentId, bool FromMic), TranscriptionStreamMetrics>? metrics = null,
-        [EnumeratorCancellation] CancellationToken ct = default)
-    {
-        metrics ??= streams.ToDictionary(
-            stream => (stream.AgentId, stream.FromMic), _ => new TranscriptionStreamMetrics());
-        _lastStreamMetrics = metrics;
-        var events = Channel.CreateUnbounded<TranscriptionEvent>(
-            new UnboundedChannelOptions { SingleWriter = false, SingleReader = true });
-        var producer = ProduceStreamsAsync(EnumerateStreams(streams), events.Writer, metrics, ct);
-        try
-        {
-            await foreach (var evt in events.Reader.ReadAllAsync(ct))
-                yield return evt;
-        }
-        finally
-        {
-            await producer;
-        }
-    }
-
-
     internal async IAsyncEnumerable<TranscriptionEvent> TranscribeStreamsAsync(
         ChannelReader<(string AgentId, bool FromMic, IAsyncEnumerable<byte[]> Audio)> streams,
         ConcurrentDictionary<(string AgentId, bool FromMic), TranscriptionStreamMetrics> metrics,
         [EnumeratorCancellation] CancellationToken ct = default)
     {
-        _lastStreamMetrics = metrics;
         var events = Channel.CreateUnbounded<TranscriptionEvent>(
             new UnboundedChannelOptions { SingleWriter = false, SingleReader = true });
         var producer = ProduceStreamsAsync(streams.ReadAllAsync(ct), events.Writer, metrics, ct);
@@ -119,14 +44,6 @@ public sealed partial class LocalTranscriptionService(
         {
             await producer;
         }
-    }
-
-    private static async IAsyncEnumerable<(string AgentId, bool FromMic, IAsyncEnumerable<byte[]> Audio)>
-        EnumerateStreams(IReadOnlyList<(string AgentId, bool FromMic, IAsyncEnumerable<byte[]> Audio)> streams)
-    {
-        foreach (var stream in streams)
-            yield return stream;
-        await Task.CompletedTask;
     }
 
     private async Task ProduceStreamsAsync(
@@ -203,7 +120,6 @@ public sealed partial class LocalTranscriptionService(
 
             await ConsumeStreamAsync(audioInput, chunk =>
             {
-                metrics?.ChunkReceived();
                 var samples = ToSamples(chunk);
                 pending.AddRange(samples);
                 if (!hadSpeech && pending.Count > SilencePreRollSamples)
@@ -278,17 +194,12 @@ public sealed partial class LocalTranscriptionService(
 
             string transcript;
             float[] decodedAudio;
-            metrics?.DecodeStarted();
             metrics?.DecodeActive();
-            var waitStart = Stopwatch.GetTimestamp();
             try
             {
                 lock (_decodeLock)
                 {
-                    metrics?.LockAcquired(Stopwatch.GetElapsedTime(waitStart));
-                    var decodeStart = Stopwatch.GetTimestamp();
                     (transcript, decodedAudio) = Decode(recognizer, pending);
-                    metrics?.DecodeCompleted(Stopwatch.GetElapsedTime(decodeStart));
                 }
             }
             finally

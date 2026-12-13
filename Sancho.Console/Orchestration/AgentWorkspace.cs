@@ -360,8 +360,7 @@ internal sealed class AgentWorkspace : IDisposable
                 {
                     var speech = _speechHold.For(fromMic);
                     if (speech.Length == 0 || !_speechHold.IsDue(fromMic, SpeechClock())) continue;
-                    if (_speechMetrics.TryGetValue(fromMic, out var metrics) &&
-                        (metrics.QueuedChunks > 0 || metrics.ActiveDecodes > 0)) continue;
+                    if (_speechMetrics.TryGetValue(fromMic, out var metrics) && metrics.ActiveDecodes > 0) continue;
                     if (!InputQueue.TrySendSpeech(speech, Agent.Send)) continue;
                     _speechHold.Remove(fromMic);
                     batch = speech;

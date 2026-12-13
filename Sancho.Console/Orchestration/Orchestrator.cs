@@ -1194,10 +1194,10 @@ public sealed class Orchestrator
     {
         var micMetrics = metrics.GetOrAdd((workspace.Id, true), _ => new TranscriptionStreamMetrics());
         workspace.SetStreamMetrics(true, micMetrics);
-        var micBuffer = new AgentStreamBuffer(
-            BufferedAudioSeconds * 1000 / AudioChunkMilliseconds, micMetrics);
-        micFanOut.Subscribe(workspace.Id, new GatedAudioWriter(micBuffer.Writer, workspace.MicMute));
-        var micStream = (workspace.Id, true, micBuffer.ReadAllAsync());
+        var micChannel = CreateAgentAudioChannel();
+        var micStreamLifetime = CancellationTokenSource.CreateLinkedTokenSource(_runCts?.Token ?? CancellationToken.None);
+        micFanOut.Subscribe(workspace.Id, new GatedAudioWriter(micChannel.Writer, workspace.MicMute));
+        var micStream = (workspace.Id, true, micChannel.Reader.ReadAllAsync(micStreamLifetime.Token));
 
         var cleaned = 0;
 
@@ -1206,7 +1206,9 @@ public sealed class Orchestrator
             if (Interlocked.Exchange(ref cleaned, 1) != 0)
                 return;
             micFanOut.Unsubscribe(workspace.Id);
-            micBuffer.Abort();
+            micStreamLifetime.Cancel();
+            micStreamLifetime.Dispose();
+            micChannel.Writer.TryComplete();
             metrics.TryRemove((workspace.Id, true), out _);
         }
 
@@ -1239,14 +1241,16 @@ public sealed class Orchestrator
     {
         var othersMetrics = metrics.GetOrAdd((workspace.Id, false), _ => new TranscriptionStreamMetrics());
         workspace.SetStreamMetrics(false, othersMetrics);
-        var buffer = new AgentStreamBuffer(
-            BufferedAudioSeconds * 1000 / AudioChunkMilliseconds, othersMetrics);
-        othersFanOut.Subscribe(workspace.Id, new GatedAudioWriter(buffer.Writer, workspace.OthersMute));
-        var stream = (workspace.Id, false, buffer.ReadAllAsync());
+        var channel = CreateAgentAudioChannel();
+        var streamLifetime = CancellationTokenSource.CreateLinkedTokenSource(_runCts?.Token ?? CancellationToken.None);
+        othersFanOut.Subscribe(workspace.Id, new GatedAudioWriter(channel.Writer, workspace.OthersMute));
+        var stream = (workspace.Id, false, channel.Reader.ReadAllAsync(streamLifetime.Token));
         if (!(_streamWriter?.TryWrite(stream) ?? false))
         {
             othersFanOut.Unsubscribe(workspace.Id);
-            buffer.Abort();
+            streamLifetime.Cancel();
+            streamLifetime.Dispose();
+            channel.Writer.TryComplete();
             metrics.TryRemove((workspace.Id, false), out _);
             throw new InvalidOperationException("Transcription streams are no longer accepting agents.");
         }
@@ -1264,13 +1268,24 @@ public sealed class Orchestrator
                 return;
             workspace.FailedEvent -= OnWorkspaceFailed;
             othersFanOut.Unsubscribe(workspace.Id);
-            buffer.Abort();
+            streamLifetime.Cancel();
+            streamLifetime.Dispose();
+            channel.Writer.TryComplete();
             metrics.TryRemove((workspace.Id, false), out _);
         }
 
         workspace.FailedEvent += OnWorkspaceFailed;
         return Unregister;
     }
+
+    private static Channel<byte[]> CreateAgentAudioChannel()
+        => Channel.CreateBounded<byte[]>(new BoundedChannelOptions(
+            BufferedAudioSeconds * 1000 / AudioChunkMilliseconds)
+        {
+            FullMode = BoundedChannelFullMode.DropOldest,
+            SingleReader = true,
+            SingleWriter = false
+        });
 
     private void RegisterOthersStreamUnderGate(
         AgentWorkspace workspace,

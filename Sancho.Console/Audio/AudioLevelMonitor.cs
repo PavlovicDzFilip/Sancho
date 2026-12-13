@@ -27,7 +27,6 @@ public sealed class AudioLevelMonitor
     private readonly Lock _clipGate = new();
     private long _clippedSince = -1;
     private long _lastClippedUpdate = -1;
-    private int _seenSignal;
 
 
     public AudioLevelMonitor(Func<long>? clock = null)
@@ -38,9 +37,6 @@ public sealed class AudioLevelMonitor
 
     public double Level =>
         BitConverter.Int64BitsToDouble(Interlocked.Read(ref _levelBits));
-
-
-    public bool HasSeenSignal => Volatile.Read(ref _seenSignal) != 0;
 
 
     public double MeanLevel =>
@@ -104,7 +100,6 @@ public sealed class AudioLevelMonitor
         else
         {
             Interlocked.Exchange(ref _silentSince, -1);
-            Volatile.Write(ref _seenSignal, 1);
         }
 
         var clipping = count > 0 && (double)railSamples / count >= ClippedSampleFraction;

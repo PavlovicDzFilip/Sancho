@@ -5,30 +5,11 @@ namespace Sancho.Console.Audio;
 
 public static partial class FfmpegDevices
 {
-    [GeneratedRegex("\"([^\"]+)\"\\s*\\(audio\\)")]
-    private static partial Regex DirectShowAudioDevicePattern();
-
     [GeneratedRegex(@"\[(\d+)\]\s+(.+?)\s*$")]
     private static partial Regex AvFoundationAudioDevicePattern();
 
 
     public sealed record Device(string Name, int Index);
-
-
-    public static IReadOnlyList<Device> ListDshowAudioDevices()
-    {
-        var lines = RunLister("-list_devices", "true", "-f", "dshow", "-i", "dummy");
-
-        var devices = new List<Device>();
-        foreach (var line in lines)
-        {
-            var match = DirectShowAudioDevicePattern().Match(line);
-            if (match.Success)
-                devices.Add(new Device(match.Groups[1].Value, devices.Count));
-        }
-
-        return devices.DistinctBy(d => d.Name).ToList();
-    }
 
 
     public static IReadOnlyList<Device> ListAvFoundationAudioDevices()

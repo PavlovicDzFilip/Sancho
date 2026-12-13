@@ -9,15 +9,11 @@ internal sealed class TranscriptionStreamMetrics
     private long _decodesCompleted;
     private long _decodeTicks;
     private long _lockWaitTicks;
-    private long _droppedChunks;
-    private long _queuedChunks;
     private long _activeDecodes;
 
     internal long ChunksReceived => Interlocked.Read(ref _chunksReceived);
     internal long DecodesAttempted => Interlocked.Read(ref _decodesAttempted);
     internal long DecodesCompleted => Interlocked.Read(ref _decodesCompleted);
-    internal long DroppedChunks => Interlocked.Read(ref _droppedChunks);
-    internal long QueuedChunks => Interlocked.Read(ref _queuedChunks);
     internal long ActiveDecodes => Interlocked.Read(ref _activeDecodes);
 
     internal TimeSpan DecodeTime =>
@@ -38,9 +34,6 @@ internal sealed class TranscriptionStreamMetrics
     internal void LockAcquired(TimeSpan elapsed)
         => Interlocked.Add(ref _lockWaitTicks, (long)(elapsed.TotalSeconds * Stopwatch.Frequency));
 
-    internal void AddDroppedChunks(long count = 1) => Interlocked.Add(ref _droppedChunks, count);
-    internal void ChunkQueued() => Interlocked.Increment(ref _queuedChunks);
-    internal void ChunkConsumed() => Interlocked.Decrement(ref _queuedChunks);
     internal void DecodeActive() => Interlocked.Increment(ref _activeDecodes);
     internal void DecodeInactive() => Interlocked.Decrement(ref _activeDecodes);
 }

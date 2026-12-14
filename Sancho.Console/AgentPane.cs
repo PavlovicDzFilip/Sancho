@@ -2,6 +2,7 @@ using Sancho.Console.Input;
 
 namespace Sancho.Console;
 
+// TODO: Remove
 internal sealed record AgentDescriptor(
     string Id,
     int Number,

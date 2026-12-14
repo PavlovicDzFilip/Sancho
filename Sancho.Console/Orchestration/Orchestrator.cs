@@ -1,11 +1,10 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Threading.Channels;
-using System.Collections.Concurrent;
 using Microsoft.Extensions.Logging;
 using Sancho.Console.Agents;
 using Sancho.Console.Audio;
 using Sancho.Console.Audio.Linux;
-using Sancho.Console.Config;
 using Sancho.Console.Input;
 using Sancho.Console.Transcription;
 
@@ -44,12 +43,9 @@ public sealed class Orchestrator
     private readonly Func<int, AgentCreationChoice, (AgentWorkspace Workspace, AgentConfig Entry)>?
         _createConfiguredWorkspace;
 
+    private readonly AgentBuilderFactory _agentBuilderFactory;
+
     private readonly Action<IReadOnlyList<AgentConfig>>? _persistRoster;
-    private readonly IReadOnlyList<IAgentBuilder> _agentBuilders;
-    private readonly string? _defaultBackend;
-    private readonly string _launchDirectory;
-    private readonly Func<string, bool>? _pickerDirectoryExists;
-    private readonly Func<string, string[]>? _pickerGetDirectories;
     private readonly List<AgentConfig> _rosterEntries;
     private readonly ConcurrentDictionary<string, (CancellationTokenSource Lifetime, Task Task)> _agentRuns = [];
     private readonly ConcurrentDictionary<string, (CancellationTokenSource Lifetime, Task Task)> _laneRuns = [];
@@ -89,17 +85,14 @@ public sealed class Orchestrator
         Display display,
         AudioLevelMonitor micMonitor,
         ILogger<Orchestrator> logger,
+        AgentBuilderFactory agentBuilderFactory,
         IReadOnlyList<AgentConfig>? rosterEntries = null,
         Func<int, string?, string, (AgentWorkspace Workspace, AgentConfig Entry)>? createWorkspace = null,
         Action<IReadOnlyList<AgentConfig>>? persistRoster = null,
         KeyboardInput? keyboard = null,
-        IReadOnlyList<IAgentBuilder>? agentBuilders = null,
-        string? defaultBackend = null,
-        string? launchDirectory = null,
-        Func<string, bool>? pickerDirectoryExists = null,
-        Func<string, string[]>? pickerGetDirectories = null,
         Func<int, AgentCreationChoice, (AgentWorkspace Workspace, AgentConfig Entry)>? createConfiguredWorkspace =
-            null)
+            null
+    )
     {
         _audioSourceFactory = audioSourceFactory;
         _transcriptionService = transcriptionService;
@@ -110,12 +103,8 @@ public sealed class Orchestrator
         _rosterEntries = [.. rosterEntries ?? []];
         _createWorkspace = createWorkspace;
         _createConfiguredWorkspace = createConfiguredWorkspace;
+        _agentBuilderFactory = agentBuilderFactory;
         _persistRoster = persistRoster;
-        _agentBuilders = agentBuilders ?? [];
-        _defaultBackend = defaultBackend;
-        _launchDirectory = launchDirectory ?? Directory.GetCurrentDirectory();
-        _pickerDirectoryExists = pickerDirectoryExists;
-        _pickerGetDirectories = pickerGetDirectories;
         _keyboard = keyboard ?? new KeyboardInput();
 
         foreach (var workspace in workspaces)
@@ -473,14 +462,7 @@ public sealed class Orchestrator
 
     private void OpenAgentCreationDialog()
     {
-        _agentCreationDialog = new AgentCreationDialog(
-            _agentBuilders,
-            _defaultBackend,
-            _launchDirectory,
-            _pickerDirectoryExists,
-            _pickerGetDirectories,
-            meetingModeAvailable: true,
-            meetingModeDefault: false);
+        _agentCreationDialog = new AgentCreationDialog(_agentBuilderFactory);
         _display.SetCreationDialog(_agentCreationDialog);
     }
 

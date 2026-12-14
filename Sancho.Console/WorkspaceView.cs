@@ -197,9 +197,7 @@ internal static class WorkspaceView
         else
         {
             var settings = $"Backend: {dialog.SelectedBackend} | Permission: {dialog.PermissionLabel}";
-            lines.Add(new StyledLine(dialog.MeetingModeAvailable
-                ? $"{settings} | Meeting [{(dialog.MeetingMode ? "x" : " ")}] Space"
-                : $"{settings} | Meeting unavailable"));
+            lines.Add(new StyledLine($"{settings} | Meeting [{(dialog.MeetingMode ? "x" : " ")}] Space"));
             lines.Add(new StyledLine(dialog.CurrentDirectory));
             if (dialog.AdditionalArguments.Count > 0)
                 lines.Add(new StyledLine("Backend options: " + string.Join(" | ", dialog.AdditionalArguments)));

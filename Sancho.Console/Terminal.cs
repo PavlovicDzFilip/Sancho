@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 
 namespace Sancho.Console;
 
-internal static class TerminalSupport
+internal static class Terminal
 {
     private const int StdOutputHandle = -11;
     private const uint EnableVirtualTerminalProcessing = 0x0004;

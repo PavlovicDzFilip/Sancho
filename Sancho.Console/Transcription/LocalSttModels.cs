@@ -30,7 +30,7 @@ public sealed class LocalSttModels(ILogger<LocalSttModels> logger, WhisperModelS
 
     public async Task<string?> EnsureDownloadedAsync(CancellationToken ct)
     {
-        var dir = Path.Combine(SanchoPaths.ModelsDir, Spec.ModelDirName);
+        var dir = Path.Combine(SanchoPaths.SpeechModelsDir, Spec.ModelDirName);
         Directory.CreateDirectory(dir);
 
         var files = Files;
@@ -70,7 +70,7 @@ public sealed class LocalSttModels(ILogger<LocalSttModels> logger, WhisperModelS
     {
         try
         {
-            var old = Path.Combine(SanchoPaths.ModelsDir, SupersededModelDirName);
+            var old = Path.Combine(SanchoPaths.SpeechModelsDir, SupersededModelDirName);
             if (Directory.Exists(old))
                 Directory.Delete(old, recursive: true);
         }

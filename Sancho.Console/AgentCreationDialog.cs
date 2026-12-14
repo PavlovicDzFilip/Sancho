@@ -40,39 +40,22 @@ internal abstract record AgentCreationChoice(string Directory)
 
 internal sealed class AgentCreationDialog
 {
-    private readonly IAgentBuilder[] _builders;
+    private readonly IEnumerable<IAgentBuilder> _builders;
     private readonly string[] _backends;
-    private readonly bool _meetingModeAvailable;
     private readonly List<string> _additionalArguments = [];
     private readonly StringBuilder _rawArgumentBuffer = new();
-    private readonly Func<string, bool> _directoryExists;
-    private readonly Func<string, string[]> _getDirectories;
     private int _selectedIndex;
     private int _selectedPermissionIndex;
     private bool _meetingMode;
 
     internal AgentCreationDialog(
-        IReadOnlyList<IAgentBuilder> builders,
-        string? defaultBackend,
-        string launchDirectory,
-        Func<string, bool>? directoryExists = null,
-        Func<string, string[]>? getDirectories = null,
-        bool meetingModeAvailable = false,
-        bool meetingModeDefault = false)
+        AgentBuilderFactory agentBuilderFactory)
     {
-        _builders = builders.ToArray();
+        _builders = agentBuilderFactory.Builders;
         _backends = _builders.Select(builder => builder.Name).ToArray();
-        _meetingModeAvailable = meetingModeAvailable;
-        _meetingMode = _meetingModeAvailable && meetingModeDefault;
-        _directoryExists = directoryExists ?? Directory.Exists;
-        _getDirectories = getDirectories ?? Directory.GetDirectories;
-        CurrentDirectory = NormalizeDirectory(launchDirectory);
+        CurrentDirectory = Directory.GetCurrentDirectory();
         Stage = AgentCreationStage.Backend;
-        _selectedIndex = Array.FindIndex(
-            _backends,
-            backend => string.Equals(backend, defaultBackend, StringComparison.OrdinalIgnoreCase));
-        if (_selectedIndex < 0)
-            _selectedIndex = 0;
+        _selectedIndex = 0;
         RefreshDirectoryRows();
         if (_backends.Length == 0)
             Error = "No supported agent CLIs were found on PATH.";
@@ -160,26 +143,12 @@ internal sealed class AgentCreationDialog
         switch (row.Kind)
         {
             case AgentCreationDirectoryRowKind.Child:
-                if (!_directoryExists(row.Path!))
-                {
-                    Error = "This directory no longer exists.";
-                    RefreshDirectoryRows();
-                    return;
-                }
-
                 Choice = CreateBackendChoice(row.Path!);
                 return;
             case AgentCreationDirectoryRowKind.Parent:
                 Navigate(row.Path!);
                 return;
             case AgentCreationDirectoryRowKind.UseCurrent:
-                if (!_directoryExists(CurrentDirectory))
-                {
-                    Error = "This directory no longer exists.";
-                    RefreshDirectoryRows();
-                    return;
-                }
-
                 Choice = CreateBackendChoice(CurrentDirectory);
                 return;
             default:
@@ -237,7 +206,6 @@ internal sealed class AgentCreationDialog
     internal string PermissionLabel => PermissionChoices[SelectedPermissionChoiceIndex].Label;
     internal IReadOnlyList<string> AdditionalArguments => _additionalArguments;
     internal string RawArgumentBuffer => _rawArgumentBuffer.ToString();
-    internal bool MeetingModeAvailable => _meetingModeAvailable;
     internal bool MeetingMode => _meetingMode;
 
     private int SelectedPermissionChoiceIndex
@@ -251,7 +219,7 @@ internal sealed class AgentCreationDialog
 
     internal void ToggleMeetingMode()
     {
-        if (Stage == AgentCreationStage.Directory && _meetingModeAvailable)
+        if (Stage == AgentCreationStage.Directory)
             _meetingMode = !_meetingMode;
     }
 
@@ -343,14 +311,7 @@ internal sealed class AgentCreationDialog
     {
         try
         {
-            var normalized = NormalizeDirectory(directory);
-            if (!_directoryExists(normalized))
-            {
-                Error = $"Directory '{normalized}' does not exist.";
-                return;
-            }
-
-            CurrentDirectory = normalized;
+            CurrentDirectory = directory;
             _selectedIndex = 0;
             RefreshDirectoryRows();
             Error = null;
@@ -363,49 +324,21 @@ internal sealed class AgentCreationDialog
 
     private void RefreshDirectoryRows()
     {
-        try
+        var rows = new List<AgentCreationDirectoryRow>
         {
-            if (!_directoryExists(CurrentDirectory))
-            {
-                DirectoryRows =
-                [
-                    new AgentCreationDirectoryRow(
-                        AgentCreationDirectoryRowKind.UseCurrent, "Use this directory", CurrentDirectory)
-                ];
-                Error = $"Directory '{CurrentDirectory}' does not exist.";
-                return;
-            }
+            new(
+                AgentCreationDirectoryRowKind.UseCurrent,
+                "Use this directory",
+                CurrentDirectory)
+        };
 
-            var rows = new List<AgentCreationDirectoryRow>
-            {
-                new(
-                    AgentCreationDirectoryRowKind.UseCurrent,
-                    "Use this directory",
-                    CurrentDirectory)
-            };
-
-            rows.AddRange(_getDirectories(CurrentDirectory)
-                .OrderBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
-                .Select(path => new AgentCreationDirectoryRow(
-                    AgentCreationDirectoryRowKind.Child,
-                    Path.GetFileName(path),
-                    path)));
-            Error = null;
-            DirectoryRows = rows;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
-        {
-            Error = $"Could not list subdirectories: {ex.Message}";
-            DirectoryRows =
-            [
-                new AgentCreationDirectoryRow(
-                    AgentCreationDirectoryRowKind.UseCurrent,
-                    "Use this directory",
-                    CurrentDirectory)
-            ];
-        }
+        rows.AddRange(Directory.GetDirectories(CurrentDirectory)
+            .OrderBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
+            .Select(path => new AgentCreationDirectoryRow(
+                AgentCreationDirectoryRowKind.Child,
+                Path.GetFileName(path),
+                path)));
+        Error = null;
+        DirectoryRows = rows;
     }
-
-    private static string NormalizeDirectory(string directory)
-        => Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
 }

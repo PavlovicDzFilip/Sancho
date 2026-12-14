@@ -14,7 +14,6 @@ using Serilog;
 using Serilog.Core;
 using Spectre.Console;
 
-
 try
 {
     Console.OutputEncoding = Encoding.UTF8;
@@ -57,7 +56,6 @@ static string? ResolveAgent(SanchoConfig stored)
         case 1:
         {
             var only = available[0];
-            ConfigStore.Save(stored with { Agent = only.Name });
             AnsiConsole.MarkupLine(
                 $"[grey]No agent configured — found {only.Name}; using it. " +
                 "Change it with 'sancho config set agent <name>'.[/]");
@@ -71,7 +69,6 @@ static string? ResolveAgent(SanchoConfig stored)
                     .Title("Multiple agents found — choose the one to use")
                     .UseConverter(a => $"{a.Name}  ({Markup.Escape(a.InstallHint)})")
                     .AddChoices(available));
-            ConfigStore.Save(stored with { Agent = chosen.Name });
             AnsiConsole.MarkupLine(
                 $"[grey]Saved 'agent: {chosen.Name}' — change it with 'sancho config set agent <name>'.[/]");
             return chosen.Name;
@@ -82,76 +79,10 @@ static string? ResolveAgent(SanchoConfig stored)
 
 async Task<int> Run()
 {
-    TerminalSupport.EnsureAnsiSupport();
+    Terminal.EnsureAnsiSupport();
 
-    var targetDir = Path.TrimEndingDirectorySeparator(Directory.GetCurrentDirectory());
-
-    var stored = ConfigStore.Load();
-    var interactiveRun = !Console.IsInputRedirected;
-
-
-    IReadOnlyList<AgentConfig>? roster;
-    try
-    {
-        roster = AgentConfigStore.Load(targetDir, defaultBackend: stored.Agent);
-    }
-    catch (AgentConfigException ex)
-    {
-        AnsiConsole.MarkupLine($"[red]{Markup.Escape(ex.Message)}[/]");
-        return 2;
-    }
-
-    var needsGlobalBackend = roster is null
-                             || roster.Any(entry => string.IsNullOrWhiteSpace(entry.Backend));
-    string? globalBackend = roster?.FirstOrDefault()?.Backend ?? stored.Agent;
-    if (needsGlobalBackend)
-    {
-        globalBackend = ResolveAgent(stored);
-        if (globalBackend is null)
-            return 2;
-    }
-
-    if (roster is not null && globalBackend is not null)
-        roster = roster.Select(entry => string.IsNullOrWhiteSpace(entry.Backend)
-                ? entry with { Backend = globalBackend }
-                : entry)
-            .ToArray();
-
-
-    var planned = new List<PlannedAgent>();
-    if (roster is null && !interactiveRun)
-    {
-        var displayName = AgentConfigStore.NameFor(targetDir);
-        planned.Add(new PlannedAgent(
-            new AgentConfig(
-                displayName,
-                globalBackend!,
-                targetDir)
-            {
-                Others = false
-            },
-            new AgentDescriptor(targetDir, 1, displayName),
-            MissingDirectory: false));
-    }
-    else if (roster is not null)
-    {
-        for (var index = 0; index < roster.Count; index++)
-        {
-            var entry = roster[index];
-            var missingDirectory = !Directory.Exists(entry.Directory);
-            planned.Add(new PlannedAgent(
-                entry,
-                new AgentDescriptor(entry.Name, index + 1, entry.Name),
-                MissingDirectory: missingDirectory));
-
-
-            if (missingDirectory)
-                AnsiConsole.MarkupLine(
-                    $"[grey]Agent '{Markup.Escape(entry.Name)}': directory '{Markup.Escape(entry.Directory)}' does not exist — this agent is unavailable.[/]");
-        }
-    }
-
-
+    var agents = await AgentConfigStore.LoadAsync();
+    // TODO: Move to agent builders
     if (!OperatingSystem.IsWindows())
     {
         try
@@ -165,48 +96,21 @@ async Task<int> Run()
         }
     }
 
-
-    foreach (var agent in planned)
-    {
-        var backend = agent.Entry.Backend;
-        if (agent.MissingDirectory || backend is null || backend == "dummy")
-            continue;
-
-        if (!AgentDetector.IsBackendOnPath(backend))
-            continue;
-
-        try
-        {
-            var (promptPath, promptCreated) = ClaudeCodeAgentService.EnsureSystemPrompt(agent.Entry.Directory);
-            if (promptCreated)
-                AnsiConsole.MarkupLine(
-                    $"[grey]Created {Path.GetFileName(promptPath)} in {Markup.Escape(agent.Entry.Directory)} with the default system prompt — edit it to customize.[/]");
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            AnsiConsole.MarkupLine($"[red]{Markup.Escape(ex.Message)}[/]");
-            return 2;
-        }
-    }
-
-
     var services = new ServiceCollection();
     services.AddLogging(builder =>
     {
         builder.ClearProviders();
-
-
         builder.AddSerilog(ConsoleLogging.CreateLogger(), dispose: true);
     });
-    services.AddSingleton(stored);
-    services.AddSingleton(new Display(
-        planned.Select(agent => agent.Descriptor).ToArray(),
-        showRoster: roster is not null || interactiveRun));
+
+    services.AddSingleton(new Display());
     services.AddSingleton<AudioLevelMonitor>();
     services.AddSingleton(sp => new AudioSourceFactory(sp.GetRequiredService<ILoggerFactory>()));
     services.AddSingleton<ILocalCommandRunner, ShellCommandRunner>();
+    services.AddSingleton(WhisperModels.Medium);
     services.AddSingleton<LocalSttModels>();
     services.AddSingleton<LocalTranscriptionService>();
+    services.AddSingleton<AgentBuilderFactory>();
 
     try
     {
@@ -218,32 +122,8 @@ async Task<int> Run()
         var commandRunner = provider.GetRequiredService<ILocalCommandRunner>();
 
 
-        var factory = new AgentBuilderFactory(planned.Select(agent => agent.Entry), loggerFactory);
-        var micMute = new StreamMute();
-        var othersMute = new StreamMute();
+        var factory = new AgentBuilderFactory([], loggerFactory);
         var workspaces = new List<AgentWorkspace>();
-        foreach (var plannedAgent in planned)
-        {
-            var entry = plannedAgent.Entry;
-            var agent = factory.Build(entry);
-            var workspace = new AgentWorkspace(
-                plannedAgent.Descriptor,
-                agent,
-                entry.Directory,
-                subscribesToOthers: entry.Others,
-                micMute,
-                othersMute,
-                display,
-                micMonitor,
-                commandRunner,
-                loggerFactory);
-            workspace.InitializeDisplay();
-            if (plannedAgent.MissingDirectory)
-                workspace.Fail($"Directory '{entry.Directory}' does not exist.");
-            workspaces.Add(workspace);
-        }
-
-        var runtimeEntries = planned.Select(agent => agent.Entry).ToList();
 
         (AgentWorkspace Workspace, AgentConfig Entry) CreateRuntimeWorkspace(
             int number, AgentCreationChoice choice)
@@ -256,27 +136,13 @@ async Task<int> Run()
             };
             var backendChoice = (AgentCreationChoice.BackendChoice)choice;
             var permissionMode = backendChoice.PermissionMode;
-            var additionalArguments = backendChoice.AdditionalArguments.ToArray();
-            var meetingMode = backendChoice.MeetingMode;
-            var leaf = AgentConfigStore.NameFor(directory);
-            var names = runtimeEntries.Select(entry => entry.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var name = leaf;
-            for (var suffix = 2; names.Contains(name); suffix++)
-                name = $"{leaf}#{suffix}";
+            var entry = new AgentConfig("New Agent", backend, directory, null!, permissionMode);
 
-            var entry = new AgentConfig(name, backend, directory)
-            {
-                SessionId = null,
-                Permission = permissionMode,
-                AdditionalArguments = additionalArguments,
-                Others = meetingMode
-            };
-            if (backend != "dummy")
-                ClaudeCodeAgentService.EnsureSystemPrompt(directory);
+            ClaudeCodeAgentService.EnsureSystemPrompt(directory);
 
             var agent = factory.Build(entry);
 
-            var descriptor = new AgentDescriptor(name, number, name);
+            var descriptor = new AgentDescriptor("name", number, "987AB16E-DB8C-4E41-A02B-7C5FF13944B0");
             var workspace = new AgentWorkspace(
                 descriptor,
                 agent,
@@ -294,11 +160,6 @@ async Task<int> Run()
         void PersistRuntimeRoster(IReadOnlyList<AgentConfig> entries)
         {
             AgentConfigStore.Save(entries);
-            lock (runtimeEntries)
-            {
-                runtimeEntries.Clear();
-                runtimeEntries.AddRange(entries);
-            }
         }
 
         using var cts = new CancellationTokenSource();
@@ -326,11 +187,8 @@ async Task<int> Run()
             display,
             micMonitor,
             provider.GetRequiredService<ILogger<Orchestrator>>(),
-            runtimeEntries,
             persistRoster: PersistRuntimeRoster,
-            agentBuilders: factory.Builders,
-            defaultBackend: globalBackend,
-            launchDirectory: targetDir,
+            agentBuilderFactory: factory,
             createConfiguredWorkspace: CreateRuntimeWorkspace);
 
         await orchestrator.RunAsync(cts.Token);
@@ -345,12 +203,6 @@ async Task<int> Run()
 }
 
 return await Run();
-
-
-internal sealed record PlannedAgent(
-    AgentConfig Entry,
-    AgentDescriptor Descriptor,
-    bool MissingDirectory);
 
 
 internal static class ConsoleLogging

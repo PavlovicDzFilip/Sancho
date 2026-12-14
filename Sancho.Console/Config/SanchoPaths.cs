@@ -11,11 +11,8 @@ public static class SanchoPaths
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".sancho");
 
 
-    public static string ConfigFile => Path.Combine(ConfigDir, "config.json");
-
-
     public static string AgentsFile => Path.Combine(ConfigDir, "agents.json");
 
 
-    public static string ModelsDir => Path.Combine(ConfigDir, "models");
+    public static string SpeechModelsDir => Path.Combine(ConfigDir, "speech-models");
 }

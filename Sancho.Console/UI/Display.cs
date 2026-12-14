@@ -1,7 +1,7 @@
 using System.Text;
 using Sancho.Console.Input;
 
-namespace Sancho.Console;
+namespace Sancho.Console.UI;
 
 public sealed class Display : IDisposable
 {

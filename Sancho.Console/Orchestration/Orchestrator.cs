@@ -7,6 +7,7 @@ using Sancho.Console.Audio;
 using Sancho.Console.Audio.Linux;
 using Sancho.Console.Input;
 using Sancho.Console.Transcription;
+using Sancho.Console.UI;
 
 namespace Sancho.Console.Orchestration;
 

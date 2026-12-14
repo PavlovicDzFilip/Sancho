@@ -10,6 +10,7 @@ using Sancho.Console.Config;
 using Sancho.Console.LocalCommands;
 using Sancho.Console.Orchestration;
 using Sancho.Console.Transcription;
+using Sancho.Console.UI;
 using Serilog;
 using Serilog.Core;
 using Spectre.Console;
@@ -205,11 +206,14 @@ async Task<int> Run()
 return await Run();
 
 
-internal static class ConsoleLogging
+namespace Sancho.Console
 {
-    internal static Logger CreateLogger() =>
-        new LoggerConfiguration()
-            .MinimumLevel.Information()
-            .WriteTo.Console(outputTemplate: "{Message:lj}{NewLine}{Exception}")
-            .CreateLogger();
+    internal static class ConsoleLogging
+    {
+        internal static Logger CreateLogger() =>
+            new LoggerConfiguration()
+                .MinimumLevel.Information()
+                .WriteTo.Console(outputTemplate: "{Message:lj}{NewLine}{Exception}")
+                .CreateLogger();
+    }
 }

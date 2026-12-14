@@ -1,5 +1,6 @@
-using Microsoft.Extensions.Logging;
 using System.Runtime.CompilerServices;
+using System.Threading.Channels;
+using Microsoft.Extensions.Logging;
 
 namespace Sancho.Console.Agents;
 
@@ -9,11 +10,10 @@ public sealed class AgentBuilderFactory
 
     public AgentBuilderFactory(
         IEnumerable<AgentConfig> configurations,
-        ILoggerFactory loggerFactory,
-        string? path = null)
+        ILoggerFactory loggerFactory)
     {
         Configurations = configurations.ToArray();
-        _builders = CreateBuilders(loggerFactory, path)
+        _builders = CreateBuilders(loggerFactory)
             .ToDictionary(builder => builder.Name, StringComparer.OrdinalIgnoreCase);
     }
 
@@ -44,11 +44,11 @@ public sealed class AgentBuilderFactory
         }
     }
 
-    private static IEnumerable<IAgentBuilder> CreateBuilders(ILoggerFactory loggerFactory, string? path)
+    private static IEnumerable<IAgentBuilder> CreateBuilders(ILoggerFactory loggerFactory)
     {
         foreach (var supported in AgentDetector.Supported)
         {
-            var available = AgentDetector.IsBackendOnPath(supported.Name, path);
+            var available = AgentDetector.IsBackendOnPath(supported.Name);
             if (!available)
                 continue;
 
@@ -103,8 +103,8 @@ public sealed class AgentBuilderFactory
 
     private sealed class UnavailableAgent(string failure) : IAgent
     {
-        private readonly System.Threading.Channels.Channel<string> _messages =
-            System.Threading.Channels.Channel.CreateUnbounded<string>();
+        private readonly Channel<string> _messages =
+            Channel.CreateUnbounded<string>();
 
         public string? SessionId => null;
 

@@ -5,6 +5,7 @@ using Sancho.Console.Audio;
 using Sancho.Console.Input;
 using Sancho.Console.LocalCommands;
 using Sancho.Console.Transcription;
+using Sancho.Console.UI;
 
 namespace Sancho.Console.Orchestration;
 

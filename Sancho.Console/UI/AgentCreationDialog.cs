@@ -1,7 +1,7 @@
 using System.Text;
 using Sancho.Console.Agents;
 
-namespace Sancho.Console;
+namespace Sancho.Console.UI;
 
 internal enum AgentCreationStage
 {

@@ -45,10 +45,4 @@ public static class AgentConfigStore
             throw new AgentConfigException($"Could not load agents file '{path}': {ex.Message}");
         }
     }
-
-    internal static string NameFor(string directory)
-    {
-        var leaf = Path.GetFileName(directory);
-        return string.IsNullOrEmpty(leaf) ? directory : leaf;
-    }
 }

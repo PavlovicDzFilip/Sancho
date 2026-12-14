@@ -1,4 +1,4 @@
-namespace Sancho.Console;
+namespace Sancho.Console.UI;
 
 public enum ScrollDirection
 {

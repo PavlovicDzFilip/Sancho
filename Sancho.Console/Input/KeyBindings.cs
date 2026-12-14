@@ -1,3 +1,5 @@
+using Sancho.Console.UI;
+
 namespace Sancho.Console.Input;
 
 public static class KeyBindings

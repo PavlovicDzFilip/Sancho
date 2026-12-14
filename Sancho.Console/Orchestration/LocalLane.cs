@@ -1,6 +1,7 @@
 using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
 using Sancho.Console.LocalCommands;
+using Sancho.Console.UI;
 
 namespace Sancho.Console.Orchestration;
 

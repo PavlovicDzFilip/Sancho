@@ -1,18 +1,14 @@
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
 
 namespace Sancho.Console.Agents;
 
-public sealed partial class HermesAgentService : AgentService
+internal sealed class HermesAgentService : IAgent
 {
     private const string Executable = "hermes";
-
-    [GeneratedRegex(@"\b\d{8}_\d{6}_[0-9a-fA-F]+\b")]
-    private static partial Regex SessionIdPattern();
 
     private readonly string? _resumeSessionId;
     private readonly ILogger<HermesAgentService> _logger;
@@ -31,9 +27,9 @@ public sealed partial class HermesAgentService : AgentService
         _launchOptions = launchOptions ?? new AgentLaunchOptions();
     }
 
-    public override bool ContinueSession => _resumeSessionId is not null;
+    public string? SessionId => Volatile.Read(ref _sessionId);
 
-    public override bool Interrupt()
+    public bool Interrupt()
     {
         var turn = Volatile.Read(ref _activeTurn);
         if (turn is null)
@@ -56,7 +52,7 @@ public sealed partial class HermesAgentService : AgentService
         }
     }
 
-    public override void Send(string sentence)
+    public void Send(string sentence)
     {
         if (Interlocked.CompareExchange(ref _ready, 0, 1) != 1)
             throw new InvalidOperationException("hermes is not ready to accept input.");
@@ -64,7 +60,7 @@ public sealed partial class HermesAgentService : AgentService
             throw new InvalidOperationException("Agent event stream has stopped.");
     }
 
-    public override async IAsyncEnumerable<AgentEvent> RunAsync([EnumeratorCancellation] CancellationToken ct = default)
+    public async IAsyncEnumerable<AgentEvent> RunAsync([EnumeratorCancellation] CancellationToken ct = default)
     {
         var events = Channel.CreateUnbounded<AgentEvent>();
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -78,83 +74,6 @@ public sealed partial class HermesAgentService : AgentService
             await lifetime.CancelAsync();
             await worker;
         }
-    }
-
-    public override IReadOnlyList<SessionSummary> ListSessions(string targetDirectory) =>
-        ParseSessionList(Capture(_launchOptions, ["sessions", "list", "--workspace", Path.GetFullPath(targetDirectory)])
-            .Output);
-
-    public static IReadOnlyList<SessionSummary> ListSessions() =>
-        ParseSessionList(Capture(new AgentLaunchOptions(), ["sessions", "list"]).Output);
-
-    internal static IReadOnlyList<SessionSummary> ParseSessionList(string output)
-    {
-        var sessions = new List<SessionSummary>();
-        foreach (var line in output.Split('\n'))
-        {
-            var match = SessionIdPattern().Match(line);
-            if (!match.Success) continue;
-            var preview = line.Replace(match.Value, "").Trim(' ', '|', '-', '\t', '\r');
-            sessions.Add(new SessionSummary(match.Value, DateTime.MinValue, null,
-                preview.Length > 0 ? preview : "(session)"));
-        }
-
-        return sessions;
-    }
-
-    public override IReadOnlyList<(bool IsUser, string Text)> GetSessionMessages()
-    {
-        if (_sessionId is null) return Array.Empty<(bool, string)>();
-        var export = Path.Combine(Path.GetTempPath(), $"sancho-hermes-{Guid.NewGuid():N}.jsonl");
-        try
-        {
-            var result = Capture(_launchOptions, ["sessions", "export", export, "--session-id", _sessionId]);
-            return result.ExitCode == 0 && File.Exists(export) ? ReadExport(export) : Array.Empty<(bool, string)>();
-        }
-        finally
-        {
-            try
-            {
-                File.Delete(export);
-            }
-            catch (IOException)
-            {
-            }
-        }
-    }
-
-    internal static IReadOnlyList<(bool IsUser, string Text)> ReadExport(string path)
-    {
-        var result = new List<(bool, string)>();
-        foreach (var line in File.ReadLines(path))
-        {
-            try
-            {
-                using var doc = JsonDocument.Parse(line);
-                if (doc.RootElement.ValueKind != JsonValueKind.Object ||
-                    !doc.RootElement.TryGetProperty("messages", out var messages) ||
-                    messages.ValueKind != JsonValueKind.Array) continue;
-                foreach (var message in messages.EnumerateArray())
-                {
-                    if (message.ValueKind != JsonValueKind.Object) continue;
-                    var role = String(message, "role");
-                    if (role is not ("user" or "assistant")) continue;
-                    var text = SessionJson.ExtractText(message);
-                    if (!string.IsNullOrWhiteSpace(text)) result.Add((role == "user", text));
-                }
-            }
-            catch (JsonException)
-            {
-            }
-        }
-
-        return result;
-    }
-
-    public static void VerifyAvailable(string executable = Executable)
-    {
-        if (Capture(new AgentLaunchOptions { Executable = executable }, ["--version"]).ExitCode != 0)
-            throw new InvalidOperationException("Could not run `hermes`. Install it from hermes.dev and try again.");
     }
 
     private async Task WorkerAsync(ChannelWriter<AgentEvent> writer, CancellationToken ct)

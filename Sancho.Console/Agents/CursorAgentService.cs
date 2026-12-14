@@ -8,14 +8,13 @@ using Microsoft.Extensions.Logging;
 
 namespace Sancho.Console.Agents;
 
-public sealed partial class CursorAgentService : AgentService
+internal sealed partial class CursorAgentService : IAgent
 {
     private const string Executable = "cursor-agent";
 
     [GeneratedRegex(@"^(\d{4})\.(\d{1,2})\.(\d{1,2})(-\d{2}-\d{2}-\d{2})?-[a-f0-9]+$")]
     private static partial Regex VersionDirectoryPattern();
 
-    private readonly string _targetDirectory;
     private readonly string? _resumeSessionId;
     private readonly ILogger<CursorAgentService> _logger;
     private readonly Channel<string> _input = Channel.CreateUnbounded<string>();
@@ -28,18 +27,16 @@ public sealed partial class CursorAgentService : AgentService
     public CursorAgentService(string? resumeSessionId, ILogger<CursorAgentService> logger,
         AgentLaunchOptions? launchOptions = null)
     {
-        _targetDirectory = Path.GetFullPath((launchOptions ?? new AgentLaunchOptions()).WorkingDirectory);
         _resumeSessionId = resumeSessionId;
         _sessionId = resumeSessionId;
         _logger = logger;
         _launchOptions = launchOptions ?? new AgentLaunchOptions();
     }
 
+    public string? SessionId => Volatile.Read(ref _sessionId);
 
-    public override bool ContinueSession => _resumeSessionId is not null;
 
-
-    public override bool Interrupt()
+    public bool Interrupt()
     {
         var turn = Volatile.Read(ref _activeTurn);
         if (turn is null)
@@ -63,7 +60,7 @@ public sealed partial class CursorAgentService : AgentService
     }
 
 
-    public override void Send(string sentence)
+    public void Send(string sentence)
     {
         if (Interlocked.CompareExchange(ref _ready, 0, 1) != 1)
             throw new InvalidOperationException($"{Executable} is not ready to accept input.");
@@ -72,7 +69,7 @@ public sealed partial class CursorAgentService : AgentService
     }
 
 
-    public override async IAsyncEnumerable<AgentEvent> RunAsync(
+    public async IAsyncEnumerable<AgentEvent> RunAsync(
         [EnumeratorCancellation] CancellationToken ct = default)
     {
         var events = Channel.CreateUnbounded<AgentEvent>();
@@ -89,91 +86,6 @@ public sealed partial class CursorAgentService : AgentService
             await lifetime.CancelAsync();
             await worker;
         }
-    }
-
-
-    public override IReadOnlyList<SessionSummary> ListSessions(string targetDirectory) =>
-        ListSessions(DefaultSessionRoot(), targetDirectory);
-
-
-    public static string DefaultSessionRoot() =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cursor");
-
-
-    public static IReadOnlyList<SessionSummary> ListSessions(
-        string sessionRoot, string targetDirectory)
-    {
-        var dir = Path.Combine(sessionRoot, "projects",
-            SessionJson.EncodeProjectDirectory(targetDirectory), "agent-transcripts");
-        var transcripts = (Directory.Exists(dir) ? Directory.GetDirectories(dir) : Array.Empty<string>())
-            .Select(d =>
-            {
-                var id = Path.GetFileName(d);
-                var jsonl = Path.Combine(d, id + ".jsonl");
-                return new SessionSummary(
-                    id,
-                    File.Exists(jsonl) ? File.GetLastWriteTime(jsonl) : File.GetLastWriteTime(d),
-                    null,
-                    File.Exists(jsonl)
-                        ? SessionJson.GetSessionPreview(jsonl, SessionJson.Format.Cursor)
-                        : "(no transcript)");
-            })
-            .ToList();
-
-        var chats = Path.Combine(sessionRoot, "chats");
-        if (Directory.Exists(chats))
-        {
-            foreach (var workspace in Directory.GetDirectories(chats))
-            foreach (var chat in Directory.GetDirectories(workspace))
-            {
-                try
-                {
-                    var metadataPath = Path.Combine(chat, "meta.json");
-                    if (!File.Exists(metadataPath)) continue;
-                    using var metadata = JsonDocument.Parse(File.ReadAllText(metadataPath));
-                    var root = metadata.RootElement;
-                    if (root.ValueKind != JsonValueKind.Object) continue;
-                    if (!root.TryGetProperty("hasConversation", out var conversation) ||
-                        conversation.ValueKind != JsonValueKind.True
-                        || !root.TryGetProperty("cwd", out var cwd) || cwd.ValueKind != JsonValueKind.String
-                        || !SameDirectory(cwd.GetString()!, targetDirectory)) continue;
-                    var timestamp =
-                        root.TryGetProperty("updatedAtMs", out var updated) && updated.ValueKind == JsonValueKind.Number
-                            ? updated
-                            : root.TryGetProperty("createdAtMs", out var created)
-                                ? created
-                                : default;
-                    var lastActivity = timestamp.ValueKind == JsonValueKind.Number &&
-                                       timestamp.TryGetInt64(out var milliseconds)
-                        ? DateTimeOffset.FromUnixTimeMilliseconds(milliseconds).LocalDateTime
-                        : File.GetLastWriteTime(metadataPath);
-                    transcripts.Add(
-                        new SessionSummary(Path.GetFileName(chat), lastActivity, null, "(CLI conversation)"));
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException
-                                               or ArgumentException)
-                {
-                }
-            }
-        }
-
-        return transcripts.GroupBy(session => session.Id, StringComparer.Ordinal)
-            .Select(group => group.OrderByDescending(session => session.LastActivity).First())
-            .OrderByDescending(session => session.LastActivity).ToList();
-    }
-
-    private static bool SameDirectory(string left, string right) =>
-        string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(left)),
-            Path.TrimEndingDirectorySeparator(Path.GetFullPath(right)),
-            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
-
-
-    public override IReadOnlyList<(bool IsUser, string Text)> GetSessionMessages()
-    {
-        var file = ResolveSessionFile();
-        return file is null
-            ? Array.Empty<(bool IsUser, string Text)>()
-            : SessionJson.ReadMessages(file, SessionJson.Format.Cursor);
     }
 
 
@@ -198,19 +110,6 @@ public sealed partial class CursorAgentService : AgentService
                 : null),
         OperatingSystem.IsWindows(), launch => CheckLaunch(launch, "--help", requireAgentHelp: true));
 
-
-    public static bool IsInstalled()
-    {
-        try
-        {
-            _ = ResolveLaunch();
-            return true;
-        }
-        catch (InvalidOperationException)
-        {
-            return false;
-        }
-    }
 
     internal static IEnumerable<string> SearchDirectories(string? processPath, string? userPath,
         string? installDirectory) =>
@@ -301,53 +200,6 @@ public sealed partial class CursorAgentService : AgentService
                                                      && help.Contains("--output-format", StringComparison.Ordinal) &&
                                                      help.Contains("--resume", StringComparison.Ordinal)
                                                      && help.Contains("stream-json", StringComparison.Ordinal);
-
-
-    public static void VerifyAvailable(string executable = Executable)
-    {
-        if (executable == Executable)
-        {
-            if (!CheckLaunch(ResolveLaunch(), "--version", requireAgentHelp: false))
-                throw new InvalidOperationException("Cursor CLI failed its --version check.");
-            return;
-        }
-
-        try
-        {
-            var psi = new ProcessStartInfo(executable, "--version")
-            {
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
-            using var proc = Process.Start(psi);
-            if (proc is null)
-                throw new InvalidOperationException(
-                    "cursor-agent is not installed. Install it from cursor.com and try again.");
-            var stdout = proc.StandardOutput.ReadToEndAsync();
-            var stderr = proc.StandardError.ReadToEndAsync();
-            if (!proc.WaitForExit(5_000))
-            {
-                proc.Kill(entireProcessTree: true);
-                proc.WaitForExit();
-                throw new InvalidOperationException("Cursor CLI did not respond to --version.");
-            }
-
-            stdout.GetAwaiter().GetResult();
-            stderr.GetAwaiter().GetResult();
-            if (proc.ExitCode != 0) throw new InvalidOperationException("Cursor CLI failed its --version check.");
-        }
-        catch (InvalidOperationException)
-        {
-            throw;
-        }
-        catch (Exception)
-        {
-            throw new InvalidOperationException(
-                "Could not find `cursor-agent`. Install it from cursor.com and try again.");
-        }
-    }
 
 
     private async Task WorkerAsync(ChannelWriter<AgentEvent> writer, CancellationToken ct)
@@ -528,7 +380,7 @@ public sealed partial class CursorAgentService : AgentService
             case "assistant":
                 if (root.TryGetProperty("message", out var message))
                 {
-                    var text = SessionJson.ExtractText(message);
+                    var text = AgentMessageJson.ExtractText(message);
                     if (!string.IsNullOrWhiteSpace(text))
                     {
                         state.HasAssistantText = true;
@@ -617,18 +469,4 @@ public sealed partial class CursorAgentService : AgentService
                                                       || (root.TryGetProperty("failure", out var failure) &&
                                                           failure.ValueKind is not (JsonValueKind.Null
                                                               or JsonValueKind.False)));
-
-    private string? ResolveSessionFile()
-    {
-        return ResolveSessionFile(DefaultSessionRoot(), _targetDirectory, _sessionId);
-    }
-
-    internal static string? ResolveSessionFile(string sessionRoot, string targetDirectory, string? sessionId)
-    {
-        if (string.IsNullOrWhiteSpace(sessionId)) return null;
-        var dir = Path.Combine(sessionRoot, "projects",
-            SessionJson.EncodeProjectDirectory(targetDirectory), "agent-transcripts");
-        var path = Path.Combine(dir, sessionId, sessionId + ".jsonl");
-        return File.Exists(path) ? path : null;
-    }
 }

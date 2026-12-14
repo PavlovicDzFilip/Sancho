@@ -34,14 +34,14 @@ internal sealed class AgentWorkspace : IDisposable
     private readonly SpeechHold _speechHold = new();
     private readonly Dictionary<bool, TranscriptionStreamMetrics> _speechMetrics = [];
     private bool _speechLimitReported;
+    private string? _lastSessionId;
     internal Func<long> SpeechClock { get; set; } = () => Environment.TickCount64;
 
     internal AgentWorkspace(
         AgentDescriptor descriptor,
-        AgentService? agent,
+        IAgent? agent,
         string directory,
         bool subscribesToOthers,
-        string? thread,
         StreamMute micMute,
         StreamMute othersMute,
         Display display,
@@ -55,7 +55,6 @@ internal sealed class AgentWorkspace : IDisposable
         Agent = agent;
         Directory = directory;
         SubscribesToOthers = subscribesToOthers;
-        Thread = thread;
         _display = display;
         _micMonitor = micMonitor;
         _logger = loggerFactory.CreateLogger<AgentWorkspace>();
@@ -82,15 +81,12 @@ internal sealed class AgentWorkspace : IDisposable
     }
 
 
-    internal string? Thread { get; }
-
-
     internal string Directory { get; }
 
 
     internal string StreamId => Id;
 
-    internal AgentService? Agent { get; }
+    internal IAgent? Agent { get; }
     internal AgentInputQueue InputQueue { get; } = new();
     internal AudioLevelMonitor OthersMonitor { get; } = new();
     internal StreamMute MicMute { get; }
@@ -114,7 +110,7 @@ internal sealed class AgentWorkspace : IDisposable
 
     internal event Action? TurnEnded;
 
-    internal event Action? TurnCompleted;
+    internal event Action? SessionIdChanged;
     internal event Action? FailedEvent;
 
 
@@ -144,26 +140,6 @@ internal sealed class AgentWorkspace : IDisposable
         if (!System.IO.Directory.Exists(Directory))
             throw new Exception($"Directory '{Directory}' not found");
         return Directory;
-    }
-
-
-    internal void PrintContinuedSession()
-    {
-        var messages = Agent!.GetSessionMessages();
-        if (messages.Count == 0)
-        {
-            AppendLine("   (no prior session found)", Display.HistoryColor.Dim);
-            return;
-        }
-
-        AppendLine("── Continuing session ──", Display.HistoryColor.Dim);
-        foreach (var (isUser, text) in messages)
-        {
-            if (isUser)
-                AppendLine($"💬 {text}");
-            else
-                AppendLine($"🤖 {text}", Display.HistoryColor.Claude);
-        }
     }
 
 
@@ -425,11 +401,12 @@ internal sealed class AgentWorkspace : IDisposable
 
                     case AgentEvent.TurnComplete:
                         EndTurnLifecycle();
-                        TurnCompleted?.Invoke();
+                        NotifySessionIdChanged();
                         break;
 
                     case AgentEvent.TurnInterrupted:
                         EndTurnLifecycle();
+                        NotifySessionIdChanged();
                         RenderInterruptedTurn();
                         break;
 
@@ -476,6 +453,17 @@ internal sealed class AgentWorkspace : IDisposable
                 StopInput(AgentStatus.Stopped);
             }
         }
+    }
+
+
+    private void NotifySessionIdChanged()
+    {
+        var sessionId = Agent?.SessionId;
+        if (string.IsNullOrWhiteSpace(sessionId) || sessionId == _lastSessionId)
+            return;
+
+        _lastSessionId = sessionId;
+        SessionIdChanged?.Invoke();
     }
 
 

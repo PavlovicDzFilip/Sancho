@@ -3,7 +3,7 @@ using System.Threading.Channels;
 
 namespace Sancho.Console.Agents;
 
-public sealed class DummyAgentService : AgentService
+internal sealed class DummyAgentService : IAgent
 {
     private readonly Lock _gate = new();
     private readonly Channel<string> _input = Channel.CreateUnbounded<string>();
@@ -15,9 +15,9 @@ public sealed class DummyAgentService : AgentService
 
     internal TimeSpan TurnDelay { get; set; }
 
-    public override bool ContinueSession => false;
+    public string? SessionId => null;
 
-    public override bool Interrupt()
+    public bool Interrupt()
     {
         var turn = Volatile.Read(ref _activeTurn);
         if (turn is null)
@@ -33,10 +33,7 @@ public sealed class DummyAgentService : AgentService
         }
     }
 
-    public override IReadOnlyList<SessionSummary> ListSessions(string targetDirectory) => [];
-    public override IReadOnlyList<(bool IsUser, string Text)> GetSessionMessages() => [];
-
-    public override void Send(string sentence)
+    public void Send(string sentence)
     {
         lock (_gate)
         {
@@ -48,7 +45,7 @@ public sealed class DummyAgentService : AgentService
         }
     }
 
-    public override async IAsyncEnumerable<AgentEvent> RunAsync(
+    public async IAsyncEnumerable<AgentEvent> RunAsync(
         [EnumeratorCancellation] CancellationToken ct = default)
     {
         lock (_gate)

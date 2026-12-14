@@ -50,36 +50,34 @@ public sealed record AgentLaunchOptions
     }
 }
 
-internal sealed record AgentPermissionChoice(string Value, string Label);
-
 internal static class AgentPermissionModes
 {
-    private static readonly AgentPermissionChoice[] DefaultOnly = [new("default", "Default")];
+    private static readonly AgentPermission[] DefaultOnly = [new("default", "Default")];
 
-    private static readonly Dictionary<string, AgentPermissionChoice[]> Choices =
+    private static readonly Dictionary<string, AgentPermission[]> Choices =
         new(StringComparer.OrdinalIgnoreCase)
         {
             ["claude"] =
             [
                 .. DefaultOnly,
-                new AgentPermissionChoice("accept-edits", "Accept edits"),
-                new AgentPermissionChoice("plan", "Plan only"),
-                new AgentPermissionChoice("bypass-permissions", "Bypass permission checks")
+                new AgentPermission("accept-edits", "Accept edits"),
+                new AgentPermission("plan", "Plan only"),
+                new AgentPermission("bypass-permissions", "Bypass permission checks")
             ],
             ["codex"] =
             [
                 .. DefaultOnly,
-                new AgentPermissionChoice("read-only", "Read only"),
-                new AgentPermissionChoice("workspace-write", "Workspace write"),
-                new AgentPermissionChoice("full-access", "Full access (no sandbox or approvals)")
+                new AgentPermission("read-only", "Read only"),
+                new AgentPermission("workspace-write", "Workspace write"),
+                new AgentPermission("full-access", "Full access (no sandbox or approvals)")
             ],
             ["cursor"] = DefaultOnly,
-            ["hermes"] = [.. DefaultOnly, new AgentPermissionChoice("skip-approvals", "Skip approval prompts")],
+            ["hermes"] = [.. DefaultOnly, new AgentPermission("skip-approvals", "Skip approval prompts")],
             ["dummy"] = DefaultOnly
         };
 
-    internal static IReadOnlyList<AgentPermissionChoice> ForBackend(string backend)
-        => Choices.TryGetValue(backend, out var choices) ? choices : Array.Empty<AgentPermissionChoice>();
+    internal static IReadOnlyList<AgentPermission> ForBackend(string backend)
+        => Choices.TryGetValue(backend, out var choices) ? choices : Array.Empty<AgentPermission>();
 
     internal static bool IsSupported(string? backend, string? mode)
         => mode is null or "default" || backend is not null

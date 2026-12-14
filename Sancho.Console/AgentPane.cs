@@ -5,8 +5,7 @@ namespace Sancho.Console;
 internal sealed record AgentDescriptor(
     string Id,
     int Number,
-    string DisplayName,
-    string? ParentId = null);
+    string DisplayName);
 
 internal enum OthersSubscription
 {
@@ -40,14 +39,12 @@ internal sealed class AgentPane
         Id = descriptor.Id;
         Number = descriptor.Number;
         DisplayName = descriptor.DisplayName;
-        ParentId = descriptor.ParentId;
         History = new Display.HistoryPanel(display, this);
         Transcript = new Display.TranscriptPanel(display, this);
         InputRow = new Display.InputPanel(display, this);
     }
 
     internal string Id { get; }
-    internal string? ParentId { get; }
     internal int Number { get; }
     internal string DisplayName { get; private set; }
     internal Display.HistoryPanel History { get; }

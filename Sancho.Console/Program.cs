@@ -32,7 +32,7 @@ static string? ResolveAgent(SanchoConfig stored)
     var explicitName = stored.Agent?.ToLowerInvariant();
     if (explicitName is not null)
     {
-        if (!AgentCatalog.IsKnownBackend(explicitName))
+        if (!AgentDetector.IsSupported(explicitName))
         {
             AnsiConsole.MarkupLine(
                 $"[red]Agent '{explicitName}' is not supported yet. Use 'claude', 'cursor', 'hermes', 'codex' or 'dummy'.[/]");
@@ -43,12 +43,7 @@ static string? ResolveAgent(SanchoConfig stored)
     }
 
     var available = AgentDetector.Supported
-        .Where(a => a.Name switch
-        {
-            "cursor" => CursorAgentService.IsInstalled(),
-            "codex" => CodexAgentService.IsInstalled(),
-            _ => AgentDetector.IsOnPath(a.Executable)
-        })
+        .Where(agent => AgentDetector.IsBackendOnPath(agent.Name))
         .ToList();
 
     switch (available.Count)
@@ -95,26 +90,20 @@ async Task<int> Run()
     var interactiveRun = !Console.IsInputRedirected;
 
 
-    AgentRosterLoadResult? roster;
+    IReadOnlyList<AgentConfig>? roster;
     try
     {
-        roster = AgentRoster.Load(targetDir);
+        roster = AgentConfigStore.Load(targetDir, defaultBackend: stored.Agent);
     }
-    catch (RosterException ex)
+    catch (AgentConfigException ex)
     {
         AnsiConsole.MarkupLine($"[red]{Markup.Escape(ex.Message)}[/]");
         return 2;
     }
 
-    if (roster is not null)
-    {
-        foreach (var warning in roster.Warnings)
-            AnsiConsole.MarkupLine($"[grey]{Markup.Escape(warning)}[/]");
-    }
-
-
-    var needsGlobalBackend = roster is null || roster.Entries.Any(entry => entry.Backend is null) || interactiveRun;
-    string? globalBackend = null;
+    var needsGlobalBackend = roster is null
+                             || roster.Any(entry => string.IsNullOrWhiteSpace(entry.Backend));
+    string? globalBackend = roster?.FirstOrDefault()?.Backend ?? stored.Agent;
     if (needsGlobalBackend)
     {
         globalBackend = ResolveAgent(stored);
@@ -122,26 +111,33 @@ async Task<int> Run()
             return 2;
     }
 
+    if (roster is not null && globalBackend is not null)
+        roster = roster.Select(entry => string.IsNullOrWhiteSpace(entry.Backend)
+                ? entry with { Backend = globalBackend }
+                : entry)
+            .ToArray();
+
 
     var planned = new List<PlannedAgent>();
     if (roster is null && !interactiveRun)
     {
-        var displayName = AgentRoster.DisplayNameFor(targetDir);
+        var displayName = AgentConfigStore.NameFor(targetDir);
         planned.Add(new PlannedAgent(
-            new AgentRosterEntry(
+            new AgentConfig(
                 displayName,
-                targetDir,
-                globalBackend,
-                false,
-                Thread: null),
+                globalBackend!,
+                targetDir)
+            {
+                Others = false
+            },
             new AgentDescriptor(targetDir, 1, displayName),
             MissingDirectory: false));
     }
     else if (roster is not null)
     {
-        for (var index = 0; index < roster.Entries.Count; index++)
+        for (var index = 0; index < roster.Count; index++)
         {
-            var entry = roster.Entries[index];
+            var entry = roster[index];
             var missingDirectory = !Directory.Exists(entry.Directory);
             planned.Add(new PlannedAgent(
                 entry,
@@ -153,18 +149,6 @@ async Task<int> Run()
                 AnsiConsole.MarkupLine(
                     $"[grey]Agent '{Markup.Escape(entry.Name)}': directory '{Markup.Escape(entry.Directory)}' does not exist — this agent is unavailable.[/]");
         }
-    }
-
-
-    try
-    {
-        AgentRoster.ValidateThreads(
-            planned.Select(agent => agent.Entry).ToArray(), globalBackend);
-    }
-    catch (RosterException ex)
-    {
-        AnsiConsole.MarkupLine($"[red]{Markup.Escape(ex.Message)}[/]");
-        return 2;
     }
 
 
@@ -184,8 +168,11 @@ async Task<int> Run()
 
     foreach (var agent in planned)
     {
-        var backend = agent.Entry.Backend ?? globalBackend;
+        var backend = agent.Entry.Backend;
         if (agent.MissingDirectory || backend is null || backend == "dummy")
+            continue;
+
+        if (!AgentDetector.IsBackendOnPath(backend))
             continue;
 
         try
@@ -231,150 +218,19 @@ async Task<int> Run()
         var commandRunner = provider.GetRequiredService<ILocalCommandRunner>();
 
 
-        var catalog = new AgentCatalog(loggerFactory, new AgentLaunchOptions
-        {
-            WorkingDirectory = targetDir
-        });
+        var factory = new AgentBuilderFactory(planned.Select(agent => agent.Entry), loggerFactory);
         var micMute = new StreamMute();
         var othersMute = new StreamMute();
-
-
-        var availability = new Dictionary<string, bool>(StringComparer.Ordinal);
-
-        bool IsAvailable(string backend)
-        {
-            if (!availability.TryGetValue(backend, out var available))
-                availability[backend] = available = catalog.IsAvailable(backend);
-            return available;
-        }
-
-        var verified = new HashSet<string>(StringComparer.Ordinal);
-
-        void VerifyOnce(string backend)
-        {
-            if (verified.Add(backend))
-                AgentCatalog.Verify(backend);
-        }
-
-
-        for (var index = 0; index < planned.Count; index++)
-        {
-            var plannedAgent = planned[index];
-            if (plannedAgent.Entry.Thread is null
-                || plannedAgent.MissingDirectory)
-                continue;
-
-            var plan = AgentStartPlanner.Plan(
-                plannedAgent.Entry, globalBackend, roster is not null,
-                directoryExists: !plannedAgent.MissingDirectory, IsAvailable);
-            if (plan is not AgentStartPlan.Started started)
-                continue;
-
-            if (roster is null)
-                VerifyOnce(started.Backend);
-            var resolved = catalog.ResolveThread(
-                started.Backend, plannedAgent.Entry.Directory, plannedAgent.Entry.Thread);
-            planned[index] = resolved switch
-            {
-                ThreadResolution.Resume resume => plannedAgent with { Session = resume.Value },
-                ThreadResolution.PinnedMissing => plannedAgent with
-                {
-                    Session = null,
-                    ThreadNote =
-                    $"Pinned thread '{plannedAgent.Entry.Thread}' was not found — starting a fresh session."
-                },
-                ThreadResolution.PinnedUnavailable => plannedAgent with
-                {
-                    Session = null,
-                    ThreadNote =
-                    $"Pinned thread '{plannedAgent.Entry.Thread}' is unavailable for resume — starting a fresh session."
-                },
-                ThreadResolution.Fresh => plannedAgent with { Session = null },
-                _ => throw new UnreachableException("Unhandled thread resolution.")
-            };
-        }
-
-
-        for (var index = 0; index < planned.Count; index++)
-        {
-            var plannedAgent = planned[index];
-            if (plannedAgent.Entry.Thread is not null
-                || plannedAgent.MissingDirectory)
-                continue;
-
-            var plan = AgentStartPlanner.Plan(
-                plannedAgent.Entry, globalBackend, roster is not null,
-                directoryExists: !plannedAgent.MissingDirectory, IsAvailable);
-            if (plan is not AgentStartPlan.Started started)
-                continue;
-
-            if (roster is null)
-                VerifyOnce(started.Backend);
-            var resolved = catalog.ResolveThread(
-                started.Backend, plannedAgent.Entry.Directory, pinned: null);
-            planned[index] = resolved switch
-            {
-                ThreadResolution.Resume resume => plannedAgent with { Session = resume.Value },
-                ThreadResolution.Fresh => plannedAgent with { Session = null },
-                ThreadResolution.PinnedMissing or ThreadResolution.PinnedUnavailable
-                    => throw new UnreachableException("Unpinned resolution returned a pinned result."),
-                _ => throw new UnreachableException("Unhandled thread resolution.")
-            };
-        }
-
-
-        (AgentService? Agent, string? Failure) CreateAgentFor(
-            AgentRosterEntry entry, string backend, string? session)
-        {
-            try
-            {
-                if (roster is null)
-                    VerifyOnce(backend);
-                return (catalog.Create(
-                    backend,
-                    entry.Directory,
-                    session,
-                    entry.PermissionMode,
-                    entry.AdditionalArguments), null);
-            }
-            catch (InvalidOperationException ex) when (roster is not null)
-            {
-                return (null, $"Assistant unavailable — {ex.Message}");
-            }
-        }
-
         var workspaces = new List<AgentWorkspace>();
         foreach (var plannedAgent in planned)
         {
             var entry = plannedAgent.Entry;
-            var plan = AgentStartPlanner.Plan(
-                entry,
-                globalBackend,
-                roster is not null,
-                directoryExists: !plannedAgent.MissingDirectory,
-                IsAvailable);
-            AgentService? agent = null;
-            string? failure;
-            switch (plan)
-            {
-                case AgentStartPlan.Started started:
-                    (agent, failure) = CreateAgentFor(
-                        entry, started.Backend, plannedAgent.Session);
-                    break;
-                case AgentStartPlan.NotStarted notStarted:
-                    failure = notStarted.Failure;
-                    break;
-                default:
-                    throw new UnreachableException(
-                        $"Unhandled agent start plan: {plan.GetType().Name}");
-            }
-
+            var agent = factory.Build(entry);
             var workspace = new AgentWorkspace(
                 plannedAgent.Descriptor,
                 agent,
                 entry.Directory,
                 subscribesToOthers: entry.Others,
-                plannedAgent.Session,
                 micMute,
                 othersMute,
                 display,
@@ -382,21 +238,14 @@ async Task<int> Run()
                 commandRunner,
                 loggerFactory);
             workspace.InitializeDisplay();
-            if (plannedAgent.ThreadNote is { } note)
-            {
-                AnsiConsole.MarkupLine(
-                    $"[yellow]Agent '{Markup.Escape(entry.Name)}': {Markup.Escape(note)}[/]");
-                workspace.AppendLine($"⚠ {note}", Display.HistoryColor.Warn);
-            }
-
-            if (failure is not null)
-                workspace.Fail(failure);
+            if (plannedAgent.MissingDirectory)
+                workspace.Fail($"Directory '{entry.Directory}' does not exist.");
             workspaces.Add(workspace);
         }
 
         var runtimeEntries = planned.Select(agent => agent.Entry).ToList();
 
-        (AgentWorkspace Workspace, AgentRosterEntry Entry) CreateRuntimeWorkspace(
+        (AgentWorkspace Workspace, AgentConfig Entry) CreateRuntimeWorkspace(
             int number, AgentCreationChoice choice)
         {
             var directory = choice.Directory;
@@ -409,34 +258,23 @@ async Task<int> Run()
             var permissionMode = backendChoice.PermissionMode;
             var additionalArguments = backendChoice.AdditionalArguments.ToArray();
             var meetingMode = backendChoice.MeetingMode;
-            var leaf = AgentRoster.DisplayNameFor(directory);
+            var leaf = AgentConfigStore.NameFor(directory);
             var names = runtimeEntries.Select(entry => entry.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var name = leaf;
             for (var suffix = 2; names.Contains(name); suffix++)
                 name = $"{leaf}#{suffix}";
 
-            string? thread = null;
-            VerifyOnce(backend);
+            var entry = new AgentConfig(name, backend, directory)
+            {
+                SessionId = null,
+                Permission = permissionMode,
+                AdditionalArguments = additionalArguments,
+                Others = meetingMode
+            };
             if (backend != "dummy")
                 ClaudeCodeAgentService.EnsureSystemPrompt(directory);
 
-
-            var agent = catalog.Create(
-                backend,
-                directory,
-                sessionId: null,
-                permissionMode,
-                additionalArguments);
-            var entry = new AgentRosterEntry(
-                name,
-                directory,
-                backend,
-                meetingMode,
-                thread)
-            {
-                PermissionMode = permissionMode,
-                AdditionalArguments = additionalArguments
-            };
+            var agent = factory.Build(entry);
 
             var descriptor = new AgentDescriptor(name, number, name);
             var workspace = new AgentWorkspace(
@@ -444,7 +282,6 @@ async Task<int> Run()
                 agent,
                 directory,
                 entry.Others,
-                thread,
                 new StreamMute(),
                 new StreamMute(),
                 display,
@@ -454,49 +291,9 @@ async Task<int> Run()
             return (workspace, entry);
         }
 
-        AgentWorkspace CreateCodexChildWorkspace(
-            AgentWorkspace parent, AgentService.SessionSummary childSession)
+        void PersistRuntimeRoster(IReadOnlyList<AgentConfig> entries)
         {
-            AgentRosterEntry parentEntry;
-            lock (runtimeEntries)
-            {
-                parentEntry = runtimeEntries.FirstOrDefault(entry => entry.Name == parent.Id)
-                              ?? throw new InvalidOperationException(
-                                  $"Could not find the persisted settings for parent agent '{parent.Id}'.");
-            }
-
-            var childName = string.IsNullOrWhiteSpace(childSession.SubagentName)
-                ? childSession.Id[..Math.Min(childSession.Id.Length, 8)]
-                : childSession.SubagentName;
-            var childId = $"{parent.Id}::subagent::{childSession.Id}";
-            var descriptor = new AgentDescriptor(
-                childId,
-                parent.Descriptor.Number,
-                childName,
-                parent.Id);
-            var agent = catalog.Create(
-                "codex",
-                parent.Directory,
-                childSession.Id,
-                parentEntry.PermissionMode,
-                parentEntry.AdditionalArguments);
-            return new AgentWorkspace(
-                descriptor,
-                agent,
-                parent.Directory,
-                subscribesToOthers: false,
-                childSession.Id,
-                new StreamMute(),
-                new StreamMute(),
-                display,
-                micMonitor,
-                commandRunner,
-                loggerFactory);
-        }
-
-        void PersistRuntimeRoster(IReadOnlyList<AgentRosterEntry> entries)
-        {
-            AgentRoster.Save(entries);
+            AgentConfigStore.Save(entries);
             lock (runtimeEntries)
             {
                 runtimeEntries.Clear();
@@ -531,11 +328,10 @@ async Task<int> Run()
             provider.GetRequiredService<ILogger<Orchestrator>>(),
             runtimeEntries,
             persistRoster: PersistRuntimeRoster,
-            installedBackends: AgentDetector.InstalledBackends(),
+            agentBuilders: factory.Builders,
             defaultBackend: globalBackend,
             launchDirectory: targetDir,
-            createConfiguredWorkspace: CreateRuntimeWorkspace,
-            createCodexChildWorkspace: CreateCodexChildWorkspace);
+            createConfiguredWorkspace: CreateRuntimeWorkspace);
 
         await orchestrator.RunAsync(cts.Token);
 
@@ -552,11 +348,9 @@ return await Run();
 
 
 internal sealed record PlannedAgent(
-    AgentRosterEntry Entry,
+    AgentConfig Entry,
     AgentDescriptor Descriptor,
-    bool MissingDirectory,
-    string? Session = null,
-    string? ThreadNote = null);
+    bool MissingDirectory);
 
 
 internal static class ConsoleLogging

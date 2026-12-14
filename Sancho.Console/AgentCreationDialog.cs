@@ -40,6 +40,7 @@ internal abstract record AgentCreationChoice(string Directory)
 
 internal sealed class AgentCreationDialog
 {
+    private readonly IAgentBuilder[] _builders;
     private readonly string[] _backends;
     private readonly bool _meetingModeAvailable;
     private readonly List<string> _additionalArguments = [];
@@ -51,7 +52,7 @@ internal sealed class AgentCreationDialog
     private bool _meetingMode;
 
     internal AgentCreationDialog(
-        IReadOnlyList<string> backends,
+        IReadOnlyList<IAgentBuilder> builders,
         string? defaultBackend,
         string launchDirectory,
         Func<string, bool>? directoryExists = null,
@@ -59,7 +60,8 @@ internal sealed class AgentCreationDialog
         bool meetingModeAvailable = false,
         bool meetingModeDefault = false)
     {
-        _backends = backends.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        _builders = builders.ToArray();
+        _backends = _builders.Select(builder => builder.Name).ToArray();
         _meetingModeAvailable = meetingModeAvailable;
         _meetingMode = _meetingModeAvailable && meetingModeDefault;
         _directoryExists = directoryExists ?? Directory.Exists;
@@ -227,8 +229,9 @@ internal sealed class AgentCreationDialog
     internal string SelectedBackend
         => SelectedBackendIndex >= 0 ? _backends[SelectedBackendIndex] : "";
 
-    internal IReadOnlyList<AgentPermissionChoice> PermissionChoices
-        => AgentPermissionModes.ForBackend(SelectedBackend);
+    internal IReadOnlyList<AgentPermission> PermissionChoices
+        => _builders.FirstOrDefault(builder => string.Equals(
+            builder.Name, SelectedBackend, StringComparison.OrdinalIgnoreCase))?.Permissions ?? [];
 
     internal string PermissionMode => PermissionChoices[SelectedPermissionChoiceIndex].Value;
     internal string PermissionLabel => PermissionChoices[SelectedPermissionChoiceIndex].Label;

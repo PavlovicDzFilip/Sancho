@@ -66,17 +66,4 @@ internal static class CodexCli
         throw new InvalidOperationException(
             "Could not find a runnable `codex`. Install it with `npm install -g @openai/codex` (Node.js required), then run `codex login`.");
     }
-
-    internal static bool IsInstalled()
-    {
-        try
-        {
-            _ = ResolveLaunch(SearchDirectories(), OperatingSystem.IsWindows());
-            return true;
-        }
-        catch (InvalidOperationException)
-        {
-            return false;
-        }
-    }
 }

@@ -10,6 +10,21 @@ public static class AgentDetector
         ("codex", "codex", "Install the Codex CLI from OpenAI")
     ];
 
+    public static bool IsSupported(string name)
+        => string.Equals(name, "dummy", StringComparison.OrdinalIgnoreCase)
+           || Supported.Any(agent => string.Equals(agent.Name, name, StringComparison.OrdinalIgnoreCase));
+
+    public static bool IsBackendOnPath(string name, string? pathEnv = null)
+    {
+        if (string.Equals(name, "cursor", StringComparison.OrdinalIgnoreCase))
+            return new[] { "cursor-agent", "agent", "cursor" }
+                .Any(executable => IsOnPath(executable, pathEnv));
+
+        var supported = Supported.FirstOrDefault(agent =>
+            string.Equals(agent.Name, name, StringComparison.OrdinalIgnoreCase));
+        return !string.IsNullOrEmpty(supported.Name) && IsOnPath(supported.Executable, pathEnv);
+    }
+
 
     public static bool IsOnPath(string executable, string? pathEnv = null)
     {
@@ -41,14 +56,6 @@ public static class AgentDetector
 
         return false;
     }
-
-
-    internal static IReadOnlyList<string> InstalledBackends(string? pathEnv = null)
-        => Supported
-            .Where(agent => IsOnPath(agent.Executable, pathEnv))
-            .Select(agent => agent.Name)
-            .ToArray();
-
 
     private static string[] WindowsExtensions()
     {

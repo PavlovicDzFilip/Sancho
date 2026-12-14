@@ -2,19 +2,15 @@ using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
 
 namespace Sancho.Console.Agents;
 
-public sealed partial class CodexAgentService : AgentService
+internal sealed class CodexAgentService : IAgent
 {
     private const string Executable = "codex";
 
-
-    [GeneratedRegex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")]
-    private static partial Regex SessionIdPattern();
 
     private readonly string? _resumeSessionId;
     private readonly ILogger<CodexAgentService> _logger;
@@ -34,14 +30,10 @@ public sealed partial class CodexAgentService : AgentService
         _launchOptions = launchOptions ?? new AgentLaunchOptions();
     }
 
-
-    public override bool ContinueSession => _resumeSessionId is not null;
-
-
-    public override string? ActiveSessionId => Volatile.Read(ref _sessionId);
+    public string? SessionId => Volatile.Read(ref _sessionId);
 
 
-    public override bool Interrupt()
+    public bool Interrupt()
     {
         var turn = Volatile.Read(ref _activeTurn);
         if (turn is null)
@@ -65,7 +57,7 @@ public sealed partial class CodexAgentService : AgentService
     }
 
 
-    public override void Send(string sentence)
+    public void Send(string sentence)
     {
         if (Interlocked.CompareExchange(ref _ready, 0, 1) != 1)
             throw new InvalidOperationException($"{Executable} is not ready to accept input.");
@@ -74,7 +66,7 @@ public sealed partial class CodexAgentService : AgentService
     }
 
 
-    public override async IAsyncEnumerable<AgentEvent> RunAsync(
+    public async IAsyncEnumerable<AgentEvent> RunAsync(
         [EnumeratorCancellation] CancellationToken ct = default)
     {
         var events = Channel.CreateUnbounded<AgentEvent>();
@@ -91,219 +83,6 @@ public sealed partial class CodexAgentService : AgentService
             await lifetime.CancelAsync();
             await worker;
         }
-    }
-
-
-    public static string DefaultSessionRoot() =>
-        Environment.GetEnvironmentVariable("CODEX_HOME") is { Length: > 0 } home
-            ? home
-            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
-
-
-    public override IReadOnlyList<SessionSummary> ListSessions(string targetDirectory) =>
-        ListAllSessions(DefaultSessionRoot(), targetDirectory);
-
-
-    public static IReadOnlyList<SessionSummary> ListAllSessions(
-        string sessionRoot,
-        string? targetDirectory = null) =>
-        ListAllSessions(sessionRoot, targetDirectory,
-            file => SessionJson.GetSessionPreview(file, SessionJson.Format.Codex));
-
-    internal static IReadOnlyList<SessionSummary> ListAllSessions(
-        string sessionRoot,
-        string? targetDirectory,
-        Func<string, string> getPreview,
-        Func<string, string?>? readMetadata = null)
-    {
-        var dir = Path.Combine(sessionRoot, "sessions");
-        if (!Directory.Exists(dir))
-            return Array.Empty<SessionSummary>();
-
-        return Directory.GetFiles(dir, "rollout-*.jsonl", SearchOption.AllDirectories)
-            .Where(file => MatchesDirectory(file, targetDirectory))
-            .Select(file =>
-            {
-                var match = SessionIdPattern().Match(Path.GetFileNameWithoutExtension(file));
-                var id = match.Success ? match.Value : Path.GetFileNameWithoutExtension(file);
-                string preview;
-                try
-                {
-                    preview = getPreview(file);
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    preview = "(no messages)";
-                }
-
-                DateTime lastActivity;
-                try
-                {
-                    lastActivity = File.GetLastWriteTime(file);
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    lastActivity = DateTime.MinValue;
-                }
-
-                var sessionMetadata = ReadSessionDetails(file, readMetadata ?? ReadSessionMetadata);
-                return new SessionSummary(
-                    id,
-                    lastActivity,
-                    null,
-                    preview,
-                    sessionMetadata.Resume,
-                    sessionMetadata.ParentThreadId,
-                    sessionMetadata.SubagentName);
-            })
-            .OrderByDescending(s => s.LastActivity)
-            .ToList();
-    }
-
-    private static string? ReadSessionMetadata(string file)
-    {
-        foreach (var line in File.ReadLines(file))
-        {
-            using var document = JsonDocument.Parse(line);
-            var root = document.RootElement;
-            if (String(root, "type") == "session_meta" && root.TryGetProperty("payload", out var payload))
-                return payload.GetRawText();
-        }
-
-        return null;
-    }
-
-    private sealed record SessionDetails(
-        ResumeClassification Resume,
-        string? ParentThreadId,
-        string? SubagentName);
-
-    private static SessionDetails ReadSessionDetails(
-        string file, Func<string, string?> readMetadata)
-    {
-        try
-        {
-            var metadata = readMetadata(file);
-            if (metadata is null)
-                return new SessionDetails(ResumeClassification.Unknown, null, null);
-
-            using var document = JsonDocument.Parse(metadata);
-            var payload = document.RootElement;
-            if (payload.ValueKind != JsonValueKind.Object)
-                return new SessionDetails(ResumeClassification.Unknown, null, null);
-
-            var parentThreadId = String(payload, "parent_thread_id");
-            var subagentMetadata = default(JsonElement);
-            var sourceIsSubagent = payload.TryGetProperty("source", out var source)
-                                   && source.ValueKind == JsonValueKind.Object
-                                   && source.TryGetProperty("subagent", out subagentMetadata);
-            var subagentName = String(payload, "agent_nickname")
-                               ?? String(payload, "agent_name")
-                               ?? (sourceIsSubagent
-                                   ? String(subagentMetadata, "name") ?? String(subagentMetadata, "agent_name")
-                                   : null);
-
-            if (payload.TryGetProperty("parent_thread_id", out var parent)
-                && parent.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined))
-                return new SessionDetails(ResumeClassification.Subagent, parentThreadId, subagentName);
-
-
-            if (!payload.TryGetProperty("source", out source))
-                return new SessionDetails(ResumeClassification.Unknown, null, subagentName);
-
-            if (source.ValueKind == JsonValueKind.Object && source.TryGetProperty("subagent", out _))
-                return new SessionDetails(ResumeClassification.Subagent, parentThreadId, subagentName);
-            if (source.ValueKind != JsonValueKind.String)
-                return new SessionDetails(ResumeClassification.Unknown, null, subagentName);
-
-            var resume = source.GetString() switch
-            {
-                "cli" or "vscode" or "exec" or "mcp" => ResumeClassification.Root,
-                _ => ResumeClassification.Unknown
-            };
-            return new SessionDetails(resume, parentThreadId, subagentName);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException
-                                       or ArgumentException)
-        {
-            return new SessionDetails(ResumeClassification.Unknown, null, null);
-        }
-    }
-
-
-    public override IReadOnlyList<(bool IsUser, string Text)> GetSessionMessages()
-    {
-        var file = ResolveSessionFile();
-        return file is null
-            ? Array.Empty<(bool IsUser, string Text)>()
-            : ReadSessionMessages(file, path => SessionJson.ReadMessages(path, SessionJson.Format.Codex));
-    }
-
-    internal static IReadOnlyList<(bool IsUser, string Text)> ReadSessionMessages(
-        string file,
-        Func<string, IReadOnlyList<(bool IsUser, string Text)>> readMessages)
-    {
-        try
-        {
-            return readMessages(file);
-        }
-        catch (IOException)
-        {
-            return Array.Empty<(bool IsUser, string Text)>();
-        }
-    }
-
-
-    public static bool IsInstalled() => CodexCli.IsInstalled();
-
-
-    public static void VerifyAvailable(string executable = Executable)
-    {
-        try
-        {
-            var options = new AgentLaunchOptions { Executable = executable == Executable ? null : executable };
-            var psi = CodexCli.CreateStartInfo(options, ["--version"]);
-            using var proc = Process.Start(psi);
-            if (proc is null) throw new InvalidOperationException("Could not start codex.");
-            proc.StandardInput.Close();
-            var versionOutput = proc.StandardOutput.ReadToEndAsync();
-            var versionError = proc.StandardError.ReadToEndAsync();
-            if (!proc.WaitForExit(5_000))
-            {
-                proc.Kill(entireProcessTree: true);
-                throw new InvalidOperationException("codex version check timed out.");
-            }
-
-            Task.WhenAll(versionOutput, versionError).GetAwaiter().GetResult();
-            if (proc.ExitCode != 0)
-                throw new InvalidOperationException(
-                    "codex is not installed. Install the Codex CLI from OpenAI and try again.");
-        }
-        catch (InvalidOperationException)
-        {
-            throw;
-        }
-        catch (Exception)
-        {
-            throw new InvalidOperationException(
-                "Could not find `codex`. Install the Codex CLI from OpenAI and try again.");
-        }
-
-        using var login = Process.Start(CodexCli.CreateStartInfo(
-            new AgentLaunchOptions { Executable = executable == Executable ? null : executable }, ["login", "status"]));
-        if (login is null) throw new InvalidOperationException("Could not check codex login status.");
-        login.StandardInput.Close();
-        var output = login.StandardOutput.ReadToEndAsync();
-        var error = login.StandardError.ReadToEndAsync();
-        if (!login.WaitForExit(5_000))
-        {
-            login.Kill(entireProcessTree: true);
-            throw new InvalidOperationException("codex login status timed out.");
-        }
-
-        Task.WhenAll(output, error).GetAwaiter().GetResult();
-        if (login.ExitCode != 0)
-            throw new InvalidOperationException("codex is not logged in. Run `codex login` and try again.");
     }
 
 
@@ -547,43 +326,5 @@ public sealed partial class CodexAgentService : AgentService
                              error.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined));
             writer.TryWrite(new AgentEvent.ToolResult(id, failed));
         }
-    }
-
-    private static bool MatchesDirectory(string file, string? targetDirectory)
-    {
-        if (targetDirectory is null) return true;
-        try
-        {
-            foreach (var line in File.ReadLines(file))
-            {
-                using var document = JsonDocument.Parse(line);
-                var root = document.RootElement;
-                if (String(root, "type") != "session_meta" ||
-                    !root.TryGetProperty("payload", out var payload)) continue;
-                var cwd = String(payload, "cwd");
-                return cwd is null || string.Equals(Path.GetFullPath(cwd).TrimEnd(Path.DirectorySeparatorChar),
-                    Path.GetFullPath(targetDirectory).TrimEnd(Path.DirectorySeparatorChar),
-                    OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException
-                                       or ArgumentException)
-        {
-        }
-
-        return true;
-    }
-
-    private string? ResolveSessionFile()
-    {
-        var dir = Path.Combine(DefaultSessionRoot(), "sessions");
-        if (!Directory.Exists(dir))
-            return null;
-
-        var files = Directory.GetFiles(dir, "rollout-*.jsonl", SearchOption.AllDirectories);
-        if (_sessionId is { } id)
-            return files.FirstOrDefault(f => f.Contains(id));
-
-        return null;
     }
 }

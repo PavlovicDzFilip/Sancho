@@ -39,26 +39,22 @@ public sealed class Orchestrator
     private readonly Display _display;
     private readonly AudioLevelMonitor _micMonitor;
     private readonly ILogger<Orchestrator> _logger;
-    private readonly Func<int, string?, string, (AgentWorkspace Workspace, AgentRosterEntry Entry)>? _createWorkspace;
+    private readonly Func<int, string?, string, (AgentWorkspace Workspace, AgentConfig Entry)>? _createWorkspace;
 
-    private readonly Func<int, AgentCreationChoice, (AgentWorkspace Workspace, AgentRosterEntry Entry)>?
+    private readonly Func<int, AgentCreationChoice, (AgentWorkspace Workspace, AgentConfig Entry)>?
         _createConfiguredWorkspace;
 
-    private readonly Func<AgentWorkspace, AgentService.SessionSummary, AgentWorkspace>? _createCodexChildWorkspace;
-    private readonly Action<IReadOnlyList<AgentRosterEntry>>? _persistRoster;
-    private readonly IReadOnlyList<string> _installedBackends;
+    private readonly Action<IReadOnlyList<AgentConfig>>? _persistRoster;
+    private readonly IReadOnlyList<IAgentBuilder> _agentBuilders;
     private readonly string? _defaultBackend;
     private readonly string _launchDirectory;
     private readonly Func<string, bool>? _pickerDirectoryExists;
     private readonly Func<string, string[]>? _pickerGetDirectories;
-    private readonly List<AgentRosterEntry> _rosterEntries;
+    private readonly List<AgentConfig> _rosterEntries;
     private readonly ConcurrentDictionary<string, (CancellationTokenSource Lifetime, Task Task)> _agentRuns = [];
     private readonly ConcurrentDictionary<string, (CancellationTokenSource Lifetime, Task Task)> _laneRuns = [];
     private readonly Dictionary<string, Action> _workspaceStreamUnregister = [];
     private readonly Dictionary<string, Action> _workspaceOthersUnregister = [];
-    private readonly ConcurrentDictionary<(string ParentId, string ThreadId), byte> _dismissedCodexChildren = [];
-    private readonly ConcurrentDictionary<(string ParentId, string ParentThreadId), byte> _closedCodexParents = [];
-    private readonly Lock _codexChildGate = new();
     private readonly SemaphoreSlim _loopbackLifecycleGate = new(1, 1);
     private StreamFanOut? _micFanOut;
     private StreamFanOut? _othersFanOut;
@@ -93,18 +89,17 @@ public sealed class Orchestrator
         Display display,
         AudioLevelMonitor micMonitor,
         ILogger<Orchestrator> logger,
-        IReadOnlyList<AgentRosterEntry>? rosterEntries = null,
-        Func<int, string?, string, (AgentWorkspace Workspace, AgentRosterEntry Entry)>? createWorkspace = null,
-        Action<IReadOnlyList<AgentRosterEntry>>? persistRoster = null,
+        IReadOnlyList<AgentConfig>? rosterEntries = null,
+        Func<int, string?, string, (AgentWorkspace Workspace, AgentConfig Entry)>? createWorkspace = null,
+        Action<IReadOnlyList<AgentConfig>>? persistRoster = null,
         KeyboardInput? keyboard = null,
-        IReadOnlyList<string>? installedBackends = null,
+        IReadOnlyList<IAgentBuilder>? agentBuilders = null,
         string? defaultBackend = null,
         string? launchDirectory = null,
         Func<string, bool>? pickerDirectoryExists = null,
         Func<string, string[]>? pickerGetDirectories = null,
-        Func<int, AgentCreationChoice, (AgentWorkspace Workspace, AgentRosterEntry Entry)>? createConfiguredWorkspace =
-            null,
-        Func<AgentWorkspace, AgentService.SessionSummary, AgentWorkspace>? createCodexChildWorkspace = null)
+        Func<int, AgentCreationChoice, (AgentWorkspace Workspace, AgentConfig Entry)>? createConfiguredWorkspace =
+            null)
     {
         _audioSourceFactory = audioSourceFactory;
         _transcriptionService = transcriptionService;
@@ -115,9 +110,8 @@ public sealed class Orchestrator
         _rosterEntries = [.. rosterEntries ?? []];
         _createWorkspace = createWorkspace;
         _createConfiguredWorkspace = createConfiguredWorkspace;
-        _createCodexChildWorkspace = createCodexChildWorkspace;
         _persistRoster = persistRoster;
-        _installedBackends = installedBackends ?? [];
+        _agentBuilders = agentBuilders ?? [];
         _defaultBackend = defaultBackend;
         _launchDirectory = launchDirectory ?? Directory.GetCurrentDirectory();
         _pickerDirectoryExists = pickerDirectoryExists;
@@ -128,7 +122,7 @@ public sealed class Orchestrator
         {
             var workspaceId = workspace.Id;
             workspace.TurnEnded += () => OnWorkspaceTurnEnded(workspaceId);
-            workspace.TurnCompleted += () => OnWorkspaceTurnCompleted(workspaceId);
+            workspace.SessionIdChanged += () => OnWorkspaceSessionChanged(workspaceId);
         }
     }
 
@@ -175,10 +169,6 @@ public sealed class Orchestrator
         foreach (var workspace in active)
         {
             workspace.AppendLine("🎤 Live transcription + assistant started.");
-
-            if (workspace.Agent is { ContinueSession: true })
-                workspace.PrintContinuedSession();
-
 
             workspace.ClearTranscript();
             workspace.SetStatus(_transcriptionConnected
@@ -264,14 +254,6 @@ public sealed class Orchestrator
 
         _agentRuns.Clear();
         _laneRuns.Clear();
-        if (_display.ShowRoster)
-        {
-            foreach (var workspace in active)
-            {
-                if (workspace.Descriptor.ParentId is null && workspace.Agent is CodexAgentService codex)
-                    DiscoverCodexChildren(workspace, codex);
-            }
-        }
 
         foreach (var workspace in active)
             StartWorkspace(workspace, cts.Token);
@@ -492,7 +474,7 @@ public sealed class Orchestrator
     private void OpenAgentCreationDialog()
     {
         _agentCreationDialog = new AgentCreationDialog(
-            _installedBackends,
+            _agentBuilders,
             _defaultBackend,
             _launchDirectory,
             _pickerDirectoryExists,
@@ -643,7 +625,7 @@ public sealed class Orchestrator
             _rosterEntries.Add(entry);
             var workspaceId = workspace.Id;
             workspace.TurnEnded += () => OnWorkspaceTurnEnded(workspaceId);
-            workspace.TurnCompleted += () => OnWorkspaceTurnCompleted(workspaceId);
+            workspace.SessionIdChanged += () => OnWorkspaceSessionChanged(workspaceId);
             workspace.SetInputAvailable(_keyboard.IsAvailable);
             unregisterStreams = RegisterWorkspaceStreams(
                 workspace, null, _streamMetrics, _micFanOut);
@@ -762,20 +744,6 @@ public sealed class Orchestrator
         if (workspace is null)
             return;
 
-        if (workspace.Descriptor.ParentId is { } parentId)
-        {
-            lock (_codexChildGate)
-            {
-                if (workspace.Thread is { } childThreadId)
-                    _dismissedCodexChildren.TryAdd((parentId, childThreadId), 0);
-            }
-
-            RemoveWorkspace(workspace, parentId);
-            if (_display.ShowRoster && _keyboard.IsAvailable && !_display.HasAgents)
-                OpenAgentCreationDialog();
-            return;
-        }
-
         if (_persistRoster is null)
             return;
 
@@ -791,37 +759,10 @@ public sealed class Orchestrator
             return;
         }
 
-        AgentWorkspace[] children;
-        lock (_codexChildGate)
-        {
-            if (workspace.Agent is CodexAgentService codex
-                && codex.ActiveSessionId is { Length: > 0 } parentThreadId)
-            {
-                _closedCodexParents.TryAdd((id, parentThreadId), 0);
-            }
-
-            children = _roster.All
-                .Where(candidate => candidate.Descriptor.ParentId == id)
-                .ToArray();
-        }
-
-        foreach (var child in children)
-        {
-            if (child.Thread is { } childThreadId)
-                _dismissedCodexChildren.TryAdd((id, childThreadId), 0);
-            RemoveWorkspace(child, id);
-        }
-
         _rosterEntries.Clear();
         _rosterEntries.AddRange(remainingEntries);
 
-        var remainingIds = _display.AgentIds
-            .Where(agentId => agentId != id && children.All(child => child.Id != agentId))
-            .ToArray();
-        var fallbackId = remainingIds.FirstOrDefault(agentId =>
-                             _roster.ById(agentId)?.Descriptor.ParentId is null)
-                         ?? remainingIds.FirstOrDefault()
-                         ?? "";
+        var fallbackId = _display.AgentIds.FirstOrDefault(agentId => agentId != id) ?? "";
         RemoveWorkspace(workspace, fallbackId);
         if (_display.ShowRoster && _keyboard.IsAvailable && !_display.HasAgents)
             OpenAgentCreationDialog();
@@ -835,8 +776,7 @@ public sealed class Orchestrator
             var id = workspace.Id;
             if (_workspaceOthersUnregister.Remove(id, out var unregisterOthers))
                 unregisterOthers();
-            if (workspace.Descriptor.ParentId is null
-                && _workspaceStreamUnregister.Remove(id, out var unregisterStreams))
+            if (_workspaceStreamUnregister.Remove(id, out var unregisterStreams))
             {
                 unregisterStreams();
             }
@@ -947,10 +887,6 @@ public sealed class Orchestrator
     }
 
 
-    internal bool HandleCancelKeyPress()
-        => HandleInterruptRequest(Clock(), InterruptSource.Signal) == InterruptOutcome.ForceTerminate;
-
-
     private void OnWorkspaceTurnEnded(string workspaceId)
     {
         lock (_quitArmGate)
@@ -960,106 +896,39 @@ public sealed class Orchestrator
         }
     }
 
-    private void OnWorkspaceTurnCompleted(string workspaceId)
-    {
-        if (!_display.ShowRoster
-            || _activeCts is not { IsCancellationRequested: false }
-            || _roster.ById(workspaceId) is not { Descriptor.ParentId: null } workspace
-            || workspace.Agent is not CodexAgentService codex)
-        {
-            return;
-        }
 
-        DiscoverCodexChildren(workspace, codex);
-    }
-
-    private void DiscoverCodexChildren(AgentWorkspace parent, CodexAgentService codex)
+    private void OnWorkspaceSessionChanged(string workspaceId)
     {
-        var createChildWorkspace = _createCodexChildWorkspace;
-        if (createChildWorkspace is null
-            || _activeCts is not { IsCancellationRequested: false } activeCts
-            || codex.ActiveSessionId is not { Length: > 0 } parentThreadId)
+        if (_persistRoster is null
+            || _roster.ById(workspaceId) is not { } workspace
+            || workspace.Agent?.SessionId is not { Length: > 0 } sessionId)
             return;
 
-        IReadOnlyList<AgentService.SessionSummary> sessions;
+        var index = _rosterEntries.FindIndex(entry => entry.Name == workspace.Name);
+        if (index < 0 || _rosterEntries[index].SessionId == sessionId)
+            return;
+
+        var updatedEntries = _rosterEntries.ToArray();
+        updatedEntries[index] = updatedEntries[index] with { SessionId = sessionId };
         try
         {
-            sessions = codex.ListSessions(parent.Directory);
+            _persistRoster(updatedEntries);
+            _rosterEntries.Clear();
+            _rosterEntries.AddRange(updatedEntries);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
         {
-            _logger.LogWarning(ex, "Could not inspect Codex subagents for workspace {WorkspaceId}", parent.Id);
-            return;
-        }
-
-        foreach (var session in sessions
-                     .Where(session => session.Resume == AgentService.ResumeClassification.Subagent
-                                       && session.ParentThreadId == parentThreadId)
-                     .OrderBy(session => session.Id, StringComparer.Ordinal))
-        {
-            lock (_codexChildGate)
-            {
-                if (_closedCodexParents.ContainsKey((parent.Id, parentThreadId))
-                    || _dismissedCodexChildren.ContainsKey((parent.Id, session.Id))
-                    || _roster.All.Any(workspace => workspace.Descriptor.ParentId == parent.Id
-                                                    && workspace.Thread == session.Id))
-                {
-                    continue;
-                }
-
-                AgentWorkspace? child = null;
-                try
-                {
-                    child = createChildWorkspace(parent, session);
-                    if (child.Descriptor.ParentId != parent.Id || child.Thread != session.Id)
-                        throw new InvalidOperationException(
-                            "The child workspace factory returned mismatched Codex subagent identity.");
-                    if (!_roster.CanAdd(child))
-                    {
-                        child.Dispose();
-                        continue;
-                    }
-
-                    _roster.Add(child);
-                    _display.AddAgent(child.Descriptor);
-                    child.TurnEnded += () => OnWorkspaceTurnEnded(child.Id);
-                    child.SetInputAvailable(_keyboard.IsAvailable);
-                    child.SetStatus(_transcriptionConnected
-                            ? "transcription: connected"
-                            : "transcription: connecting…",
-                        _transcriptionConnected ? Display.HistoryColor.Ok : Display.HistoryColor.Warn);
-                    child.SetHint(child.IdleHint, Display.HistoryColor.Dim);
-                    child.InitializeDisplay();
-                    child.PrintContinuedSession();
-                    child.AppendLine("Subagent session discovered.", Display.HistoryColor.Dim);
-                    child.UpdateTranscript();
-                    StartWorkspace(child, activeCts.Token);
-                }
-                catch (Exception ex) when (
-                    ex is InvalidOperationException or IOException or UnauthorizedAccessException or ArgumentException)
-                {
-                    if (child is not null)
-                        RemoveWorkspace(child, parent.Id);
-                    _logger.LogWarning(ex, "Could not open Codex subagent {ThreadId} under {WorkspaceId}", session.Id,
-                        parent.Id);
-                    parent.AppendLine(
-                        $"Could not open subagent {session.Id[..Math.Min(session.Id.Length, 8)]}: {ex.Message}",
-                        Display.HistoryColor.Warn);
-                }
-            }
+            workspace.AppendLine($"Could not save session id: {ex.Message}", Display.HistoryColor.Warn);
+            _logger.LogWarning(ex, "Could not save session id for workspace {WorkspaceId}", workspaceId);
         }
     }
 
-    private readonly record struct QuitArm(string WorkspaceId, long Ticks);
+
+    private sealed record QuitArm(string WorkspaceId, long Ticks);
 
 
-    internal void RenderStatus()
-    {
-        if (WorkspaceFor(_display.SelectedAgentId) is { } workspace)
-            workspace.RenderStatus();
-        else
-            _display.Refresh();
-    }
+    internal bool HandleCancelKeyPress()
+        => HandleInterruptRequest(Clock(), InterruptSource.Signal) == InterruptOutcome.ForceTerminate;
 
 
     private async Task RunMultiTranscriptionLoopAsync(
@@ -1079,7 +948,8 @@ public sealed class Orchestrator
         var micMetrics = metrics.GetOrAdd((workspace.Id, true), _ => new TranscriptionStreamMetrics());
         workspace.SetStreamMetrics(true, micMetrics);
         var micChannel = CreateAgentAudioChannel();
-        var micStreamLifetime = CancellationTokenSource.CreateLinkedTokenSource(_runCts?.Token ?? CancellationToken.None);
+        var micStreamLifetime =
+            CancellationTokenSource.CreateLinkedTokenSource(_runCts?.Token ?? CancellationToken.None);
         micFanOut.Subscribe(workspace.Id, new GatedAudioWriter(micChannel.Writer, workspace.MicMute));
         var micStream = (workspace.Id, true, micChannel.Reader.ReadAllAsync(micStreamLifetime.Token));
 
@@ -1443,6 +1313,15 @@ public sealed class Orchestrator
         catch (OperationCanceledException)
         {
         }
+    }
+
+
+    internal void RenderStatus()
+    {
+        if (WorkspaceFor(_display.SelectedAgentId) is { } workspace)
+            workspace.RenderStatus();
+        else
+            _display.Refresh();
     }
 
 

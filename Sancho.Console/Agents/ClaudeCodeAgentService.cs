@@ -8,10 +8,9 @@ using Microsoft.Extensions.Logging;
 
 namespace Sancho.Console.Agents;
 
-public sealed class ClaudeCodeAgentService : AgentService
+internal sealed class ClaudeCodeAgentService : IAgent
 {
     private readonly string _executable;
-    private readonly string _sessionRoot;
     private readonly string _targetDirectory;
     private readonly string _systemPrompt;
     private readonly string? _resumeSessionId;
@@ -30,12 +29,10 @@ public sealed class ClaudeCodeAgentService : AgentService
 
     public ClaudeCodeAgentService(
         string executable,
-        string? sessionRoot,
         string? resumeSessionId,
         ILogger<ClaudeCodeAgentService> logger, AgentLaunchOptions? launchOptions = null)
     {
         _executable = executable;
-        _sessionRoot = sessionRoot ?? DefaultSessionRoot();
         _launchOptions = launchOptions ?? new AgentLaunchOptions();
         _targetDirectory = _launchOptions.WorkingDirectory;
         _logger = logger;
@@ -47,7 +44,7 @@ public sealed class ClaudeCodeAgentService : AgentService
     }
 
 
-    public override void Send(string sentence)
+    public void Send(string sentence)
     {
         if (Interlocked.CompareExchange(ref _ready, 0, 1) != 1)
             throw new InvalidOperationException($"{_executable} is not ready to accept input.");
@@ -55,11 +52,10 @@ public sealed class ClaudeCodeAgentService : AgentService
             throw new InvalidOperationException("Agent event stream has stopped.");
     }
 
+    public string? SessionId => _sessionId;
 
-    public override bool ContinueSession => _resumeSessionId is not null;
 
-
-    public override bool Interrupt()
+    public bool Interrupt()
     {
         var completion = _turnComplete;
         if (completion is null || completion.Task.IsCompleted)
@@ -108,81 +104,6 @@ public sealed class ClaudeCodeAgentService : AgentService
     }
 
 
-    public static IReadOnlyList<SessionSummary> ListSessions(
-        string sessionRoot, string targetDirectory)
-    {
-        var dir = GetSessionsDirectory(sessionRoot, targetDirectory);
-        if (!Directory.Exists(dir))
-            return Array.Empty<SessionSummary>();
-
-        return Directory.GetFiles(dir, "*.jsonl")
-            .Select(file =>
-            {
-                var id = Path.GetFileNameWithoutExtension(file);
-                return new SessionSummary(
-                    id,
-                    File.GetLastWriteTime(file),
-                    GetSessionTitle(sessionRoot, targetDirectory, id),
-                    SessionJson.GetSessionPreview(file, SessionJson.Format.ClaudeCode));
-            })
-            .OrderByDescending(s => s.LastActivity)
-            .ToList();
-    }
-
-
-    public override IReadOnlyList<SessionSummary> ListSessions(string targetDirectory) =>
-        ListSessions(_sessionRoot, targetDirectory);
-
-
-    public override IReadOnlyList<(bool IsUser, string Text)> GetSessionMessages()
-    {
-        var file = ResolveSessionFile();
-        return file is null
-            ? Array.Empty<(bool IsUser, string Text)>()
-            : SessionJson.ReadMessages(file, SessionJson.Format.ClaudeCode);
-    }
-
-    private string? ResolveSessionFile()
-    {
-        var dir = GetSessionsDirectory(_sessionRoot, _targetDirectory);
-        if (!Directory.Exists(dir))
-            return null;
-
-        var path = Path.Combine(dir, _sessionId + ".jsonl");
-        return File.Exists(path) ? path : null;
-    }
-
-    private static string GetSessionsDirectory(string sessionRoot, string targetDirectory) =>
-        Path.Combine(sessionRoot, "projects", SessionJson.EncodeProjectDirectory(targetDirectory));
-
-
-    private static string? GetSessionTitle(string sessionRoot, string targetDirectory, string id)
-    {
-        try
-        {
-            var path = Path.Combine(GetSessionsDirectory(sessionRoot, targetDirectory), id + ".title");
-            if (!File.Exists(path))
-                return null;
-
-            var title = File.ReadAllText(path).Trim();
-            return title.Length == 0 ? null : title;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return null;
-        }
-    }
-
-
-    public static string DefaultSessionRoot()
-    {
-        var configured = Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR");
-        return string.IsNullOrWhiteSpace(configured)
-            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude")
-            : configured;
-    }
-
-
     public const string DefaultSystemPrompt =
         """
         # Sancho Assistant
@@ -210,54 +131,7 @@ public sealed class ClaudeCodeAgentService : AgentService
     }
 
 
-    public static void VerifyAvailable(string executable)
-    {
-        var versionExit = RunCommand(executable, "--version");
-        if (versionExit != 0)
-            throw new InvalidOperationException(
-                $"`{executable} --version` exited with code {versionExit}.");
-
-        if (RunCommand(executable, "auth status") != 0)
-            throw new InvalidOperationException(
-                $"{executable} is not logged in. Run `{executable} auth login` and try again.");
-    }
-
-    private static int RunCommand(string executable, string args)
-    {
-        try
-        {
-            var psi = new ProcessStartInfo(executable, args)
-            {
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
-            using var proc = Process.Start(psi)!;
-            var stdout = proc.StandardOutput.ReadToEndAsync();
-            var stderr = proc.StandardError.ReadToEndAsync();
-            if (!proc.WaitForExit(5_000))
-            {
-                proc.Kill(entireProcessTree: true);
-                proc.WaitForExit(3_000);
-                throw new TimeoutException($"`{executable} {args}` timed out.");
-            }
-
-            Task.WhenAll(stdout, stderr).Wait(TimeSpan.FromSeconds(3));
-            return proc.ExitCode;
-        }
-        catch (Exception ex)
-        {
-            throw new InvalidOperationException(
-                $"Could not find `{executable}` CLI. " +
-                "Make sure it is installed and on your PATH. " +
-                Environment.NewLine +
-                $"Error: {ex.Message}");
-        }
-    }
-
-
-    public override async IAsyncEnumerable<AgentEvent> RunAsync(
+    public async IAsyncEnumerable<AgentEvent> RunAsync(
         [EnumeratorCancellation] CancellationToken ct = default)
     {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);

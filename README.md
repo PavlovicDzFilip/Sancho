@@ -20,7 +20,7 @@ mic → on-device whisper transcription → your agent CLI
 - You speak; each utterance is transcribed when you pause (~1 s), not word-by-word.
 - The transcript is sent to the agent CLI running in the current directory, exactly as if you'd typed it.
 - The agent's system prompt comes from `.sancho.md` in that directory — created with a sensible default on first run, edit it to steer the agent for your project.
-- Sessions resume automatically. Interactive runs always show the Agents and Help panels; use `+ New Agent` to start an agent, or configure `~/.sancho/agents.json` to restore a roster.
+- Saved sessions resume from their stored IDs. Interactive runs show the Agents and Help panels; use `+ New Agent` to add an agent, or configure `~/.sancho/.agents.json` to restore a roster.
 
 ## How it was built
 
@@ -83,7 +83,7 @@ sancho --help
 
 ### Multiple agents
 
-Create `~/.sancho/agents.json` (or `$SANCHO_CONFIG_DIR/agents.json`) to start multiple agents. For example,
+Create `~/.sancho/.agents.json` (or `$SANCHO_CONFIG_DIR/.agents.json`) to start multiple agents. For example,
 
 ```json
 {
@@ -94,7 +94,7 @@ Create `~/.sancho/agents.json` (or `$SANCHO_CONFIG_DIR/agents.json`) to start mu
 }
 ```
 
-Relative directories resolve from the launch directory. Shift+Tab cycles through agents and verified Codex child sessions. A child row is temporary and can be dismissed with Ctrl+Delete. New Agent saves the directory, backend, permission settings and Meeting choice for the next launch. Agents can share directories.
+Relative directories resolve from the launch directory. Shift+Tab cycles through agents. New Agent saves the directory, backend, permission settings, meeting choice, and session ID for the next launch. Agents can share directories. If a saved backend is missing from `PATH`, its pane remains visible and reports that it is unavailable.
 
 F2 toggles the selected microphone input. F3 toggles system audio for a meeting agent.
 
@@ -104,7 +104,7 @@ Typed lines can also start with a prefix. `!command` runs the rest of the line i
 
 Agents: `claude`, `cursor`, `hermes`, `codex` — on a fresh install Sancho auto-detects whichever are on your PATH (picking one automatically, or asking if there are several) and saves your choice to the config. The first run of each model size downloads it, so give it a minute.
 
-Choose a working directory per agent. Existing Notes files remain on disk, but Notes roster entries are no longer loaded.
+Choose a working directory per agent.
 
 > **Note:** Linux microphone selection and meeting capture require PulseAudio/PipeWire and `pactl`. macOS meeting capture is not supported yet.
 
@@ -146,7 +146,7 @@ Speech waits until the agent is ready and the stream has finished decoding buffe
 
 Permission and sandbox policy is entirely caller-controlled. Sancho does not force YOLO mode, trust the workspace, or approve MCP servers automatically. If you choose unattended/bypass flags after `--`, use them only in a trusted workspace where you authorize those actions. Sancho does not implement interactive approval prompts; the native CLI may deny actions requiring approval. Authentication, available models, tools, and MCP configuration remain specific to each native CLI.
 
-`.sancho.md` is appended to Claude's native system prompt, passed as Codex developer instructions, and prepended to each Cursor/Hermes turn. Native instruction precedence and context limits can differ. Session IDs belong to their backend: changing `--agent` starts or resumes that backend's own conversation, and does not transfer history between providers. Cursor's session picker combines native CLI chat metadata and local IDE transcripts. Native CLI conversations resume by ID, but their binary history is not displayed by Sancho; IDE JSONL transcripts can be displayed. Hermes session summaries and exports depend on its CLI output.
+`.sancho.md` is appended to Claude's native system prompt, passed as Codex developer instructions, and prepended to each Cursor/Hermes turn. Native instruction precedence and context limits can differ. Session IDs belong to their backend: changing `--agent` starts or resumes that backend's own conversation, and does not transfer history between providers.
 
 See [backend verification](docs/backend-verification.md) for tests and current live-check limits.
 

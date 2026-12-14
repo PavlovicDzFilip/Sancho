@@ -5,8 +5,7 @@ using Spectre.Console;
 namespace Sancho.Console.Audio;
 
 public class AudioSourceFactory(
-    ILoggerFactory loggerFactory,
-    IAudioStatusSink status)
+    ILoggerFactory loggerFactory)
 {
     public virtual IAudioSource Create()
         => CreatePlatformSource();
@@ -35,15 +34,14 @@ public class AudioSourceFactory(
     {
         if (OperatingSystem.IsWindows())
             return new LoopbackAudioSource(
-                loggerFactory.CreateLogger<LoopbackAudioSource>(), status);
+                loggerFactory.CreateLogger<LoopbackAudioSource>());
 
         if (OperatingSystem.IsLinux())
         {
             var monitor = LinuxLoopbackDevices.ResolveDefaultSinkMonitor();
             return new FfmpegAudioSource($"System output: {monitor}",
                 ["-f", "pulse", "-i", monitor], fallbackInputArgs: null,
-                loggerFactory.CreateLogger<FfmpegAudioSource>(), status.SetSystemOutput,
-                confirmCaptureReadiness: true);
+                loggerFactory.CreateLogger<FfmpegAudioSource>());
         }
 
         throw new PlatformNotSupportedException(
@@ -82,8 +80,7 @@ public class AudioSourceFactory(
         var deviceName = WaveInEvent.GetCapabilities(selected).ProductName;
 
         return new MicrophoneAudioSource(selected, deviceName,
-            loggerFactory.CreateLogger<MicrophoneAudioSource>(),
-            status);
+            loggerFactory.CreateLogger<MicrophoneAudioSource>());
     }
 
     private FfmpegAudioSource CreateMacOsSource()
@@ -94,8 +91,7 @@ public class AudioSourceFactory(
             device.Name,
             ["-f", "avfoundation", "-i", $":{device.Index}"],
             fallbackInputArgs: null,
-            loggerFactory.CreateLogger<FfmpegAudioSource>(),
-            status.SetMicrophone);
+            loggerFactory.CreateLogger<FfmpegAudioSource>());
     }
 
     private FfmpegAudioSource CreateLinuxSource()
@@ -110,8 +106,7 @@ public class AudioSourceFactory(
         });
         return new FfmpegAudioSource(
             choice.Description, choice.InputArguments, choice.FallbackArguments,
-            loggerFactory.CreateLogger<FfmpegAudioSource>(),
-            status.SetMicrophone);
+            loggerFactory.CreateLogger<FfmpegAudioSource>());
     }
 
     private static FfmpegDevices.Device PickDevice(IReadOnlyList<FfmpegDevices.Device> devices)

@@ -10,17 +10,17 @@ public sealed class MicrophoneAudioSource : IAudioSource, IDisposable
     private readonly string _deviceName;
     private const int SampleRate = 24000;
     private readonly ILogger<MicrophoneAudioSource> _logger;
-    private readonly IAudioStatusSink _status;
     private WaveInEvent? _waveIn;
 
     public MicrophoneAudioSource(int deviceNumber, string deviceName,
-        ILogger<MicrophoneAudioSource> logger, IAudioStatusSink status)
+        ILogger<MicrophoneAudioSource> logger)
     {
         _deviceNumber = deviceNumber;
         _deviceName = deviceName;
         _logger = logger;
-        _status = status;
     }
+
+    public string Name => _deviceName;
 
 
     public Task CaptureAsync(ChannelWriter<byte[]> writer, CancellationToken cancellationToken = default)
@@ -62,7 +62,6 @@ public sealed class MicrophoneAudioSource : IAudioSource, IDisposable
                 _logger.LogDebug("Recording stopped");
 
 
-            _status.SetMicrophone(null);
             writer.TryComplete();
             tcs.TrySetResult();
         };
@@ -81,7 +80,6 @@ public sealed class MicrophoneAudioSource : IAudioSource, IDisposable
         });
 
         _waveIn.StartRecording();
-        _status.SetMicrophone(_deviceName);
         return tcs.Task;
     }
 

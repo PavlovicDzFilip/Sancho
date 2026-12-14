@@ -33,26 +33,16 @@ internal sealed class LoopbackCaptureSession : IAsyncDisposable
     }
 
     internal Task Completion => _capture ?? Task.CompletedTask;
+    internal string Name => _source.Name;
     internal bool IsLive => _capture is { IsCompleted: false };
 
-    internal async Task StartAsync()
+    internal void Start()
     {
         if (_capture is not null)
             return;
 
-        if (_source is not ICaptureReadiness readiness)
-            throw new InvalidOperationException("The selected system audio source cannot confirm capture readiness.");
-
         _capture = _source.CaptureAsync(_channel.Writer, _stop.Token);
         _pump = PumpAsync(_stop.Token);
-        var completed = await Task.WhenAny(readiness.CaptureReady, _capture).ConfigureAwait(false);
-        if (completed == _capture)
-        {
-            await _capture.ConfigureAwait(false);
-            throw new InvalidOperationException("System audio capture ended before it became ready.");
-        }
-
-        await readiness.CaptureReady.ConfigureAwait(false);
     }
 
     private async Task PumpAsync(CancellationToken cancellationToken)

@@ -214,11 +214,8 @@ async Task<int> Run()
     services.AddSingleton(new Display(
         planned.Select(agent => agent.Descriptor).ToArray(),
         showRoster: roster is not null || interactiveRun));
-    services.AddSingleton<IAudioStatusSink>(provider =>
-        new DisplayAudioStatus(provider.GetRequiredService<Display>()));
     services.AddSingleton<AudioLevelMonitor>();
-    services.AddSingleton(sp => new AudioSourceFactory(
-        sp.GetRequiredService<ILoggerFactory>(), sp.GetRequiredService<IAudioStatusSink>()));
+    services.AddSingleton(sp => new AudioSourceFactory(sp.GetRequiredService<ILoggerFactory>()));
     services.AddSingleton<ILocalCommandRunner, ShellCommandRunner>();
     services.AddSingleton<LocalSttModels>();
     services.AddSingleton<LocalTranscriptionService>();

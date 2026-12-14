@@ -5,27 +5,23 @@ using NAudio.Wave.SampleProviders;
 
 namespace Sancho.Console.Audio;
 
-public sealed class LoopbackAudioSource : IAudioSource, ICaptureReadiness, IDisposable
+public sealed class LoopbackAudioSource : IAudioSource, IDisposable
 {
     private const int TargetSampleRate = 24000;
     private const int ChunkSamples = TargetSampleRate / 10;
 
     private readonly ILogger<LoopbackAudioSource> _logger;
-    private readonly IAudioStatusSink _status;
 
     private WasapiLoopbackCapture? _capture;
     private Queue<float[]>? _queue;
     private WdlResamplingSampleProvider? _resampler;
     private readonly List<float> _pendingSamples = new();
-    private readonly TaskCompletionSource _captureReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-    public Task CaptureReady => _captureReady.Task;
-
-    public LoopbackAudioSource(ILogger<LoopbackAudioSource> logger, IAudioStatusSink status)
+    public LoopbackAudioSource(ILogger<LoopbackAudioSource> logger)
     {
         _logger = logger;
-        _status = status;
     }
+
+    public string Name => "System output";
 
 
     public Task CaptureAsync(ChannelWriter<byte[]> writer, CancellationToken cancellationToken = default)
@@ -52,7 +48,6 @@ public sealed class LoopbackAudioSource : IAudioSource, ICaptureReadiness, IDisp
 
         _capture.RecordingStopped += (_, e) =>
         {
-            _status.SetSystemOutput(null);
             if (e.Exception is not null)
                 _logger.LogError(e.Exception, "Loopback recording stopped with error");
             else
@@ -78,8 +73,6 @@ public sealed class LoopbackAudioSource : IAudioSource, ICaptureReadiness, IDisp
             _capture.WaveFormat.SampleRate, _capture.WaveFormat.Channels, TargetSampleRate);
 
         _capture.StartRecording();
-        _status.SetSystemOutput("System output");
-        _captureReady.TrySetResult();
         return tcs.Task;
     }
 

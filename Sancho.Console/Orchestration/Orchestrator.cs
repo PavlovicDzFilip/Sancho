@@ -254,7 +254,8 @@ public sealed class Orchestrator
             streamRegistrations.Writer.TryWrite(stream);
 
 
-        var captureTask = audioSource.CaptureAsync(
+        _display.SetAudioDevice(true, audioSource.Name);
+        var captureTask = CaptureMicrophoneAsync(audioSource,
             new LevelTrackedWriter(channel.Writer, _micMonitor), captureCts.Token);
         var micFanOutTask = PumpFanOutAsync(channel.Reader, micFanOut, captureCts.Token);
 
@@ -323,6 +324,7 @@ public sealed class Orchestrator
                 {
                     _loopbackSession = null;
                     await session.DisposeAsync().ConfigureAwait(false);
+                    _display.SetAudioDevice(false, null);
                 }
             }
             finally
@@ -1229,7 +1231,8 @@ public sealed class Orchestrator
         _loopbackSession = session;
         try
         {
-            await session.StartAsync().ConfigureAwait(false);
+            session.Start();
+            _display.SetAudioDevice(false, session.Name);
             _ = ObserveLoopbackSessionAsync(session, runToken);
             return session.IsLive
                 ? session
@@ -1240,6 +1243,7 @@ public sealed class Orchestrator
             if (ReferenceEquals(_loopbackSession, session))
                 _loopbackSession = null;
             await session.DisposeAsync().ConfigureAwait(false);
+            _display.SetAudioDevice(false, null);
             throw;
         }
     }
@@ -1263,6 +1267,7 @@ public sealed class Orchestrator
         {
             _loopbackSession = null;
             await session.DisposeAsync().ConfigureAwait(false);
+            _display.SetAudioDevice(false, null);
         }
     }
 
@@ -1296,10 +1301,26 @@ public sealed class Orchestrator
             }
 
             await session.DisposeAsync().ConfigureAwait(false);
+            _display.SetAudioDevice(false, null);
         }
         finally
         {
             _loopbackLifecycleGate.Release();
+        }
+    }
+
+    private async Task CaptureMicrophoneAsync(
+        IAudioSource source,
+        ChannelWriter<byte[]> writer,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await source.CaptureAsync(writer, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _display.SetAudioDevice(true, null);
         }
     }
 

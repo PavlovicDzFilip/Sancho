@@ -4,7 +4,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Sancho.Console.Audio;
 
-public sealed class FfmpegAudioSource : IAudioSource, ICaptureReadiness, IDisposable
+public sealed class FfmpegAudioSource : IAudioSource, IDisposable
 {
     private const int SampleRate = 24000;
     private const int ChunkBytes = 4800;
@@ -14,29 +14,21 @@ public sealed class FfmpegAudioSource : IAudioSource, ICaptureReadiness, IDispos
     private readonly string[] _inputArgs;
     private readonly string[]? _fallbackInputArgs;
     private readonly ILogger<FfmpegAudioSource> _logger;
-    private readonly Action<string?> _status;
-    private readonly bool _confirmCaptureReadiness;
-
     private Process? _process;
     private Task? _stderrTask;
-    private readonly TaskCompletionSource _captureReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    public Task CaptureReady => _captureReady.Task;
+    public string Name => _deviceDescription;
 
     public FfmpegAudioSource(
         string deviceDescription,
         string[] inputArgs,
         string[]? fallbackInputArgs,
-        ILogger<FfmpegAudioSource> logger,
-        Action<string?> status,
-        bool confirmCaptureReadiness = false)
+        ILogger<FfmpegAudioSource> logger)
     {
         _deviceDescription = deviceDescription;
         _inputArgs = inputArgs;
         _fallbackInputArgs = fallbackInputArgs;
         _logger = logger;
-        _status = status;
-        _confirmCaptureReadiness = confirmCaptureReadiness;
     }
 
 
@@ -85,8 +77,6 @@ public sealed class FfmpegAudioSource : IAudioSource, ICaptureReadiness, IDispos
     {
         try
         {
-            _status(_deviceDescription);
-
             var captured = await TryCaptureAsync(_inputArgs, writer, ct).ConfigureAwait(false);
             if (!captured && _fallbackInputArgs is not null)
             {
@@ -96,23 +86,16 @@ public sealed class FfmpegAudioSource : IAudioSource, ICaptureReadiness, IDispos
 
             if (!captured)
             {
-                if (_confirmCaptureReadiness)
-                    _captureReady.TrySetException(new InvalidOperationException(
-                        "ffmpeg could not start system audio capture. Check that ffmpeg is installed and the selected audio source is available."));
                 _logger.LogError(
                     "ffmpeg capture failed. Check that ffmpeg is installed and the selected audio source is available");
             }
         }
         catch (OperationCanceledException)
         {
-            if (_confirmCaptureReadiness)
-                _captureReady.TrySetCanceled(ct);
             _logger.LogDebug("Audio capture cancelled");
         }
         catch (Exception ex)
         {
-            if (_confirmCaptureReadiness)
-                _captureReady.TrySetException(ex);
             _logger.LogError(ex, "Audio capture failed: {Message}", ex.Message);
         }
         finally
@@ -129,7 +112,6 @@ public sealed class FfmpegAudioSource : IAudioSource, ICaptureReadiness, IDispos
                 }
             }
 
-            _status(null);
             writer.TryComplete();
             tcs.TrySetResult();
         }
@@ -194,9 +176,6 @@ public sealed class FfmpegAudioSource : IAudioSource, ICaptureReadiness, IDispos
 
             if (read == 0)
                 break;
-
-            if (_confirmCaptureReadiness)
-                _captureReady.TrySetResult();
 
             var chunk = new byte[read];
             Buffer.BlockCopy(buffer, 0, chunk, 0, read);

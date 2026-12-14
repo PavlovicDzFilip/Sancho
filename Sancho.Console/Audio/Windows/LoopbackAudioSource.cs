@@ -3,7 +3,7 @@ using Microsoft.Extensions.Logging;
 using NAudio.Wave;
 using NAudio.Wave.SampleProviders;
 
-namespace Sancho.Console.Audio;
+namespace Sancho.Console.Audio.Windows;
 
 public sealed class LoopbackAudioSource : IAudioSource, IDisposable
 {
@@ -64,8 +64,9 @@ public sealed class LoopbackAudioSource : IAudioSource, IDisposable
             {
                 _capture?.StopRecording();
             }
-            catch
+            catch (Exception ex)
             {
+                _logger.LogDebug(ex, "Loopback capture was already stopped");
             }
         });
 

@@ -2,12 +2,11 @@ using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
 using NAudio.Wave;
 
-namespace Sancho.Console.Audio;
+namespace Sancho.Console.Audio.Windows;
 
 public sealed class MicrophoneAudioSource : IAudioSource, IDisposable
 {
     private readonly int _deviceNumber;
-    private readonly string _deviceName;
     private const int SampleRate = 24000;
     private readonly ILogger<MicrophoneAudioSource> _logger;
     private WaveInEvent? _waveIn;
@@ -16,11 +15,11 @@ public sealed class MicrophoneAudioSource : IAudioSource, IDisposable
         ILogger<MicrophoneAudioSource> logger)
     {
         _deviceNumber = deviceNumber;
-        _deviceName = deviceName;
+        Name = deviceName;
         _logger = logger;
     }
 
-    public string Name => _deviceName;
+    public string Name { get; }
 
 
     public Task CaptureAsync(ChannelWriter<byte[]> writer, CancellationToken cancellationToken = default)
@@ -74,8 +73,9 @@ public sealed class MicrophoneAudioSource : IAudioSource, IDisposable
             {
                 _waveIn?.StopRecording();
             }
-            catch
+            catch (Exception ex)
             {
+                _logger.LogDebug(ex, "Microphone capture was already stopped");
             }
         });
 

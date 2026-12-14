@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using Sancho.Console;
 using Sancho.Console.Agents;
 using Sancho.Console.Audio;
+using Sancho.Console.Audio.Unix;
 using Sancho.Console.Config;
 using Sancho.Console.LocalCommands;
 using Sancho.Console.Orchestration;

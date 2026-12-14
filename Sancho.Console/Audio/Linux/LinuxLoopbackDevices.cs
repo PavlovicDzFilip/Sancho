@@ -2,7 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Text.Json;
 
-namespace Sancho.Console.Audio;
+namespace Sancho.Console.Audio.Linux;
 
 internal static class LinuxLoopbackDevices
 {

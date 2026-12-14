@@ -4,6 +4,7 @@ using System.Collections.Concurrent;
 using Microsoft.Extensions.Logging;
 using Sancho.Console.Agents;
 using Sancho.Console.Audio;
+using Sancho.Console.Audio.Linux;
 using Sancho.Console.Config;
 using Sancho.Console.Input;
 using Sancho.Console.Transcription;
@@ -62,7 +63,6 @@ public sealed class Orchestrator
     private StreamFanOut? _micFanOut;
     private StreamFanOut? _othersFanOut;
     private ChannelWriter<(string AgentId, bool FromMic, IAsyncEnumerable<byte[]> Audio)>? _streamWriter;
-    private ChannelReader<(string AgentId, bool FromMic, IAsyncEnumerable<byte[]> Audio)>? _streamReader;
     private ConcurrentDictionary<(string AgentId, bool FromMic), TranscriptionStreamMetrics>? _streamMetrics;
     private CancellationTokenSource? _activeCts;
     private CancellationTokenSource? _captureCts;
@@ -208,7 +208,6 @@ public sealed class Orchestrator
         var streamRegistrations = Channel.CreateUnbounded<(
             string AgentId, bool FromMic, IAsyncEnumerable<byte[]> Audio)>();
         _streamWriter = streamRegistrations.Writer;
-        _streamReader = streamRegistrations.Reader;
         foreach (var workspace in active)
         {
             _workspaceStreamUnregister[workspace.Id] = RegisterWorkspaceStreams(
@@ -1140,27 +1139,10 @@ public sealed class Orchestrator
             throw new InvalidOperationException("Transcription streams are no longer accepting agents.");
         }
 
-        var cleaned = 0;
-
-        void OnWorkspaceFailed()
-        {
-            _ = HandleWorkspaceOthersFailureAsync(workspace, Unregister);
-        }
-
-        void Unregister()
-        {
-            if (Interlocked.Exchange(ref cleaned, 1) != 0)
-                return;
-            workspace.FailedEvent -= OnWorkspaceFailed;
-            othersFanOut.Unsubscribe(workspace.Id);
-            streamLifetime.Cancel();
-            streamLifetime.Dispose();
-            channel.Writer.TryComplete();
-            metrics.TryRemove((workspace.Id, false), out _);
-        }
-
-        workspace.FailedEvent += OnWorkspaceFailed;
-        return Unregister;
+        var registration = new OthersStreamRegistration(
+            workspace, metrics, othersFanOut, streamLifetime, channel, HandleWorkspaceOthersFailureAsync);
+        workspace.FailedEvent += registration.OnWorkspaceFailed;
+        return registration.Dispose;
     }
 
     private static Channel<byte[]> CreateAgentAudioChannel()
@@ -1356,6 +1338,33 @@ public sealed class Orchestrator
         finally
         {
             fanOut.Complete();
+        }
+    }
+
+    private sealed class OthersStreamRegistration(
+        AgentWorkspace workspace,
+        ConcurrentDictionary<(string AgentId, bool FromMic), TranscriptionStreamMetrics> metrics,
+        StreamFanOut fanOut,
+        CancellationTokenSource lifetime,
+        Channel<byte[]> channel,
+        Func<AgentWorkspace, Action, Task> handleWorkspaceFailure)
+    {
+        private int _cleaned;
+
+        internal void OnWorkspaceFailed()
+            => _ = handleWorkspaceFailure(workspace, Dispose);
+
+        internal void Dispose()
+        {
+            if (Interlocked.Exchange(ref _cleaned, 1) != 0)
+                return;
+
+            workspace.FailedEvent -= OnWorkspaceFailed;
+            fanOut.Unsubscribe(workspace.Id);
+            lifetime.Cancel();
+            lifetime.Dispose();
+            channel.Writer.TryComplete();
+            metrics.TryRemove((workspace.Id, false), out _);
         }
     }
 

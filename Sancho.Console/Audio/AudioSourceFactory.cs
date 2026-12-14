@@ -1,5 +1,8 @@
 using Microsoft.Extensions.Logging;
 using NAudio.Wave;
+using Sancho.Console.Audio.Linux;
+using Sancho.Console.Audio.Unix;
+using Sancho.Console.Audio.Windows;
 using Spectre.Console;
 
 namespace Sancho.Console.Audio;
@@ -85,7 +88,7 @@ public class AudioSourceFactory(
 
     private FfmpegAudioSource CreateMacOsSource()
     {
-        var devices = FfmpegDevices.ListAvFoundationAudioDevices();
+        var devices = MacOs.FfmpegDevices.ListAvFoundationAudioDevices();
         var device = PickDevice(devices);
         return new FfmpegAudioSource(
             device.Name,
@@ -109,7 +112,7 @@ public class AudioSourceFactory(
             loggerFactory.CreateLogger<FfmpegAudioSource>());
     }
 
-    private static FfmpegDevices.Device PickDevice(IReadOnlyList<FfmpegDevices.Device> devices)
+    private static MacOs.FfmpegDevices.Device PickDevice(IReadOnlyList<MacOs.FfmpegDevices.Device> devices)
     {
         if (devices.Count == 0)
             throw new InvalidOperationException(

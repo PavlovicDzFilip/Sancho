@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using Microsoft.Extensions.Logging;
 
-namespace Sancho.Console.Audio;
+namespace Sancho.Console.Audio.Linux;
 
 public static class AlsaMixerCheck
 {

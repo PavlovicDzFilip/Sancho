@@ -1,8 +1,9 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
 
-namespace Sancho.Console.Audio;
+namespace Sancho.Console.Audio.Unix;
 
 public sealed class FfmpegAudioSource : IAudioSource, IDisposable
 {
@@ -10,14 +11,13 @@ public sealed class FfmpegAudioSource : IAudioSource, IDisposable
     private const int ChunkBytes = 4800;
     private const int BackendStartupGraceMs = 2000;
 
-    private readonly string _deviceDescription;
     private readonly string[] _inputArgs;
     private readonly string[]? _fallbackInputArgs;
     private readonly ILogger<FfmpegAudioSource> _logger;
     private Process? _process;
     private Task? _stderrTask;
 
-    public string Name => _deviceDescription;
+    public string Name { get; }
 
     public FfmpegAudioSource(
         string deviceDescription,
@@ -25,7 +25,7 @@ public sealed class FfmpegAudioSource : IAudioSource, IDisposable
         string[]? fallbackInputArgs,
         ILogger<FfmpegAudioSource> logger)
     {
-        _deviceDescription = deviceDescription;
+        Name = deviceDescription;
         _inputArgs = inputArgs;
         _fallbackInputArgs = fallbackInputArgs;
         _logger = logger;
@@ -136,7 +136,7 @@ public sealed class FfmpegAudioSource : IAudioSource, IDisposable
         psi.ArgumentList.Add("-f");
         psi.ArgumentList.Add("s16le");
         psi.ArgumentList.Add("-ar");
-        psi.ArgumentList.Add(SampleRate.ToString());
+        psi.ArgumentList.Add(SampleRate.ToString(CultureInfo.InvariantCulture));
         psi.ArgumentList.Add("-ac");
         psi.ArgumentList.Add("1");
         psi.ArgumentList.Add("pipe:1");
@@ -196,8 +196,7 @@ public sealed class FfmpegAudioSource : IAudioSource, IDisposable
     {
         try
         {
-            string? line;
-            while ((line = await process.StandardError.ReadLineAsync().ConfigureAwait(false)) is not null)
+            while (await process.StandardError.ReadLineAsync().ConfigureAwait(false) is { } line)
                 _logger.LogWarning("ffmpeg: {Line}", line);
         }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)

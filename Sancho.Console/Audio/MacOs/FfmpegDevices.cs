@@ -1,7 +1,8 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text.RegularExpressions;
 
-namespace Sancho.Console.Audio;
+namespace Sancho.Console.Audio.MacOs;
 
 public static partial class FfmpegDevices
 {
@@ -33,7 +34,8 @@ public static partial class FfmpegDevices
             if (!match.Success)
                 break;
 
-            devices.Add(new Device(match.Groups[2].Value.Trim(), int.Parse(match.Groups[1].Value)));
+            devices.Add(new Device(match.Groups[2].Value.Trim(),
+                int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture)));
         }
 
         return devices;

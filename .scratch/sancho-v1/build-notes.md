@@ -56,3 +56,36 @@ app.End(session!);
 Keys can be injected while `app.Run(window)` runs on the test thread. Call `app.InjectKey(key)` (from `Terminal.Gui.Testing`) in an `app.Iteration` handler, and call `RequestStop()` after a set number of iterations, so a broken test fails instead of hanging. `Sancho.Tests/MainWindowTests.cs` does both.
 
 The same handler can advance a `FakeTimeProvider` between key presses, and can open a dialog with `app.Run(dialog)`. That call runs a nested loop, which raises `Iteration` again inside the handler, and it returns when the dialog's session ends. The safety stop must then stop the dialog as well as the main window.
+
+## Found while designing ticket 02
+
+Checked with headless probes against Terminal.Gui 2.6.0 on 2026-12-16 (`DisableRealDriverIO=1`, `VirtualTimeProvider`), unless a line says otherwise.
+
+- `IApplication.Invoke` runs the action at once when called on the main thread, and queues it with `AddTimeout(TimeSpan.Zero, ...)` otherwise. A window's `IsRunningChanged` is raised inside `Begin`, so a dialog run from there (directly or through `Invoke`) runs before the main loop. Stopping every session from inside that dialog then doesn't end the main window: it kept running until the probe's safety stop. Opening the dialog from `AddTimeout(TimeSpan.Zero, ...)`, from the first `Iteration`, or from an `Invoke` queued before `app.Run` works, and stopping every session ends both.
+- Enter in a focused `TextField` or `ListView` inside a `Dialog` raises Accept and closes the dialog, with `Canceled` true. This happens even when the dialog's own `Accepting` handler sets `Handled`. Handling the `ListView`'s own `Accepting` does stop it. A mouse double-click on a row selects the row, then raises Accept the same way. An unhandled Esc closes a `Dialog`.
+- A handler on `app.Keyboard.KeyDown` that checks `TopRunnableView` sees Enter, Esc and the arrow keys before a dialog's focused `TextField` does. Typed characters still reach the field.
+- `TextField` doesn't bind plain ↑/↓, PgUp/PgDn or Esc, so they bubble to its superview. It binds Enter to Accept, Ctrl+↑/↓ to word left/right, and Ctrl+C to Copy.
+- A `ListView` with `CanFocus = false` still draws its selected row with the `Active` role's attribute, `[Black,#CCCCCC,Bold]` in the default theme. Other rows use `Normal`, the terminal's default colours.
+- `ListView.RowRender`: `e.Row` is the item index, even when the list is scrolled. `e.RowAttribute` starts null; when set, it colours the whole row width, including the selected row.
+- A mouse click on a non-focusable `ListView` changes `SelectedItem` and raises `ValueChanged`, and focus stays where it was. `SetSource` resets `SelectedItem` to null and raises `ValueChanged`, and so does setting `SelectedItem` in code.
+- `app.RaisePasteEvent(text)` puts the whole text into the focused `TextField` in one `ValueChanged`.
+- A red label: `label.SetScheme(new Scheme(new Attribute(new Color(ColorName16.Red), Color.None)))`. The `GettingAttributeForRole` event works too. `Color` clashes with `System.Drawing.Color`, and `Attribute` with `System.Attribute`.
+- Dialog tests without a main loop: `app.Begin(window)`, then `app.Begin(dialog)`, then `app.Keyboard.RaiseKeyDownEvent(key)`. This runs the `app.Keyboard.KeyDown` handlers and then the focused view, synchronously. `RequestStop()` then only sets `StopRequested`.
+- Provider CLIs, checked with `--help` on this machine (not headless):
+  - `claude --help` lists `--permission-prompts` and these `--permission-mode` choices: `acceptEdits`, `auto`, `bypassPermissions`, `manual`, `dontAsk`, `plan`.
+  - `codex exec --help` lists `--sandbox` and `--dangerously-bypass-approvals-and-sandbox`.
+  - `cursor-agent --help` lists `--force`, `--trust` and `--workspace`.
+  - The installs are `claude.exe`, `codex.cmd`/`.ps1` (npm), and `cursor-agent`/`agent` as `.cmd`/`.ps1`.
+
+## Found while building ticket 02
+
+Checked headlessly against Terminal.Gui 2.6.0 on 2026-12-16, by a probe or by the ticket's tests.
+
+- A `Label` has word wrap on by default. With `Width = Dim.Fill()` and no `Height`, its height grows to fit the wrapped text, and a view on the next row draws over the extra rows: a heading `Directory: <long path>` showed only `Directory:`. Word wrap breaks at spaces, and splits a word wider than the label across rows. For one row that cuts long text at the edge, set `label.TextFormatter.WordWrap = false`. For text that must show in full, give the label the rows, for example `Height = Dim.Fill()`.
+- `IApplication.Paste` (`PasteEventArgs`: `Text`, `Handled`) is raised for a bracketed paste before the text reaches the focused view, and `app.RaisePasteEvent` raises it the same way. A paste nobody handles goes into the focused `TextField` in one `ValueChanged`. Per the XML docs, setting `Handled` keeps it out of the view, the driver turns bracketed paste on, and in a terminal that has it off a paste arrives as ordinary keys without the event.
+- Typing fires a `TextField`'s `ValueChanged` on every key, so code that reacts to a complete value, such as a full path, belongs in `Paste` or on Enter, not in `ValueChanged`.
+- `TextField.ValueChanged` is `EventHandler<ValueChangedEventArgs<string?>>`. A handler taking `ValueChangedEventArgs<string>` fails the build under warnings as errors (CS8622).
+- A hidden `TextField` loses focus, so typed keys stop reaching it. Call `SetFocus()` when showing it again.
+- In a test without a main loop, a dialog that called `RequestStop()` stays on the drawn screen until `app.End`.
+- A drawn cell's colours: `app.Driver!.Contents![row, column].Attribute`. `IDriver.Contents` is `Cell[,]?`, and `Cell` is a struct, so `?.` on a cell doesn't compile.
+- A mouse click in a main-loop test: from an `app.Iteration` handler, `app.InjectMouse(new Mouse { ScreenPosition = point, Flags = MouseFlags.LeftButtonPressed })`, then the same with `LeftButtonReleased`. On a non-focusable `ListView` row, that selects the row.

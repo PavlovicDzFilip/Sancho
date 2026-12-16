@@ -8,7 +8,8 @@ Facts verified while building Sancho v1, for whoever builds the next tickets. Ea
 - `xunit.v3` 4.x runs on Microsoft Testing Platform v2. On a .NET 10 or later SDK, `dotnet test` fails with "Testing with VSTest target is no longer supported" unless `global.json` has `"test": { "runner": "Microsoft.Testing.Platform" }`, which the repo has. Test projects need `<OutputType>Exe</OutputType>`. xunit.v3 4.x adds no global `using Xunit`, so the test project has `<Using Include="Xunit" />`.
 - Terminal.Gui 2.6.0 brings in System.Text.Json 11.0.0, which has two high-severity advisories. With warnings as errors, restore then fails with NU1903, so `Sancho.csproj` references System.Text.Json 11.0.1 directly. Drop that reference once a Terminal.Gui release depends on 11.0.1 or later.
 - Terminal.Gui 2.6.0 depends on Microsoft.Extensions.* 11.0.0, so the app uses version 11.0.1 of DependencyInjection and Logging, which support `net10.0`. Serilog.Extensions.Logging 11.0.1 and Serilog.Sinks.File 8.0.0 go with them.
-- The spec's other packages come with the tickets that use them: NAudio 3.x (latest stable 3.3.0), org.k2fsa.sherpa.onnx 2.x (latest 2.0.4) and Microsoft.Extensions.TimeProvider.Testing (latest 11.1.0). Check each one for NU19xx warnings when you add it.
+- NAudio 3.x (latest stable 3.3.0) and org.k2fsa.sherpa.onnx 2.x (latest 2.0.4) come with the tickets that use them. Check each one for NU19xx warnings when you add it.
+- Microsoft.Extensions.TimeProvider.Testing 11.1.0 came with ticket 01's Ctrl+C. It restores with NuGet audit on and no NU19xx warnings, and adds no transitive packages on `net10.0`. `FakeTimeProvider` overrides `GetTimestamp`, so `GetElapsedTime` follows `Advance`.
 
 ## Terminal.Gui 2.6.0
 
@@ -17,6 +18,11 @@ Facts verified while building Sancho v1, for whoever builds the next tickets. Ea
 - Key order: `app.Keyboard.KeyDown` (an `EventHandler<Key>`) fires before any view sees the key, and `key.Handled = true` stops it there. Then the focused view and its superviews get it, then application-level bindings.
   - Esc is Terminal.Gui's default quit key, and `TextField` has its own bindings for Ctrl+End, Ctrl+↑/↓, Ctrl+Delete and others.
   - That is why Shortcuts are handled in `app.Keyboard.KeyDown`, and only while `app.TopRunnableView` is the main window. Dialogs keep their own keys, including Esc to close.
+  - `app.Keyboard.KeyDown` fires while a dialog is on top too. Ctrl+C is the one Shortcut that works there: `MainWindow.OnKeyDown` lets it past the `TopRunnableView` check.
+- Ctrl+C arrives as an ordinary key, `Key.C.WithCtrl`, not as a console signal. A probe ran in a real terminal: the desktop app's terminal panel, which runs on ConPTY like Windows Terminal. It got both Ctrl+C presses in `app.Keyboard.KeyDown`, `Console.CancelKeyPress` never fired, and the process kept running. So Sancho has no `CancelKeyPress` handler.
+- `RequestStop()` stops only the top session. A session beneath the top can't end until the sessions above it do, so `RequestStop(mainWindow)` with a dialog open does nothing until the dialog closes. To quit at once, request a stop for every running session in `app.SessionStack`, a nullable `ConcurrentStack<SessionToken>` enumerated top first. `MainWindow.QuitAtOnce` does this. A headless prototype showed both behaviours.
+- The main loop iterates about 20 times a second even when idle (`Application.MaximumIterationsPerSecond` caps it at 25); a probe counted 603 iterations in 30 seconds. `MainWindow` relies on this to clear the Ctrl+C hint from `app.Iteration`.
+- Not tried, from the XML docs: `IApplication.Invoke` throws once the app is disposed. A `TimeProvider` timer calling it from the thread pool could then crash Sancho on the way out, which is why the hint isn't cleared by a timer.
 - `Key` equality ignores `Handled`. `Key.Delete` is the Delete key; `Key.DeleteChar` is something else.
 - A view with `Width = Dim.Width(other)` keeps `other`'s old width after a resize when it is laid out before `other`. That happens when `other` depends on it, as with `other.Height = Dim.Fill(to: thisView)`. Give such a view its own `Dim.Percent(...)`.
 - Multi-line text without wrapping needs both `TextFormatter.WordWrap = false` and `TextFormatter.MultiLine = true`. With `WordWrap = false` alone, the newlines are lost. The defaults are `WordWrap = true` and `MultiLine = false`. With `Height = Dim.Auto(DimAutoStyle.Text)`, the view is one row per line plus its border.
@@ -28,7 +34,7 @@ Facts verified while building Sancho v1, for whoever builds the next tickets. Ea
 
 `Sancho.Tests/HeadlessTerminal.cs` prevents that by setting `DisableRealDriverIO=1` in a `[ModuleInitializer]`, before any test runs. This is Terminal.Gui's documented switch for test harnesses. The terminal then keeps its normal screen, and `app.Driver.ToString()` still holds the drawn UI. Any new test project that starts Terminal.Gui needs the same initializer. CA2255 doesn't fire because the test project is an Exe.
 
-The variable was put to the user on 2026-12-16, under the rule in the spec's *Rules for every ticket*. A route without it exists but hasn't been tried:
+The user approved this variable on 2026-12-16 as an exception to the rule in the spec's *Rules for every ticket*. A route without it exists but hasn't been tried:
 - `DriverRegistry.Register`, `DriverDescriptor` and `AnsiComponentFactory` are public. A descriptor's factory could return `new AnsiComponentFactory(input, output, sizeMonitor)` with input and output that don't touch the console, and the tests would then call `app.Init(<driver name>)`.
 - `ApplicationImpl`, which takes an `IComponentFactory` directly, is internal.
 
@@ -38,7 +44,7 @@ With the switch set, the app draws into memory only:
 using var app = Application.Create(new VirtualTimeProvider());
 app.Init();
 app.Driver!.SetScreenSize(120, 30);
-using var window = new MainWindow(app);
+using var window = new MainWindow(app, new FakeTimeProvider());
 var session = app.Begin(window);
 app.LayoutAndDraw(true);              // frames: view.FrameToScreen()
 app.Driver.SetScreenSize(200, 50);    // resize
@@ -48,3 +54,5 @@ app.End(session!);
 ```
 
 Keys can be injected while `app.Run(window)` runs on the test thread. Call `app.InjectKey(key)` (from `Terminal.Gui.Testing`) in an `app.Iteration` handler, and call `RequestStop()` after a set number of iterations, so a broken test fails instead of hanging. `Sancho.Tests/MainWindowTests.cs` does both.
+
+The same handler can advance a `FakeTimeProvider` between key presses, and can open a dialog with `app.Run(dialog)`. That call runs a nested loop, which raises `Iteration` again inside the handler, and it returns when the dialog's session ends. The safety stop must then stop the dialog as well as the main window.

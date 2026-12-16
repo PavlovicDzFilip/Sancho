@@ -24,7 +24,7 @@ You type to a Claude Code Agent and watch its answers and Tool calls arrive. Aft
 - *What a Turn sends*. This includes writing the default Instructions to `~/.sancho/.sancho.md` when the file is missing.
 - History events for Turns.
 - Saving the Conversation ID in `agents.json`. For Claude Code, Sancho knows the ID before the Turn starts.
-- Esc stops the Turn, and so does deleting the Agent. Ctrl+Q asks first when an Agent is working.
+- Esc and Ctrl+C stop the Turn, and so does deleting the Agent. Ctrl+Q asks first when an Agent is working; a double Ctrl+C quits without asking.
 - *Stopping and failures*, including a Conversation that can't be resumed.
 - On screen:
   - the working and unseen-output markers in the Agent list;
@@ -44,4 +44,5 @@ You type to a Claude Code Agent and watch its answers and Tool calls arrive. Aft
 - [ ] Manual, with a real Claude Code Agent:
   - "list the files here" shows Tool call lines ending in `✓`;
   - after a restart, "what did I just ask you?" gets a correct answer;
-  - Esc stops a long task, and History shows `(interrupted)`.
+  - Esc stops a long task, and History shows `(interrupted)`; Ctrl+C does the same;
+  - with Turns running in two Agents, Ctrl+C stops only the Selected Agent's.

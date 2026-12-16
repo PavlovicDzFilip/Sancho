@@ -1,11 +1,15 @@
 using System.Diagnostics.CodeAnalysis;
 using Microsoft.Extensions.Logging;
+using Sancho.History;
 using Sancho.Providers;
+using Sancho.Shell;
 using Sancho.Storage;
 
 namespace Sancho.Agents;
 
-internal sealed class AgentList(AgentStore store, SanchoHome home, IEnumerable<IProvider> providers, ILogger<AgentList> logger)
+internal sealed class AgentList(
+    AgentStore store, SanchoHome home, IEnumerable<IProvider> providers, ShellCommandRunner shell,
+    IMainThread mainThread, TimeProvider time, ILogger<AgentList> logger)
 {
     private readonly List<IProvider> _providers = [.. providers];
     private readonly List<Agent> _agents = [];
@@ -25,7 +29,7 @@ internal sealed class AgentList(AgentStore store, SanchoHome home, IEnumerable<I
             var provider = FindProvider(record);
             var permission = FindPermission(record, provider);
             var reason = UnavailableReasonFor(record, provider, installed);
-            loaded.Add(new Agent(
+            loaded.Add(NewAgent(
                 record.Id, record.Name, provider, record.Directory, permission,
                 record.MeMuted, record.OthersMuted, record.ConversationId, reason));
         }
@@ -36,6 +40,8 @@ internal sealed class AgentList(AgentStore store, SanchoHome home, IEnumerable<I
 
         foreach (var agent in _agents)
         {
+            // Unavailable Agents too: their unfinished Turns are closed as well.
+            agent.LoadHistory();
             if (agent.IsUnavailable)
             {
                 logger.LogWarning("Agent {Name} is unavailable: {Reason}", agent.Name, agent.UnavailableReason);
@@ -48,7 +54,7 @@ internal sealed class AgentList(AgentStore store, SanchoHome home, IEnumerable<I
 
     public Agent Create(IProvider provider, string directory, PermissionOption permission)
     {
-        var agent = new Agent(
+        var agent = NewAgent(
             Guid.NewGuid(), UniqueName(NameForFolder(directory)), provider, directory, permission,
             meMuted: false, othersMuted: true, conversationId: null, unavailableReason: null);
         _agents.Add(agent);
@@ -120,6 +126,8 @@ internal sealed class AgentList(AgentStore store, SanchoHome home, IEnumerable<I
             return;
         }
 
+        agent.Close();
+        agent.Changed -= OnAgentChanged;
         _agents.RemoveAt(index);
         if (agent == Selected)
         {
@@ -134,7 +142,28 @@ internal sealed class AgentList(AgentStore store, SanchoHome home, IEnumerable<I
 
     public void Save() => store.Save(_agents.Select(agent => agent.ToRecord()).ToList());
 
+    public void CloseAll()
+    {
+        foreach (var agent in _agents)
+        {
+            agent.Close();
+        }
+    }
+
     private int SelectedIndex => Selected is { } selected ? _agents.IndexOf(selected) : -1;
+
+    private Agent NewAgent(
+        Guid id, string name, IProvider provider, string directory, PermissionOption permission,
+        bool meMuted, bool othersMuted, string? conversationId, string? unavailableReason)
+    {
+        var agent = new Agent(
+            id, name, provider, directory, permission, meMuted, othersMuted, conversationId, unavailableReason,
+            new HistoryFile(home.HistoryPath(id)), shell, mainThread, time, logger);
+        agent.Changed += OnAgentChanged;
+        return agent;
+    }
+
+    private void OnAgentChanged() => Changed?.Invoke();
 
     private IProvider FindProvider(AgentRecord record) =>
         _providers.FirstOrDefault(provider => provider.Id == record.Provider)
@@ -182,7 +211,7 @@ internal sealed class AgentList(AgentStore store, SanchoHome home, IEnumerable<I
 
     private void DeleteHistory(Agent agent)
     {
-        var path = home.HistoryFile(agent.Id);
+        var path = home.HistoryPath(agent.Id);
         if (!File.Exists(path))
         {
             return;

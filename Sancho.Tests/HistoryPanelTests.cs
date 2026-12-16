@@ -1,0 +1,269 @@
+using Microsoft.Extensions.Logging.Abstractions;
+using Sancho.Agents;
+using Sancho.History;
+using Sancho.Providers;
+using Sancho.Shell;
+using Sancho.Storage;
+using Sancho.UI;
+using Terminal.Gui.App;
+using Terminal.Gui.Drawing;
+using Terminal.Gui.Time;
+using Terminal.Gui.ViewBase;
+using Terminal.Gui.Views;
+
+namespace Sancho.Tests;
+
+public class HistoryPanelTests
+{
+    [Fact]
+    public void Wrap_LineLongerThanTheWidth_WrapsAtASpace()
+    {
+        var rows = HistoryPanel.Wrap([new HistoryLine("one two three four", HistoryLineStyle.Normal)], 9);
+
+        Assert.Equal(new[] { "one two", "three", "four" }, rows.Select(row => row.Text));
+    }
+
+    [Fact]
+    public void Wrap_LongWord_IsCutAtTheWidth()
+    {
+        var rows = HistoryPanel.Wrap([new HistoryLine("abcdefghijkl", HistoryLineStyle.Normal)], 5);
+
+        Assert.Equal(new[] { "abcde", "fghij", "kl" }, rows.Select(row => row.Text));
+    }
+
+    [Fact]
+    public void Wrap_EmptyLine_GivesOneEmptyRow()
+    {
+        var rows = HistoryPanel.Wrap([new HistoryLine("", HistoryLineStyle.Dim)], 10);
+
+        Assert.Equal(new HistoryLine("", HistoryLineStyle.Dim), Assert.Single(rows));
+    }
+
+    [Fact]
+    public void Wrap_Tab_BecomesFourSpaces()
+    {
+        var rows = HistoryPanel.Wrap([new HistoryLine("a\tb", HistoryLineStyle.Normal)], 20);
+
+        Assert.Equal("a    b", Assert.Single(rows).Text);
+    }
+
+    [Fact]
+    public void Wrap_LineWithAStyle_KeepsTheStyleOnEveryRow()
+    {
+        var rows = HistoryPanel.Wrap([new HistoryLine("one two three four", HistoryLineStyle.Error)], 9);
+
+        Assert.Equal(3, rows.Count);
+        Assert.All(rows, row => Assert.Equal(HistoryLineStyle.Error, row.Style));
+    }
+
+    [Fact]
+    public void Draw_UnavailableAgent_ShowsTheReasonInRed()
+    {
+        using var temporary = new TemporaryDirectory();
+        var provider = new FakeProvider();
+        var folder = temporary.CreateSubdirectory("Gone");
+        NewList(temporary, provider).Create(provider, folder, provider.PermissionOptions[0]);
+        Directory.Delete(folder);
+        var agents = NewList(temporary, provider);
+        agents.Load();
+        using var app = Application.Create(new VirtualTimeProvider());
+        app.Init();
+        app.Driver!.SetScreenSize(60, 12);
+        using var window = NewWindow(agents);
+        var session = app.Begin(window);
+        app.LayoutAndDraw(true);
+
+        var shown = ScreenShows(app, "Directory not found:");
+        var red = IsRedText(app, "Directory not found:");
+        app.End(session!);
+
+        Assert.True(shown, "The reason isn't shown.");
+        Assert.True(red, "The reason isn't red.");
+    }
+
+    [Fact]
+    public void Draw_MoreLinesThanFit_ShowsTheNewestLine()
+    {
+        using var temporary = new TemporaryDirectory();
+        var provider = new FakeProvider();
+        var agents = NewListWithHistory(temporary, provider, "command", 30);
+        using var app = Application.Create(new VirtualTimeProvider());
+        app.Init();
+        app.Driver!.SetScreenSize(60, 12);
+        using var window = NewWindow(agents);
+        var session = app.Begin(window);
+        app.LayoutAndDraw(true);
+
+        var shown = ScreenShows(app, "! command 30");
+        app.End(session!);
+
+        Assert.True(shown, "The newest line isn't visible.");
+    }
+
+    [Fact]
+    public void ScrollUp_MoreLinesThanFit_HidesTheNewestLineAndShowsAnOlderOne()
+    {
+        using var temporary = new TemporaryDirectory();
+        var provider = new FakeProvider();
+        var agents = NewListWithHistory(temporary, provider, "command", 30);
+        using var app = Application.Create(new VirtualTimeProvider());
+        app.Init();
+        app.Driver!.SetScreenSize(60, 12);
+        using var window = NewWindow(agents);
+        var history = window.SubViews.OfType<HistoryPanel>().Single();
+        var session = app.Begin(window);
+        app.LayoutAndDraw(true);
+
+        var newestShownAtStart = ScreenShows(app, "! command 30");
+        history.ScrollUp();
+        app.LayoutAndDraw(true);
+        var newestHidden = !ScreenShows(app, "! command 30");
+        var olderShown = ScreenShows(app, "! command 21");
+        app.End(session!);
+
+        Assert.True(newestShownAtStart, "The newest line isn't visible before scrolling.");
+        Assert.True(newestHidden, "The newest line is still visible after scrolling up.");
+        Assert.True(olderShown, "An older line isn't visible after scrolling up.");
+    }
+
+    [Fact]
+    public void Changed_WhileScrolledUp_DoesNotMoveTheView()
+    {
+        using var temporary = new TemporaryDirectory();
+        var provider = new FakeProvider();
+        var agents = NewListWithHistory(temporary, provider, "command", 30);
+        var agent = agents.Agents.Single();
+        using var app = Application.Create(new VirtualTimeProvider());
+        app.Init();
+        app.Driver!.SetScreenSize(60, 12);
+        using var window = NewWindow(agents);
+        var history = window.SubViews.OfType<HistoryPanel>().Single();
+        var session = app.Begin(window);
+        app.LayoutAndDraw(true);
+
+        history.ScrollUp();
+        app.LayoutAndDraw(true);
+        var before = app.Driver!.ToString()!;
+        var noticeAdded = agent.SendTypedLine("/x");
+        app.LayoutAndDraw(true);
+        var after = app.Driver!.ToString()!;
+        app.End(session!);
+
+        Assert.Contains("! command 21", before);
+        Assert.True(noticeAdded, "The line wasn't taken.");
+        Assert.Equal(before, after);
+    }
+
+    [Fact]
+    public void JumpToNewest_AfterScrollingUp_ShowsTheNewestLine()
+    {
+        using var temporary = new TemporaryDirectory();
+        var provider = new FakeProvider();
+        var agents = NewListWithHistory(temporary, provider, "command", 30);
+        using var app = Application.Create(new VirtualTimeProvider());
+        app.Init();
+        app.Driver!.SetScreenSize(60, 12);
+        using var window = NewWindow(agents);
+        var history = window.SubViews.OfType<HistoryPanel>().Single();
+        var session = app.Begin(window);
+        app.LayoutAndDraw(true);
+
+        history.ScrollUp();
+        app.LayoutAndDraw(true);
+        var hiddenAfterScrollingUp = !ScreenShows(app, "! command 30");
+        history.JumpToNewest();
+        app.LayoutAndDraw(true);
+        var shown = ScreenShows(app, "! command 30");
+        app.End(session!);
+
+        Assert.True(hiddenAfterScrollingUp, "The newest line is still visible after scrolling up.");
+        Assert.True(shown, "JumpToNewest didn't show the newest line.");
+    }
+
+    [Fact]
+    public void Select_WhileScrolledUp_ShowsTheNewestLinesOfTheNewAgent()
+    {
+        using var temporary = new TemporaryDirectory();
+        var provider = new FakeProvider();
+        var saved = NewList(temporary, provider);
+        var alpha = saved.Create(provider, temporary.CreateSubdirectory("Alpha"), provider.PermissionOptions[0]);
+        var beta = saved.Create(provider, temporary.CreateSubdirectory("Beta"), provider.PermissionOptions[0]);
+        WriteShellCommands(temporary, alpha, "alpha", 30);
+        WriteShellCommands(temporary, beta, "beta", 30);
+        var agents = NewList(temporary, provider);
+        agents.Load();
+        using var app = Application.Create(new VirtualTimeProvider());
+        app.Init();
+        app.Driver!.SetScreenSize(60, 12);
+        using var window = NewWindow(agents);
+        var history = window.SubViews.OfType<HistoryPanel>().Single();
+        var session = app.Begin(window);
+        app.LayoutAndDraw(true);
+
+        history.ScrollUp();
+        app.LayoutAndDraw(true);
+        var newestOfFirstHidden = !ScreenShows(app, "alpha 30");
+        agents.Select(agents.Agents[1]);
+        app.LayoutAndDraw(true);
+        var newestOfSecondShown = ScreenShows(app, "beta 30");
+        var firstAgentGone = !ScreenShows(app, "alpha");
+        app.End(session!);
+
+        Assert.True(newestOfFirstHidden, "The first Agent's newest line is still visible after scrolling up.");
+        Assert.True(newestOfSecondShown, "Selecting another Agent didn't show its newest line.");
+        Assert.True(firstAgentGone, "The first Agent's History is still shown.");
+    }
+
+    // A window that holds only a HistoryPanel, filling the screen.
+    private static Window NewWindow(AgentList agents)
+    {
+        var window = new Window { BorderStyle = LineStyle.None };
+        window.Add(new HistoryPanel(agents) { Width = Dim.Fill(), Height = Dim.Fill() });
+        return window;
+    }
+
+    // A list loaded from disk, with one Agent in a folder named Sancho whose History holds the Shell commands "<prefix> 01" to "<prefix> <count>".
+    private static AgentList NewListWithHistory(TemporaryDirectory temporary, IProvider provider, string prefix, int count)
+    {
+        var agents = NewList(temporary, provider);
+        var agent = agents.Create(provider, temporary.CreateSubdirectory("Sancho"), provider.PermissionOptions[0]);
+        WriteShellCommands(temporary, agent, prefix, count);
+        var loaded = NewList(temporary, provider);
+        loaded.Load();
+        return loaded;
+    }
+
+    private static void WriteShellCommands(TemporaryDirectory temporary, Agent agent, string prefix, int count)
+    {
+        var home = new SanchoHome(Path.Combine(temporary.Path, "home"));
+        var history = new HistoryFile(home.HistoryPath(agent.Id));
+        for (var number = 1; number <= count; number++)
+        {
+            history.Append(new ShellCommandRan(DateTimeOffset.UtcNow, $"{prefix} {number:D2}", "", 0, 0));
+        }
+    }
+
+    private static AgentList NewList(TemporaryDirectory temporary, params IProvider[] providers)
+    {
+        var home = new SanchoHome(Path.Combine(temporary.Path, "home"));
+        return new AgentList(
+            new AgentStore(home), home, providers, new ShellCommandRunner(NullLogger<ShellCommandRunner>.Instance),
+            new InlineMainThread(), TimeProvider.System, NullLogger<AgentList>.Instance);
+    }
+
+    private static bool ScreenShows(IApplication app, string text) =>
+        app.Driver!.ToString()!.Contains(text, StringComparison.Ordinal);
+
+    private static bool IsRedText(IApplication app, string text)
+    {
+        var lines = app.Driver!.ToString()!.Split('\n');
+        var row = Array.FindIndex(lines, line => line.Contains(text, StringComparison.Ordinal));
+        if (row < 0)
+        {
+            return false;
+        }
+
+        var column = lines[row].IndexOf(text, StringComparison.Ordinal);
+        return app.Driver!.Contents![row, column].Attribute is { Foreground: var foreground } && foreground.Equals(new Color(ColorName16.Red));
+    }
+}

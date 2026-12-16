@@ -5,7 +5,6 @@ using Terminal.Gui.Drawing;
 using Terminal.Gui.Input;
 using Terminal.Gui.ViewBase;
 using Terminal.Gui.Views;
-using Attribute = Terminal.Gui.Drawing.Attribute;
 
 namespace Sancho.UI;
 
@@ -17,8 +16,9 @@ internal sealed class MainWindow : Window
     private readonly TimeProvider _timeProvider;
     private readonly AgentList _agents;
     private readonly List<IProvider> _providers;
+    private readonly HistoryPanel _history;
     private readonly View _statusLine;
-    private readonly Label _unavailableReason;
+    private readonly TextField _inputLine;
     private long? _quitHintShownAt;
 
     public MainWindow(IApplication app, TimeProvider timeProvider, AgentList agents, IEnumerable<IProvider> providers)
@@ -34,20 +34,16 @@ internal sealed class MainWindow : Window
         var help = new HelpPanel { X = 0, Y = Pos.AnchorEnd(), Width = Dim.Percent(33) };
         agentList.Height = Dim.Fill(to: help);
         var queue = new View { X = Pos.Right(agentList), Width = Dim.Fill(), Height = 0, Visible = false };
-        var history = new FrameView { Title = "History", CanFocus = false, X = Pos.Right(agentList), Y = 0, Width = Dim.Fill(), Height = Dim.Fill(Dim.Height(queue) + 2) };
-        _unavailableReason = new Label { X = 0, Y = 0, Width = Dim.Fill(), Height = Dim.Fill() };
-        _unavailableReason.SetScheme(new Scheme(new Attribute(new Color(ColorName16.Red), Color.None)));
-        history.Add(_unavailableReason);
-        _statusLine = new View { X = Pos.Right(agentList), Y = Pos.Bottom(history), Width = Dim.Fill(), Height = 1 };
+        _history = new HistoryPanel(agents) { X = Pos.Right(agentList), Y = 0, Width = Dim.Fill(), Height = Dim.Fill(Dim.Height(queue) + 2) };
+        _statusLine = new View { X = Pos.Right(agentList), Y = Pos.Bottom(_history), Width = Dim.Fill(), Height = 1 };
         queue.Y = Pos.Bottom(_statusLine);
-        var inputLine = new TextField { X = Pos.Right(agentList), Y = Pos.Bottom(queue), Width = Dim.Fill() };
+        _inputLine = new TextField { X = Pos.Right(agentList), Y = Pos.Bottom(queue), Width = Dim.Fill() };
 
-        Add(agentList, help, queue, history, _statusLine, inputLine);
+        Add(agentList, help, queue, _history, _statusLine, _inputLine);
 
-        ShowUnavailableReason();
         _app.Keyboard.KeyDown += OnKeyDown;
         _app.Iteration += OnIteration;
-        _agents.Changed += ShowUnavailableReason;
+        _app.Paste += OnPaste;
         IsRunningChanged += OnIsRunningChanged;
     }
 
@@ -61,6 +57,7 @@ internal sealed class MainWindow : Window
             return;
         }
 
+        _agents.Selected?.Stop();
         _quitHintShownAt = _timeProvider.GetTimestamp();
         _statusLine.Text = "Press Ctrl+C again to quit";
     }
@@ -93,20 +90,44 @@ internal sealed class MainWindow : Window
 
     internal void SelectNextAgent() => _agents.SelectNext();
 
+    internal void Send()
+    {
+        if (_agents.Selected is { } agent && agent.SendTypedLine(_inputLine.Text))
+        {
+            _inputLine.Text = string.Empty;
+        }
+    }
+
+    internal void ClearLineOrStop()
+    {
+        if (string.IsNullOrEmpty(_inputLine.Text))
+        {
+            _agents.Selected?.Stop();
+        }
+        else
+        {
+            _inputLine.Text = string.Empty;
+        }
+    }
+
+    internal void ScrollHistoryUp() => _history.ScrollUp();
+
+    internal void ScrollHistoryDown() => _history.ScrollDown();
+
+    internal void JumpToNewestHistory() => _history.JumpToNewest();
+
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
             _app.Keyboard.KeyDown -= OnKeyDown;
             _app.Iteration -= OnIteration;
-            _agents.Changed -= ShowUnavailableReason;
+            _app.Paste -= OnPaste;
             IsRunningChanged -= OnIsRunningChanged;
         }
 
         base.Dispose(disposing);
     }
-
-    private void ShowUnavailableReason() => _unavailableReason.Text = _agents.Selected?.UnavailableReason ?? string.Empty;
 
     private void OnIsRunningChanged(object? sender, EventArgs<bool> e)
     {
@@ -131,7 +152,7 @@ internal sealed class MainWindow : Window
     private bool QuitHintIsShowing() =>
         _quitHintShownAt is { } shownAt && _timeProvider.GetElapsedTime(shownAt) < QuitHintDuration;
 
-    private void QuitAtOnce()
+    internal void QuitAtOnce()
     {
         // RequestStop() stops only the top session, and the main window's session can't end while a dialog runs on top of it.
         if (_app.SessionStack is not { } sessions)
@@ -156,6 +177,18 @@ internal sealed class MainWindow : Window
             _quitHintShownAt = null;
             _statusLine.Text = string.Empty;
         }
+    }
+
+    private void OnPaste(object? sender, PasteEventArgs e)
+    {
+        if (e.Handled || !ReferenceEquals(_app.TopRunnableView, this) || !_inputLine.HasFocus)
+        {
+            return;
+        }
+
+        // A TextField keeps only the first line of a paste, and the spec wants the newlines as spaces.
+        e.Handled = true;
+        _inputLine.InsertText(e.Text.Replace("\r\n", " ").Replace('\n', ' ').Replace('\r', ' ').Replace('\t', ' '), useOldCursorPos: false);
     }
 
     private void OnKeyDown(object? sender, Key key)

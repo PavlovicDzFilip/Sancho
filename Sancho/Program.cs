@@ -1,6 +1,9 @@
+using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Sancho;
+using Sancho.Agents;
+using Sancho.Providers;
 using Sancho.Storage;
 using Sancho.UI;
 using Serilog;
@@ -29,17 +32,35 @@ using var services = new ServiceCollection()
         dispose: true))
     .AddSingleton(TimeProvider.System)
     .AddSingleton(_ => Application.Create())
+    .AddSingleton<IProvider, ClaudeCodeProvider>()
+    .AddSingleton<IProvider, CodexProvider>()
+    .AddSingleton<IProvider, CursorAgentProvider>()
+    .AddSingleton<AgentStore>()
+    .AddSingleton<AgentList>()
     .AddSingleton<MainWindow>()
     .BuildServiceProvider();
 
 var logger = services.GetRequiredService<ILogger<Program>>();
 logger.LogInformation("Sancho started");
 
+var agents = services.GetRequiredService<AgentList>();
+try
+{
+    agents.Load();
+}
+catch (Exception exception) when (exception is JsonException or InvalidDataException or IOException or UnauthorizedAccessException)
+{
+    logger.LogCritical(exception, "Could not load {AgentsFile}", home.AgentsFile);
+    Console.Error.WriteLine($"Could not load {home.AgentsFile}: {exception.Message}");
+    return 1;
+}
+
 try
 {
     var app = services.GetRequiredService<IApplication>();
     app.Init();
     app.Run(services.GetRequiredService<MainWindow>());
+    agents.Save();
 }
 catch (Exception exception)
 {

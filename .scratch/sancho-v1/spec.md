@@ -10,10 +10,11 @@ Sancho is a Windows console app for talking to coding agents by voice or keyboar
 
 - Before writing code, read the ticket, the spec sections it names, the glossary and the ADRs. Name types and members after glossary terms.
 - Put interfaces only at the seams listed under [Modules](#modules). Everything else is a concrete class, a private method or a record.
-- Settings come from the files in `~/.sancho` and from constructor parameters.
+- Settings come from the files in `~/.sancho` and from constructor parameters. Ask the user before reading or setting any environment variable other than `PATH`, which Sancho reads to find the Provider CLIs and PowerShell.
 - Write a comment only where the reason for a piece of code isn't obvious from the code itself.
 - Tests run against a temporary Sancho home. The real `~/.sancho` holds the user's speech models; tests never write to it.
 - Take facts from the old code (CLI flags, JSON event shapes, gotchas; see [Old code worth mining](#old-code-worth-mining)). Take structure from this spec.
+- Before changing the build, the tests or anything in `UI/`, read [build-notes.md](build-notes.md), which holds Terminal.Gui and test-setup facts verified while building. When you verify a gotcha the code can't show, add it there.
 - A ticket is done when `dotnet build` reports no warnings and `dotnet test` passes, both run from the repository root, and every box under the ticket's "Done when" is ticked. Leave the changes uncommitted for the user to review.
 
 ## Screen
@@ -42,23 +43,23 @@ The screen is split into a left third and a right two-thirds.
 
 ### Shortcuts
 
-| Shortcut | What it does |
-|---|---|
-| F2 | Mute or unmute Me for the Selected Agent |
-| F3 | Mute or unmute Others, which turns Meeting mode off or on, for the Selected Agent |
-| F4 | Choose the audio devices |
-| Ctrl+N | Create an Agent |
-| Ctrl+R | Rename the Selected Agent |
-| Ctrl+Delete | Delete the Selected Agent, after asking |
-| Ctrl+↑ / Ctrl+↓ | Select the previous or next Agent |
-| PgUp / PgDn | Scroll History |
-| Ctrl+End | Jump to the newest History line |
-| Ctrl+L | Clear the Selected Agent's Queue |
-| Enter | Send the typed line |
-| Esc | Clear the input line; if it is already empty, stop the Selected Agent's Turn and Shell command |
-| Ctrl+Q | Quit, asking first if an Agent is working |
+| Shortcut | Help panel label | What it does |
+|---|---|---|
+| F2 | Mute/unmute Me | Mute or unmute Me for the Selected Agent |
+| F3 | Mute/unmute Others | Mute or unmute Others, which turns Meeting mode off or on, for the Selected Agent |
+| F4 | Audio devices | Choose the audio devices |
+| Ctrl+N | New agent | Create an Agent |
+| Ctrl+R | Rename agent | Rename the Selected Agent |
+| Ctrl+Delete | Delete agent | Delete the Selected Agent, after asking |
+| Ctrl+↑/↓ | Previous/next agent | Select the previous or next Agent |
+| PgUp/PgDn | Scroll history | Scroll History |
+| Ctrl+End | Jump to newest | Jump to the newest History line |
+| Ctrl+L | Clear queue | Clear the Selected Agent's Queue |
+| Enter | Send | Send the typed line |
+| Esc | Clear line / stop | Clear the input line; if it is already empty, stop the Selected Agent's Turn and Shell command |
+| Ctrl+Q | Quit | Quit, asking first if an Agent is working |
 
-The help panel also says that `!command` runs a Shell command.
+The help panel shows one row per Shortcut: the key from the first column, padded to the widest key, then its label. A last row reads `!command` and `Run a shell command`. That makes 14 rows of at most 32 characters, which fit the left third at 120×30, the default Windows Terminal size. The Agent list keeps the rest of the left third.
 
 ## Agents
 
@@ -276,7 +277,7 @@ With `--permission-prompts none`, anything that would ask for approval is refuse
 | `agents.json` | the Agents in list order: `id` (a GUID), `name`, `provider` (`claude`, `codex` or `cursor`), `directory`, `permission`, `meMuted`, `othersMuted`, `conversationId` |
 | `.sancho.md` | the Instructions |
 | `history/<agent id>.jsonl` | each Agent's History events |
-| `logs/sancho.log` | Sancho's log; it rolls over at 5 MB and keeps two files |
+| `logs/` | Sancho's log, starting as `sancho.log`. At 5 MB, Serilog continues in `sancho_001.log`, then `sancho_002.log`, and so on, keeping only the two newest files. |
 | `speech-models/` | the Whisper and VAD models |
 
 The old Sancho's `config.json` is replaced the first time the new one is saved. The old `recordings/`, `diagnostics/` and `sancho.log` aren't used.

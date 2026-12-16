@@ -15,7 +15,7 @@ Typing `!dir` runs it in the Selected Agent's directory. The output lands in tha
 - `ShellCommandRunner`, and Shell commands as the spec describes them. Their output reaches the UI thread through `IMainThread`, which this ticket adds.
 - Deleting an Agent, or quitting, kills its running Shell command.
 - `/` lines and their note.
-- `HistoryFile`, which appends, loads, closes unfinished Turns at startup, and trims.
+- `HistoryFile`, which appends, loads, closes unfinished Turns at startup, and trims. Rename `SanchoHome.HistoryFile(Guid)` to `HistoryPath(Guid)` first, so the path method and the new class don't share a name.
 - `HistoryView`, covering every event in the table, even though only Shell commands produce events so far.
 - The History panel: the Selected Agent's History, scrolled with PgUp / PgDn and Ctrl+End, following new lines until you scroll up.
 - Any other typed text is ignored until ticket 04.

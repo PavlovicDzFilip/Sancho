@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="Sancho/Sancho.csproj" />
+  <Project Path="Sancho.Tests/Sancho.Tests.csproj" />
+</Solution>

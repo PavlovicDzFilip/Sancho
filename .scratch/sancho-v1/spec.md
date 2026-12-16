@@ -165,6 +165,7 @@ Keep replies short. Say what you did or found, without preamble.
 - Ctrl+C stops them too, whatever the input line holds. Each press also shows `Press Ctrl+C again to quit` in the status line for 2 seconds, and a second press within that time quits at once, without asking, even when Agents are working. The double press quits from dialogs too.
 - When any Agent is working, Ctrl+Q asks `<N> agents are working. Quit? (y/n)`. Quitting either way stops all Turns, recorded as interrupted, and all Shell commands.
 - Every Provider process and Shell command starts with `CreateNoWindow = true`, so it gets its own hidden console. A Ctrl+C in Sancho's window then never reaches it as a console signal, and only Sancho decides what stops.
+- Closing the terminal doesn't reach them either, so Sancho quits then, at once and without asking, as on a double Ctrl+C. .NET's `PosixSignalRegistration` reports the close as SIGHUP, on Windows too. Windows ends Sancho about 5 seconds after the close, so quitting has to finish by then. SIGTERM quits the same way.
 - A Turn fails when the Provider crashes, its login has expired, or it reports an error. History shows the error in red and the Turn ends. Its Messages aren't sent again, and the next Turn starts a fresh process that resumes the Conversation.
 - If the Conversation can't be resumed, History says so, and the next Turn starts a new Conversation with the Instructions first.
 
@@ -350,7 +351,7 @@ Startup, in order:
 4. Show the screen. Open the device picker and then the creation steps, when needed.
 5. Start capture for the inputs that are heard, and load the speech model in the background, downloading it if missing.
 
-Quit: stop all Turns and Shell commands, kill the Provider processes, and save `agents.json`.
+Quit: stop all Turns and Shell commands, kill the Provider processes, and save `agents.json`. Closing the terminal, or SIGTERM, quits the same way, without asking.
 
 ### Old code worth mining
 

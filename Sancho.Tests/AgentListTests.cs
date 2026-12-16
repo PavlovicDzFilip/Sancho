@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using Sancho.Agents;
 using Sancho.Providers;
+using Sancho.Shell;
 using Sancho.Storage;
 
 namespace Sancho.Tests;
@@ -137,11 +138,11 @@ public class AgentListTests
         var agents = NewList(home, provider);
         var agent = agents.Create(provider, temporary.CreateSubdirectory("Sancho"), provider.PermissionOptions[0]);
         Directory.CreateDirectory(Path.Combine(home.Root, "history"));
-        File.WriteAllText(home.HistoryFile(agent.Id), "{}");
+        File.WriteAllText(home.HistoryPath(agent.Id), "{}");
 
         agents.Delete(agent);
 
-        Assert.False(File.Exists(home.HistoryFile(agent.Id)));
+        Assert.False(File.Exists(home.HistoryPath(agent.Id)));
         Assert.Empty(agents.Agents);
         Assert.Empty(new AgentStore(home).Load());
     }
@@ -252,5 +253,7 @@ public class AgentListTests
     }
 
     private static AgentList NewList(SanchoHome home, params IProvider[] providers) =>
-        new(new AgentStore(home), home, providers, NullLogger<AgentList>.Instance);
+        new(
+            new AgentStore(home), home, providers, new ShellCommandRunner(NullLogger<ShellCommandRunner>.Instance),
+            new InlineMainThread(), TimeProvider.System, NullLogger<AgentList>.Instance);
 }

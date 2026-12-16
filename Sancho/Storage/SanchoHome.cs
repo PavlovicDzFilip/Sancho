@@ -13,7 +13,7 @@ internal sealed class SanchoHome(string root)
 
     public string InstructionsFile => Path.Combine(root, ".sancho.md");
 
-    public string HistoryFile(Guid agentId) => Path.Combine(root, "history", $"{agentId}.jsonl");
+    public string HistoryPath(Guid agentId) => Path.Combine(root, "history", $"{agentId}.jsonl");
 
     public string LogFile => Path.Combine(root, "logs", "sancho.log");
 

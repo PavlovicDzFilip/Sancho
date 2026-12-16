@@ -1,9 +1,11 @@
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Sancho;
 using Sancho.Agents;
 using Sancho.Providers;
+using Sancho.Shell;
 using Sancho.Storage;
 using Sancho.UI;
 using Serilog;
@@ -36,6 +38,8 @@ using var services = new ServiceCollection()
     .AddSingleton<IProvider, CodexProvider>()
     .AddSingleton<IProvider, CursorAgentProvider>()
     .AddSingleton<AgentStore>()
+    .AddSingleton<ShellCommandRunner>()
+    .AddSingleton<IMainThread, ApplicationMainThread>()
     .AddSingleton<AgentList>()
     .AddSingleton<MainWindow>()
     .BuildServiceProvider();
@@ -55,12 +59,40 @@ catch (Exception exception) when (exception is JsonException or InvalidDataExcep
     return 1;
 }
 
+var quitDone = new TaskCompletionSource();
 try
 {
     var app = services.GetRequiredService<IApplication>();
     app.Init();
-    app.Run(services.GetRequiredService<MainWindow>());
+    var window = services.GetRequiredService<MainWindow>();
+    // Closing the terminal raises SIGHUP, on Windows too, and SIGTERM asks Sancho to stop. Both quit like a double Ctrl+C, so Shell commands
+    // are stopped and recorded: they have hidden consoles of their own, so the close never reaches them.
+    using var terminalClosed = PosixSignalRegistration.Create(PosixSignal.SIGHUP, QuitOnSignal);
+    using var stopAsked = PosixSignalRegistration.Create(PosixSignal.SIGTERM, QuitOnSignal);
+    app.Run(window);
+    agents.CloseAll();
     agents.Save();
+    logger.LogInformation("Sancho stopped");
+    // Lets a waiting signal handler return, which can end the process at once, so it comes last. It must come before the
+    // registrations are disposed at the end of this block: on Windows, disposing one waits for its running handler.
+    quitDone.TrySetResult();
+
+    void QuitOnSignal(PosixSignalContext context)
+    {
+        logger.LogInformation("Quitting after {Signal}", context.Signal.ToString());
+        try
+        {
+            app.Invoke(window.QuitAtOnce);
+        }
+        catch (NotInitializedException)
+        {
+            // The main loop has already ended, so Sancho is quitting anyway.
+        }
+
+        // The handler runs on a thread of its own. Windows ends the process about 5 seconds after its console closes, so the main
+        // thread gets 4 seconds to quit. Returning ends the process the way the signal normally does.
+        quitDone.Task.Wait(TimeSpan.FromSeconds(4));
+    }
 }
 catch (Exception exception)
 {
@@ -68,5 +100,4 @@ catch (Exception exception)
     throw;
 }
 
-logger.LogInformation("Sancho stopped");
 return 0;

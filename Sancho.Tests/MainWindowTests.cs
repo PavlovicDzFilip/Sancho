@@ -2,7 +2,9 @@ using System.Drawing;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Sancho.Agents;
+using Sancho.History;
 using Sancho.Providers;
+using Sancho.Shell;
 using Sancho.Storage;
 using Sancho.UI;
 using Terminal.Gui.App;
@@ -19,6 +21,9 @@ namespace Sancho.Tests;
 public class MainWindowTests
 {
     private const string QuitHint = "Press Ctrl+C again to quit";
+
+    // About 30 seconds, since the main loop runs about 20 iterations a second. A test that waits for a process stops there, so it fails instead of hanging.
+    private const int ProcessSafetyStop = 600;
 
     [Fact]
     public void Layout_AtTwoScreenSizes_SplitsTheScreenIntoThirds()
@@ -46,7 +51,7 @@ public class MainWindowTests
     }
 
     [Fact]
-    public void Run_TypingThenEscThenCtrlQ_TypingReachesTheInputLineAndOnlyCtrlQQuits()
+    public void Run_TypingThenEscThenCtrlQ_EscClearsTheLineAndOnlyCtrlQQuits()
     {
         using var temporary = new TemporaryDirectory();
         var provider = new FakeProvider();
@@ -55,6 +60,8 @@ public class MainWindowTests
         using var window = new MainWindow(app, new FakeTimeProvider(), NewListWithOneAgent(temporary, provider), [provider]);
         var inputLine = window.SubViews.OfType<TextField>().Single();
         var iterations = 0;
+        string? textBeforeEsc = null;
+        string? textAfterEsc = null;
         var runningAfterEsc = false;
         app.Iteration += (_, _) =>
         {
@@ -64,9 +71,13 @@ public class MainWindowTests
                 case 1:
                     app.InjectKey(Key.H);
                     app.InjectKey(Key.I);
+                    break;
+                case 2:
+                    textBeforeEsc = inputLine.Text;
                     app.InjectKey(Key.Esc);
                     break;
                 case 10:
+                    textAfterEsc = inputLine.Text;
                     runningAfterEsc = true;
                     app.InjectKey(Key.Q.WithCtrl);
                     break;
@@ -79,8 +90,9 @@ public class MainWindowTests
 
         app.Run(window);
 
-        Assert.Equal("hi", inputLine.Text);
-        Assert.True(runningAfterEsc);
+        Assert.Equal("hi", textBeforeEsc);
+        Assert.Equal(string.Empty, textAfterEsc);
+        Assert.True(runningAfterEsc, "Esc quit the app.");
         Assert.True(iterations < 100, "Ctrl+Q didn't quit.");
     }
 
@@ -543,6 +555,292 @@ public class MainWindowTests
     }
 
     [Fact]
+    public void Run_EnterOnAShellCommand_ShowsItsOutputAndClearsTheLine()
+    {
+        using var temporary = new TemporaryDirectory();
+        var provider = new FakeProvider();
+        using var app = Application.Create(new VirtualTimeProvider());
+        app.Init();
+        app.Driver!.SetScreenSize(120, 30);
+        var agents = NewList(temporary, new ApplicationMainThread(app), provider);
+        agents.Create(provider, temporary.CreateSubdirectory("Sancho"), provider.PermissionOptions[0]);
+        using var window = new MainWindow(app, new FakeTimeProvider(), agents, [provider]);
+        var inputLine = window.SubViews.OfType<TextField>().Single();
+        var iterations = 0;
+        var step = 0;
+        try
+        {
+            app.Iteration += (_, _) =>
+            {
+                iterations++;
+                switch (step)
+                {
+                    case 0:
+                        inputLine.Text = "!Write-Output hello";
+                        app.InjectKey(Key.Enter);
+                        step = 1;
+                        break;
+                    case 1 when ShowsLineBelow(app, "! Write-Output hello", "hello"):
+                        step = 2;
+                        StopEverything(app);
+                        break;
+                }
+
+                if (iterations == ProcessSafetyStop)
+                {
+                    StopEverything(app);
+                }
+            };
+
+            app.Run(window);
+
+            Assert.True(step == 2, "The output didn't show before the safety stop.");
+            Assert.Equal(string.Empty, inputLine.Text);
+            Assert.True(iterations < ProcessSafetyStop, "The Shell command didn't show its output in time.");
+        }
+        finally
+        {
+            agents.CloseAll();
+        }
+    }
+
+    [Fact]
+    public void Run_EnterOnASlashLine_ShowsTheNote()
+    {
+        using var temporary = new TemporaryDirectory();
+        var provider = new FakeProvider();
+        using var app = Application.Create(new VirtualTimeProvider());
+        app.Init();
+        app.Driver!.SetScreenSize(120, 30);
+        using var window = new MainWindow(app, new FakeTimeProvider(), NewListWithOneAgent(temporary, provider), [provider]);
+        var inputLine = window.SubViews.OfType<TextField>().Single();
+        var iterations = 0;
+        var step = 0;
+        app.Iteration += (_, _) =>
+        {
+            iterations++;
+            switch (step)
+            {
+                case 0:
+                    inputLine.Text = "/compact";
+                    app.InjectKey(Key.Enter);
+                    step = 1;
+                    break;
+                case 1 when ScreenShows(app, "Slash commands aren't supported."):
+                    step = 2;
+                    StopEverything(app);
+                    break;
+            }
+
+            if (iterations == 100)
+            {
+                // Safety net: stop every session, so the test fails instead of hanging.
+                StopEverything(app);
+            }
+        };
+
+        app.Run(window);
+
+        Assert.True(step == 2, "The note didn't show.");
+        Assert.True(iterations < 100, "The note didn't show in time.");
+    }
+
+    [Fact]
+    public void Run_EscOnAnEmptyLine_StopsTheShellCommand()
+    {
+        using var temporary = new TemporaryDirectory();
+        var provider = new FakeProvider();
+        using var app = Application.Create(new VirtualTimeProvider());
+        app.Init();
+        app.Driver!.SetScreenSize(120, 30);
+        var agents = NewList(temporary, new ApplicationMainThread(app), provider);
+        agents.Create(provider, temporary.CreateSubdirectory("Sancho"), provider.PermissionOptions[0]);
+        using var window = new MainWindow(app, new FakeTimeProvider(), agents, [provider]);
+        var inputLine = window.SubViews.OfType<TextField>().Single();
+        var iterations = 0;
+        var step = 0;
+        try
+        {
+            app.Iteration += (_, _) =>
+            {
+                iterations++;
+                switch (step)
+                {
+                    case 0:
+                        inputLine.Text = "!ping -n 30 127.0.0.1";
+                        app.InjectKey(Key.Enter);
+                        step = 1;
+                        break;
+                    case 1 when ScreenShows(app, "Reply from"):
+                        app.InjectKey(Key.Esc);
+                        step = 2;
+                        break;
+                    case 2 when ScreenShows(app, "(interrupted)"):
+                        step = 3;
+                        StopEverything(app);
+                        break;
+                }
+
+                if (iterations == ProcessSafetyStop)
+                {
+                    StopEverything(app);
+                }
+            };
+
+            app.Run(window);
+
+            Assert.True(step == 3, "Esc didn't stop the Shell command, or it quit the app.");
+            Assert.True(iterations < ProcessSafetyStop, "Esc didn't stop the Shell command in time.");
+        }
+        finally
+        {
+            agents.CloseAll();
+        }
+    }
+
+    [Fact]
+    public void Run_CtrlC_StopsTheShellCommandAndShowsTheHint()
+    {
+        using var temporary = new TemporaryDirectory();
+        var provider = new FakeProvider();
+        using var app = Application.Create(new VirtualTimeProvider());
+        app.Init();
+        app.Driver!.SetScreenSize(120, 30);
+        var agents = NewList(temporary, new ApplicationMainThread(app), provider);
+        agents.Create(provider, temporary.CreateSubdirectory("Sancho"), provider.PermissionOptions[0]);
+        using var window = new MainWindow(app, new FakeTimeProvider(), agents, [provider]);
+        var inputLine = window.SubViews.OfType<TextField>().Single();
+        var iterations = 0;
+        var step = 0;
+        try
+        {
+            app.Iteration += (_, _) =>
+            {
+                iterations++;
+                switch (step)
+                {
+                    case 0:
+                        inputLine.Text = "!ping -n 30 127.0.0.1";
+                        app.InjectKey(Key.Enter);
+                        step = 1;
+                        break;
+                    case 1 when ScreenShows(app, "Reply from"):
+                        app.InjectKey(Key.C.WithCtrl);
+                        step = 2;
+                        break;
+                    case 2 when ScreenShows(app, "(interrupted)") && ScreenShows(app, QuitHint):
+                        step = 3;
+                        break;
+                    case 3:
+                        // Still running after the first press: the Shell command stopped and the app carried on.
+                        step = 4;
+                        StopEverything(app);
+                        break;
+                }
+
+                if (iterations == ProcessSafetyStop)
+                {
+                    StopEverything(app);
+                }
+            };
+
+            app.Run(window);
+
+            Assert.True(step == 4, "Ctrl+C didn't stop the Shell command and show the hint, or it quit the app.");
+            Assert.True(iterations < ProcessSafetyStop, "Ctrl+C didn't stop the Shell command in time.");
+        }
+        finally
+        {
+            agents.CloseAll();
+        }
+    }
+
+    [Fact]
+    public void Run_PastingTwoLines_PutsThemOnTheInputLineWithASpace()
+    {
+        using var temporary = new TemporaryDirectory();
+        var provider = new FakeProvider();
+        using var app = Application.Create(new VirtualTimeProvider());
+        app.Init();
+        using var window = new MainWindow(app, new FakeTimeProvider(), NewListWithOneAgent(temporary, provider), [provider]);
+        var inputLine = window.SubViews.OfType<TextField>().Single();
+        var iterations = 0;
+        string? pasted = null;
+        app.Iteration += (_, _) =>
+        {
+            iterations++;
+            switch (iterations)
+            {
+                case 1:
+                    app.RaisePasteEvent("one\r\ntwo");
+                    break;
+                case 2:
+                    pasted = inputLine.Text;
+                    StopEverything(app);
+                    break;
+                case 100:
+                    // Safety net: stop every session, so the test fails instead of hanging.
+                    StopEverything(app);
+                    break;
+            }
+        };
+
+        app.Run(window);
+
+        Assert.Equal("one two", pasted);
+        Assert.True(iterations < 100, "The paste didn't end the test in time.");
+    }
+
+    [Fact]
+    public void Run_PgUpThenCtrlEnd_ScrollsHistoryAndJumpsBack()
+    {
+        using var temporary = new TemporaryDirectory();
+        var provider = new FakeProvider();
+        var saved = NewListWithOneAgent(temporary, provider);
+        WriteShellCommands(temporary, saved.Agents.Single(), 30);
+        var agents = NewList(temporary, provider);
+        agents.Load();
+        using var app = Application.Create(new VirtualTimeProvider());
+        app.Init();
+        app.Driver!.SetScreenSize(120, 30);
+        using var window = new MainWindow(app, new FakeTimeProvider(), agents, [provider]);
+        var iterations = 0;
+        var newestShownAtStart = false;
+        var newestHiddenAfterPageUp = false;
+        var newestShownAfterCtrlEnd = false;
+        app.Iteration += (_, _) =>
+        {
+            iterations++;
+            switch (iterations)
+            {
+                case 2:
+                    newestShownAtStart = ScreenShows(app, "! command 30");
+                    app.InjectKey(Key.PageUp);
+                    break;
+                case 4:
+                    newestHiddenAfterPageUp = !ScreenShows(app, "! command 30");
+                    app.InjectKey(Key.End.WithCtrl);
+                    break;
+                case 6:
+                    newestShownAfterCtrlEnd = ScreenShows(app, "! command 30");
+                    StopEverything(app);
+                    break;
+                case 100:
+                    // Safety net: stop every session, so the test fails instead of hanging.
+                    StopEverything(app);
+                    break;
+            }
+        };
+
+        app.Run(window);
+
+        Assert.True(newestShownAtStart, "The newest line isn't shown before scrolling.");
+        Assert.True(newestHiddenAfterPageUp, "PgUp didn't hide the newest line.");
+        Assert.True(newestShownAfterCtrlEnd, "Ctrl+End didn't show the newest line again.");
+        Assert.True(iterations < 100, "PgUp and Ctrl+End didn't end the test in time.");
+    }
+
+    [Fact]
     public void Draw_AgentWhoseDirectoryWasDeletedBeforeLoad_ShowsTheReasonAndARedRow()
     {
         using var temporary = new TemporaryDirectory();
@@ -586,10 +884,15 @@ public class MainWindowTests
         Assert.Equal(new Rectangle(leftWidth, height - 1, width - leftWidth, 1), inputLine.FrameToScreen());
     }
 
-    private static AgentList NewList(TemporaryDirectory temporary, params IProvider[] providers)
+    private static AgentList NewList(TemporaryDirectory temporary, params IProvider[] providers) =>
+        NewList(temporary, new InlineMainThread(), providers);
+
+    private static AgentList NewList(TemporaryDirectory temporary, IMainThread mainThread, params IProvider[] providers)
     {
         var home = new SanchoHome(Path.Combine(temporary.Path, "home"));
-        return new AgentList(new AgentStore(home), home, providers, NullLogger<AgentList>.Instance);
+        return new AgentList(
+            new AgentStore(home), home, providers, new ShellCommandRunner(NullLogger<ShellCommandRunner>.Instance),
+            mainThread, TimeProvider.System, NullLogger<AgentList>.Instance);
     }
 
     private static AgentList NewListWithOneAgent(TemporaryDirectory temporary, IProvider provider)
@@ -625,4 +928,21 @@ public class MainWindowTests
 
     private static bool ScreenShows(IApplication app, string text) =>
         app.Driver!.ToString()!.Contains(text, StringComparison.Ordinal);
+
+    private static bool ShowsLineBelow(IApplication app, string text, string below)
+    {
+        var lines = app.Driver!.ToString()!.Split('\n');
+        var row = Array.FindIndex(lines, line => line.Contains(text, StringComparison.Ordinal));
+        return row >= 0 && row + 1 < lines.Length && lines[row + 1].Contains(below, StringComparison.Ordinal);
+    }
+
+    private static void WriteShellCommands(TemporaryDirectory temporary, Agent agent, int count)
+    {
+        var home = new SanchoHome(Path.Combine(temporary.Path, "home"));
+        var history = new HistoryFile(home.HistoryPath(agent.Id));
+        for (var number = 1; number <= count; number++)
+        {
+            history.Append(new ShellCommandRan(DateTimeOffset.UtcNow, $"command {number:D2}", "", 0, 0));
+        }
+    }
 }

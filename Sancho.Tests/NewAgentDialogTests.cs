@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using Sancho.Agents;
 using Sancho.Providers;
+using Sancho.Shell;
 using Sancho.Storage;
 using Sancho.UI;
 using Terminal.Gui.App;
@@ -500,6 +501,8 @@ public class NewAgentDialogTests
     private static AgentList NewList(TemporaryDirectory temporary, params IProvider[] providers)
     {
         var home = new SanchoHome(Path.Combine(temporary.Path, "home"));
-        return new AgentList(new AgentStore(home), home, providers, NullLogger<AgentList>.Instance);
+        return new AgentList(
+            new AgentStore(home), home, providers, new ShellCommandRunner(NullLogger<ShellCommandRunner>.Instance),
+            new InlineMainThread(), TimeProvider.System, NullLogger<AgentList>.Instance);
     }
 }

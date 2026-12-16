@@ -28,3 +28,4 @@ You can create, select, rename and delete Agents, and they come back after a res
   - deleting an Agent deletes its History file.
 - [ ] Manual: create two Agents in different folders, rename one, and delete the other after the question. After a restart, the remaining Agent comes back with its new name.
 - [ ] Manual: create an Agent in a temporary folder, delete the folder, and restart. The Agent's row is red, showing `Directory not found: <path>`.
+- [ ] Manual: a double Ctrl+C quits Sancho while the creation steps are open.

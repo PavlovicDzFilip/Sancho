@@ -27,6 +27,7 @@ using var services = new ServiceCollection()
                 retainedFileCountLimit: 2)
             .CreateLogger(),
         dispose: true))
+    .AddSingleton(TimeProvider.System)
     .AddSingleton(_ => Application.Create())
     .AddSingleton<MainWindow>()
     .BuildServiceProvider();

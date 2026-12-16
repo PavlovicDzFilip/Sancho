@@ -7,11 +7,11 @@ Typing `!dir` runs it in the Selected Agent's directory. The output lands in tha
 
 ## Read first
 
-[spec.md](../spec.md): *Shell commands and `/` lines*, the History and input line bullets under *Panels*, *History events* and *Threads*. Also read [ADR-0004](../../../docs/adr/0004-history-is-an-event-log.md).
+[spec.md](../spec.md): *Shell commands and `/` lines*, the History and input line bullets under *Panels*, *History events*, *Threads*, and the Ctrl+C and `CreateNoWindow` bullets under *Stopping and failures*. Also read [ADR-0004](../../../docs/adr/0004-history-is-an-event-log.md).
 
 ## Build
 
-- The input line as *Panels* describes. Esc clears its text; on an empty line, Esc stops the Selected Agent's Shell command.
+- The input line as *Panels* describes. Esc clears its text; on an empty line, Esc stops the Selected Agent's Shell command. Ctrl+C stops it at any time.
 - `ShellCommandRunner`, and Shell commands as the spec describes them. Their output reaches the UI thread through `IMainThread`, which this ticket adds.
 - Deleting an Agent, or quitting, kills its running Shell command.
 - `/` lines and their note.
@@ -39,6 +39,6 @@ Typing `!dir` runs it in the Selected Agent's directory. The output lands in tha
 - [ ] Manual:
   - `!dir` and `!git status` show their output;
   - `!exit 3` shows `exit 3`;
-  - Esc stops `!ping -t localhost`;
+  - Esc stops `!ping -t localhost`, and so does Ctrl+C;
   - the output is still there after a restart;
   - `/compact` shows the note, and the note is gone after a restart.

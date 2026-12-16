@@ -19,6 +19,7 @@ internal static class Shortcuts
         new("Ctrl+L", "Clear queue", (Key.L.WithCtrl, null)),
         new("Enter", "Send", (Key.Enter, null)),
         new("Esc", "Clear line / stop", (Key.Esc, null)),
+        new("Ctrl+C", "Stop (twice: quit)", (Key.C.WithCtrl, window => window.StopOrQuit())),
         new("Ctrl+Q", "Quit", (Key.Q.WithCtrl, window => window.Quit())),
     ];
 

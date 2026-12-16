@@ -37,7 +37,7 @@ The screen is split into a left third and a right two-thirds.
   - A stopped Turn shows `(interrupted)`. A failed Turn shows its error in red. A new Conversation shows a dim `New conversation` line.
   - Short notices, such as the `/` note, appear here but aren't saved.
   - For an Unavailable Agent, the reason it is unavailable replaces History.
-- **Status line**, for the Selected Agent: Me, on or Muted, with a live level meter; Others, the same; and `working m:ss` while a Turn runs. A lost device and speech-model downloads show here too.
+- **Status line**, for the Selected Agent: Me, on or Muted, with a live level meter; Others, the same; and `working m:ss` while a Turn runs. A lost device, speech-model downloads and the Ctrl+C quit hint show here too.
 - **Queue**: hidden when empty, otherwise up to 5 lines, oldest first, labelled like History. While an input the Selected Agent hears is mid-Utterance, the last line is `Me: speaking…` or `Others: speaking…`. When there are more lines than fit, the first line reads `+N more`.
 - **Input line**: one line that scrolls sideways for long text. Newlines in pasted text become spaces.
 
@@ -57,9 +57,10 @@ The screen is split into a left third and a right two-thirds.
 | Ctrl+L | Clear queue | Clear the Selected Agent's Queue |
 | Enter | Send | Send the typed line |
 | Esc | Clear line / stop | Clear the input line; if it is already empty, stop the Selected Agent's Turn and Shell command |
+| Ctrl+C | Stop (twice: quit) | Stop the Selected Agent's Turn and Shell command; pressed again within 2 seconds, quit at once |
 | Ctrl+Q | Quit | Quit, asking first if an Agent is working |
 
-The help panel shows one row per Shortcut: the key from the first column, padded to the widest key, then its label. A last row reads `!command` and `Run a shell command`. That makes 14 rows of at most 32 characters, which fit the left third at 120×30, the default Windows Terminal size. The Agent list keeps the rest of the left third.
+The help panel shows one row per Shortcut: the key from the first column, padded to the widest key, then its label. A last row reads `!command` and `Run a shell command`. That makes 15 rows of at most 32 characters, which fit the left third at 120×30, the default Windows Terminal size. The Agent list keeps the rest of the left third.
 
 ## Agents
 
@@ -160,8 +161,10 @@ Keep replies short. Say what you did or found, without preamble.
 
 ### Stopping and failures
 
-- Esc with an empty input line stops the Selected Agent's running Turn and Shell command. The Turn is recorded as interrupted.
-- When any Agent is working, Ctrl+Q asks `<N> agents are working. Quit? (y/n)`. Quitting stops all Turns, recorded as interrupted, and all Shell commands.
+- Esc with an empty input line stops the Selected Agent's running Turn and Shell command. The Turn is recorded as interrupted. Messages still in the Queue stay there; Ctrl+L clears them.
+- Ctrl+C stops them too, whatever the input line holds. Each press also shows `Press Ctrl+C again to quit` in the status line for 2 seconds, and a second press within that time quits at once, without asking, even when Agents are working. The double press quits from dialogs too.
+- When any Agent is working, Ctrl+Q asks `<N> agents are working. Quit? (y/n)`. Quitting either way stops all Turns, recorded as interrupted, and all Shell commands.
+- Every Provider process and Shell command starts with `CreateNoWindow = true`, so it gets its own hidden console. A Ctrl+C in Sancho's window then never reaches it as a console signal, and only Sancho decides what stops.
 - A Turn fails when the Provider crashes, its login has expired, or it reports an error. History shows the error in red and the Turn ends. Its Messages aren't sent again, and the next Turn starts a fresh process that resumes the Conversation.
 - If the Conversation can't be resumed, History says so, and the next Turn starts a new Conversation with the Instructions first.
 

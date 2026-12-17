@@ -13,6 +13,8 @@ public class TranscriberTests
 
     private const float Quiet = 0.005f;
 
+    private const long FrameTicks = AudioFrame.Length * 10_000_000L / AudioFrame.SampleRate;
+
     [Fact]
     public async Task Pause_OfOneSecond_SplitsIntoTwoUtterances()
     {
@@ -99,6 +101,45 @@ public class TranscriberTests
         Assert.Equal(
             new[] { $"start Me {meStart}", $"start Others {cutAt}", $"end Others {othersEnd}", $"end Me {meEnd}" },
             signals);
+    }
+
+    [Fact]
+    public async Task StuckVad_OneSecondOfQuiet_EndsTheUtteranceAndResetsTheRecognizer()
+    {
+        using var rig = new Rig("stuck");
+        rig.Recognizer.IgnoreSilence = true;
+        var ended = new List<long>();
+        rig.Transcriber.SpeechEnded += (_, at) => ended.Add(at);
+        var startedAt = rig.Next;
+        var lastLoud = rig.Emit(Input.Me, Loud, 10);
+        var endedAt = lastLoud + FrameTicks;
+        // Zero amplitude, because the fake treats any nonzero sample as speech and would start a new Utterance after the Reset.
+        rig.Emit(Input.Me, 0, 40);
+
+        var utterances = await rig.FinishAsync();
+
+        var utterance = Assert.Single(utterances);
+        Assert.Equal(new Utterance(Input.Me, startedAt, endedAt, "stuck"), utterance);
+        Assert.Equal(1, rig.Recognizer.ResetCount);
+        Assert.Equal(new[] { endedAt }, ended);
+    }
+
+    [Fact]
+    public async Task StuckVad_UnderOneSecondOfQuiet_DoesNotEndTheUtterance()
+    {
+        using var rig = new Rig("still going");
+        rig.Recognizer.IgnoreSilence = true;
+        var ended = new List<long>();
+        rig.Transcriber.SpeechEnded += (_, at) => ended.Add(at);
+        rig.Emit(Input.Me, Loud, 10);
+        rig.Emit(Input.Me, Quiet, 20);
+
+        var utterances = await rig.FinishAsync();
+
+        Assert.Empty(utterances);
+        Assert.Empty(ended);
+        Assert.Equal(0, rig.Recognizer.ResetCount);
+        Assert.Equal(0, rig.Recognizer.TranscribeCount);
     }
 
     [Fact]

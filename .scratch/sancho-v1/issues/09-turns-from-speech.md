@@ -79,3 +79,5 @@ The three `AgentListTests` that failed at first were `Route_MutedDuringTheUttera
 6. If you press F2 while Me is speaking and an Utterance is already in the Queue, that Utterance goes at once because Me is now Muted.
 
 When it all works, tick the manual box.
+
+**2026-12-18, decision.** The user changed the rule so only Me holds a Turn back: while Me is talking nothing starts, but when Others are talking their Utterances start a Turn at once when the Agent is idle and Me is quiet (what others say is shown right away and passed to the Agent, which answers `.` per the Instructions). The 4-second quiet and mid-Utterance conditions now apply only to Me.

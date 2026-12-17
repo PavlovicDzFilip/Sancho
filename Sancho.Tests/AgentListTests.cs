@@ -542,7 +542,8 @@ public class AgentListTests
         agents.Route(new Utterance(Input.Others, Stamp(time), Stamp(time), "yes"));
 
         Assert.DoesNotContain(agent.Queue, message => message.Label == MessageLabel.Me);
-        Assert.Equal("Others: yes", Assert.Single(agent.Queue).LabelledText);
+        // Me is Muted, so the Agent is quiet and Others' Utterance starts a Turn at once.
+        Assert.Equal("Others: yes", Assert.Single(Assert.Single(agent.History.OfType<TurnStarted>()).Messages).LabelledText);
     }
 
     [Fact]

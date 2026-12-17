@@ -22,9 +22,17 @@ internal sealed class FakeSpeechRecognizer : ISpeechRecognizer
 
     public bool IsDisposed { get; private set; }
 
+    // When true, once speech starts the VAD never reports its end, like Silero stuck in speech on steady background sound.
+    public bool IgnoreSilence { get; set; }
+
     public SpeechChange? Detect(Input input, AudioFrame frame)
     {
         var speaking = frame.Samples.Any(sample => sample != 0);
+        if (IgnoreSilence && _speaking.GetValueOrDefault(input))
+        {
+            return null;
+        }
+
         if (speaking == _speaking.GetValueOrDefault(input))
         {
             return null;

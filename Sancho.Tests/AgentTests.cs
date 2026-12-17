@@ -910,7 +910,7 @@ public class AgentTests
     }
 
     [Fact]
-    public async Task Speech_OnlyOthersUtterancesInMeetingMode_StartsTurnAfterFourSeconds()
+    public async Task Speech_OnlyOthersUtterancesInMeetingMode_StartsTurnAtOnce()
     {
         using var temporary = new TemporaryDirectory();
         var home = new SanchoHome(Path.Combine(temporary.Path, "home"));
@@ -929,15 +929,9 @@ public class AgentTests
             var end = time.GetTimestamp();
             agents.OnSpeechEnded(Input.Others, end);
             agents.Route(new Utterance(Input.Others, start, end, "yes"));
-            Assert.False(agent.IsWorking);
-
-            time.Advance(TimeSpan.FromSeconds(3) + TimeSpan.FromMilliseconds(999));
-            Assert.False(agent.IsWorking);
-            Assert.Single(agent.Queue);
-
-            time.Advance(TimeSpan.FromMilliseconds(1));
 
             Assert.True(agent.IsWorking);
+            Assert.Empty(agent.Queue);
             Assert.EndsWith("Others: yes", await provider.Conversations.Single().NextTextAsync());
         }
         finally
@@ -986,7 +980,7 @@ public class AgentTests
     }
 
     [Fact]
-    public void Speech_UnmutingASpeakingInput_HoldsBackAWaitingSpeechOnlyTurn()
+    public async Task Speech_OthersSpeaking_DoesNotHoldBackAQueuedMeUtterance()
     {
         using var temporary = new TemporaryDirectory();
         var home = new SanchoHome(Path.Combine(temporary.Path, "home"));
@@ -1003,14 +997,18 @@ public class AgentTests
             agents.OnSpeechEnded(Input.Me, end);
             agents.Route(new Utterance(Input.Me, start, end, "hello"));
             Assert.False(agent.IsWorking);
+            Assert.Single(agent.Queue);
 
             agents.OnSpeechStarted(Input.Others);
-            agents.ToggleMuted(agent, Input.Others);
-            time.Advance(TimeSpan.FromSeconds(10));
-
+            time.Advance(TimeSpan.FromSeconds(3) + TimeSpan.FromMilliseconds(999));
             Assert.False(agent.IsWorking);
-            Assert.Equal("Me: hello", Assert.Single(agent.Queue).LabelledText);
-            Assert.Empty(provider.Conversations);
+            Assert.Single(agent.Queue);
+
+            time.Advance(TimeSpan.FromMilliseconds(1));
+
+            Assert.True(agent.IsWorking);
+            Assert.Empty(agent.Queue);
+            Assert.EndsWith("Me: hello", await provider.Conversations.Single().NextTextAsync());
         }
         finally
         {
@@ -1019,7 +1017,7 @@ public class AgentTests
     }
 
     [Fact]
-    public async Task Speech_MutingASpeakingInput_StartsTheQueuedUtteranceAtOnce()
+    public async Task Speech_OthersSpeakingWhileMeIsQuiet_OthersUtteranceStartsTurnAtOnce()
     {
         using var temporary = new TemporaryDirectory();
         var home = new SanchoHome(Path.Combine(temporary.Path, "home"));
@@ -1030,20 +1028,60 @@ public class AgentTests
         try
         {
             agents.ToggleMuted(agent, Input.Others);
-            agents.OnSpeechStarted(Input.Others);
-            agents.OnSpeechStarted(Input.Me);
+            Assert.True(agent.InMeetingMode);
+            time.Advance(TimeSpan.FromSeconds(1));
             var start = time.GetTimestamp();
+            agents.OnSpeechStarted(Input.Others);
             time.Advance(TimeSpan.FromSeconds(1));
             var end = time.GetTimestamp();
-            agents.OnSpeechEnded(Input.Me, end);
-            agents.Route(new Utterance(Input.Me, start, end, "hello"));
-            time.Advance(TimeSpan.FromSeconds(10));
-            Assert.False(agent.IsWorking);
 
-            agents.ToggleMuted(agent, Input.Others);
+            // Others speaks again within the pause, so the Utterance is cut before the VAD reports its end; the recognizer still
+            // says speech but the Utterance has ended, and the Agent is quiet, so the Turn starts at once.
+            agents.Route(new Utterance(Input.Others, start, end, "yes"));
 
             Assert.True(agent.IsWorking);
-            Assert.EndsWith("Me: hello", await provider.Conversations.Single().NextTextAsync());
+            Assert.EndsWith("Others: yes", await provider.Conversations.Single().NextTextAsync());
+        }
+        finally
+        {
+            agents.CloseAll();
+        }
+    }
+
+    [Fact]
+    public async Task Speech_MeMidUtterance_OthersUtteranceWaitsForMe()
+    {
+        using var temporary = new TemporaryDirectory();
+        var home = new SanchoHome(Path.Combine(temporary.Path, "home"));
+        var provider = new FakeProvider();
+        var time = new FakeTimeProvider();
+        var agents = NewList(home, time, provider);
+        var agent = agents.Create(provider, temporary.CreateSubdirectory("Sancho"), provider.PermissionOptions[0]);
+        try
+        {
+            agents.ToggleMuted(agent, Input.Others);
+            Assert.True(agent.InMeetingMode);
+            time.Advance(TimeSpan.FromSeconds(1));
+            var othersStart = time.GetTimestamp();
+            agents.OnSpeechStarted(Input.Me);
+            time.Advance(TimeSpan.FromSeconds(1));
+            var othersEnd = time.GetTimestamp();
+            agents.Route(new Utterance(Input.Others, othersStart, othersEnd, "yes"));
+
+            Assert.False(agent.IsWorking);
+            Assert.Equal("Others: yes", Assert.Single(agent.Queue).LabelledText);
+
+            time.Advance(TimeSpan.FromSeconds(1));
+            var meEnd = time.GetTimestamp();
+            agents.OnSpeechEnded(Input.Me, meEnd);
+            time.Advance(TimeSpan.FromSeconds(3) + TimeSpan.FromMilliseconds(999));
+            Assert.False(agent.IsWorking);
+            Assert.Single(agent.Queue);
+
+            time.Advance(TimeSpan.FromMilliseconds(1));
+
+            Assert.True(agent.IsWorking);
+            Assert.EndsWith("Others: yes", await provider.Conversations.Single().NextTextAsync());
         }
         finally
         {

@@ -23,6 +23,8 @@ internal sealed partial class Transcriber(IMainThread mainThread, TimeProvider t
 
     private const int StepSamples = WindowSamples - OverlapSamples;
 
+    private const float QuietPeak = 0.01f;
+
     private readonly Lock _lock = new();
     private readonly Dictionary<Input, InputState> _states = new()
     {
@@ -35,6 +37,7 @@ internal sealed partial class Transcriber(IMainThread mainThread, TimeProvider t
     private readonly long _postRollTicks = time.TimestampFrequency / 4;
     private readonly long _pauseTicks = time.TimestampFrequency;
     private readonly long _minSpeechTicks = time.TimestampFrequency / 4;
+    private readonly long _stuckTicks = time.TimestampFrequency;
     private ISpeechRecognizer? _recognizer;
     private Task _decoding = Task.CompletedTask;
     private bool _loadStarted;
@@ -99,6 +102,27 @@ internal sealed partial class Transcriber(IMainThread mainThread, TimeProvider t
                 else
                 {
                     HandleEnded(state, speech.Timestamp);
+                }
+            }
+
+            // Silero's VAD has hysteresis and can stay in speech on steady background sound. A full second of quiet frames while the
+            // recognizer still says speech ends the Utterance at the last loud frame and resets the VAD.
+            if (state.Open is { HasEnded: false } inSpeech)
+            {
+                var frameEnd = frame.Timestamp + _frameTicks;
+                if (frame.Level >= QuietPeak)
+                {
+                    state.QuietSince = null;
+                    state.LastLoudEnd = frameEnd;
+                }
+                else
+                {
+                    state.QuietSince ??= frame.Timestamp;
+                    if (frameEnd - state.QuietSince.Value >= _stuckTicks)
+                    {
+                        HandleEnded(state, Math.Max(state.LastLoudEnd, inSpeech.StartedAt));
+                        _recognizer.Reset(input);
+                    }
                 }
             }
 
@@ -208,6 +232,8 @@ internal sealed partial class Transcriber(IMainThread mainThread, TimeProvider t
             }
 
             state.Buffer.Clear();
+            state.QuietSince = null;
+            state.LastLoudEnd = 0;
             _recognizer?.Reset(input);
         }
     }
@@ -305,6 +331,7 @@ internal sealed partial class Transcriber(IMainThread mainThread, TimeProvider t
             {
                 existing.HasEnded = false;
                 existing.EndedAt = 0;
+                state.QuietSince = null;
             }
 
             return;
@@ -342,6 +369,8 @@ internal sealed partial class Transcriber(IMainThread mainThread, TimeProvider t
         }
 
         state.Open = new UtteranceState(startedAt);
+        state.QuietSince = null;
+        state.LastLoudEnd = startedAt;
     }
 
     // Keeps enough recent frames for the 0.5 s pre-roll, with room for the VAD back-dating the start.
@@ -404,6 +433,8 @@ internal sealed partial class Transcriber(IMainThread mainThread, TimeProvider t
         var frames = state.Buffer.Where(frame => frame.Timestamp < limit).ToList();
         state.Buffer.Clear();
         state.Open = null;
+        state.QuietSince = null;
+        state.LastLoudEnd = 0;
         QueueUtterance(input, open.StartedAt, endedAt, frames);
         if (raiseSignal)
         {
@@ -522,6 +553,10 @@ internal sealed partial class Transcriber(IMainThread mainThread, TimeProvider t
         public UtteranceState? Open { get; set; }
 
         public long LastFrameEnd { get; set; }
+
+        public long? QuietSince { get; set; }
+
+        public long LastLoudEnd { get; set; }
     }
 
     private sealed class UtteranceState(long startedAt)

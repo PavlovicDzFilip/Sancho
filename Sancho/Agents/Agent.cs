@@ -15,7 +15,6 @@ internal sealed class Agent(
 {
     private static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan QuietDelay = TimeSpan.FromSeconds(4);
-    private static readonly Input[] Inputs = [Input.Me, Input.Others];
 
     private readonly List<HistoryEvent> _history = [];
     private readonly List<QueueEntry> _queue = [];
@@ -186,16 +185,27 @@ internal sealed class Agent(
 
     public void MarkSeen() => HasUnseenOutput = false;
 
-    // Runs on the UI thread from the Transcriber's SpeechStarted.
+    // Runs on the UI thread from the Transcriber's SpeechStarted. Only Me holds a Turn back.
     public void OnSpeechStarted(Input input)
     {
+        if (input != Input.Me)
+        {
+            return;
+        }
+
         _speaking.Add(input);
         StartTurnIfReady();
     }
 
     // Runs on the UI thread from the Transcriber's SpeechEnded; at is the time the speech ended on the audio frames' clock.
+    // Only Me holds a Turn back.
     public void OnSpeechEnded(Input input, long at)
     {
+        if (input != Input.Me)
+        {
+            return;
+        }
+
         _speaking.Remove(input);
         _lastSpokeAt[input] = at;
         StartTurnIfReady();
@@ -361,58 +371,41 @@ internal sealed class Agent(
             return;
         }
 
-        // While a heard input is speaking, its SpeechEnded re-checks the rule; there is no moment to wait for yet.
-        if (Inputs.Any(input => !IsMuted(input) && _speaking.Contains(input)))
+        // While Me is speaking, one SpeechEnded re-checks the rule; there is no moment to wait for yet.
+        if (!IsMuted(Input.Me) && _speaking.Contains(Input.Me))
         {
             return;
         }
 
-        TimeSpan? remaining = null;
-        foreach (var input in Inputs)
+        if (IsMuted(Input.Me) || !_lastSpokeAt.TryGetValue(Input.Me, out var lastAt))
         {
-            if (IsMuted(input) || !_lastSpokeAt.TryGetValue(input, out var lastAt))
-            {
-                continue;
-            }
-
-            var left = QuietDelay - time.GetElapsedTime(lastAt);
-            if (left > TimeSpan.Zero && (remaining is null || left < remaining))
-            {
-                remaining = left;
-            }
+            return;
         }
 
-        if (remaining is not { } delay)
+        var left = QuietDelay - time.GetElapsedTime(lastAt);
+        if (left <= TimeSpan.Zero)
         {
             return;
         }
 
         // The callback runs on a thread-pool thread with TimeProvider.System, so it only posts back to the UI thread.
-        _quietTimer = time.CreateTimer(_ => mainThread.Post(StartTurnIfReady), null, delay, Timeout.InfiniteTimeSpan);
+        _quietTimer = time.CreateTimer(_ => mainThread.Post(StartTurnIfReady), null, left, Timeout.InfiniteTimeSpan);
     }
 
-    // True when every input the Agent hears is not mid-Utterance and has been quiet for QuietDelay. Muted inputs don't count.
+    // True when Me, if not Muted, is not mid-Utterance and has been quiet for QuietDelay. Others never hold a Turn back.
     private bool HeardQuietly()
     {
-        foreach (var input in Inputs)
+        if (IsMuted(Input.Me))
         {
-            if (IsMuted(input))
-            {
-                continue;
-            }
-
-            if (_speaking.Contains(input))
-            {
-                return false;
-            }
-
-            if (_lastSpokeAt.TryGetValue(input, out var lastAt) && time.GetElapsedTime(lastAt) < QuietDelay)
-            {
-                return false;
-            }
+            return true;
         }
 
-        return true;
+        if (_speaking.Contains(Input.Me))
+        {
+            return false;
+        }
+
+        return !_lastSpokeAt.TryGetValue(Input.Me, out var lastAt) || time.GetElapsedTime(lastAt) >= QuietDelay;
     }
 
     private void AddToQueue(QueueEntry entry)

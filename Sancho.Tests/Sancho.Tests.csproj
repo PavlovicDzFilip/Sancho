@@ -22,4 +22,8 @@
     <ProjectReference Include="..\Sancho\Sancho.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <None Include="Recordings\**\*.jsonl" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

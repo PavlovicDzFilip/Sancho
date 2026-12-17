@@ -1,6 +1,8 @@
+using Microsoft.Extensions.Logging;
+
 namespace Sancho.Providers;
 
-internal sealed class ClaudeCodeProvider : IProvider
+internal sealed class ClaudeCodeProvider(TimeProvider time, ILogger<ClaudeCodeProvider> logger) : IProvider
 {
     private static readonly IReadOnlyList<PermissionOption> Options =
     [
@@ -17,4 +19,8 @@ internal sealed class ClaudeCodeProvider : IProvider
     public IReadOnlyList<PermissionOption> PermissionOptions => Options;
 
     public bool IsInstalled() => PathSearch.Find("claude") is not null;
+
+    // A missing claude fails when the Turn starts, with an error in History.
+    public IConversation Open(string directory, PermissionOption permission, string? conversationId) =>
+        new ClaudeCodeConversation(PathSearch.Find("claude") ?? "claude", directory, permission, conversationId, time, logger);
 }

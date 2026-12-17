@@ -4,7 +4,6 @@ using Terminal.Gui.Drawing;
 using Terminal.Gui.Text;
 using Terminal.Gui.ViewBase;
 using Terminal.Gui.Views;
-using Attribute = Terminal.Gui.Drawing.Attribute;
 
 namespace Sancho.UI;
 
@@ -84,17 +83,10 @@ internal sealed class HistoryPanel : FrameView
         var rows = Rows();
         var top = TopRow();
         var normal = GetAttributeForRole(VisualRole.Normal);
-        var dim = new Attribute(new Color(ColorName16.DarkGray), normal.Background);
-        var error = new Attribute(new Color(ColorName16.Red), normal.Background);
         for (var row = 0; row < Viewport.Height && top + row < rows.Count; row++)
         {
             var line = rows[top + row];
-            SetAttribute(line.Style switch
-            {
-                HistoryLineStyle.Dim => dim,
-                HistoryLineStyle.Error => error,
-                _ => normal,
-            });
+            SetAttribute(HistoryColors.For(line.Style, normal));
             Move(0, row);
             AddStr(line.Text);
         }

@@ -13,10 +13,13 @@ internal sealed class AgentList(
 {
     private readonly List<IProvider> _providers = [.. providers];
     private readonly List<Agent> _agents = [];
+    private readonly Instructions _instructions = new(home);
 
     public IReadOnlyList<Agent> Agents => _agents;
 
     public Agent? Selected { get; private set; }
+
+    public int WorkingCount => _agents.Count(agent => agent.IsWorking);
 
     public event Action? Changed;
 
@@ -36,7 +39,7 @@ internal sealed class AgentList(
 
         _agents.Clear();
         _agents.AddRange(loaded);
-        Selected = _agents.FirstOrDefault();
+        SetSelected(_agents.FirstOrDefault());
 
         foreach (var agent in _agents)
         {
@@ -58,7 +61,7 @@ internal sealed class AgentList(
             Guid.NewGuid(), UniqueName(NameForFolder(directory)), provider, directory, permission,
             meMuted: false, othersMuted: true, conversationId: null, unavailableReason: null);
         _agents.Add(agent);
-        Selected = agent;
+        SetSelected(agent);
         Save();
         logger.LogInformation("Created agent {Name} for {Provider} in {Directory}", agent.Name, provider.Name, directory);
         Changed?.Invoke();
@@ -72,7 +75,7 @@ internal sealed class AgentList(
             return;
         }
 
-        Selected = agent;
+        SetSelected(agent);
         Changed?.Invoke();
     }
 
@@ -128,10 +131,11 @@ internal sealed class AgentList(
 
         agent.Close();
         agent.Changed -= OnAgentChanged;
+        agent.ConversationIdChanged -= OnConversationIdChanged;
         _agents.RemoveAt(index);
         if (agent == Selected)
         {
-            Selected = index < _agents.Count ? _agents[index] : _agents.LastOrDefault();
+            SetSelected(index < _agents.Count ? _agents[index] : _agents.LastOrDefault());
         }
 
         Save();
@@ -152,18 +156,40 @@ internal sealed class AgentList(
 
     private int SelectedIndex => Selected is { } selected ? _agents.IndexOf(selected) : -1;
 
+    // What an Agent shows while selected has been seen, so it is marked seen both when it is selected and when it stops being selected.
+    private void SetSelected(Agent? agent)
+    {
+        Selected?.MarkSeen();
+        Selected = agent;
+        agent?.MarkSeen();
+    }
+
     private Agent NewAgent(
         Guid id, string name, IProvider provider, string directory, PermissionOption permission,
         bool meMuted, bool othersMuted, string? conversationId, string? unavailableReason)
     {
         var agent = new Agent(
             id, name, provider, directory, permission, meMuted, othersMuted, conversationId, unavailableReason,
-            new HistoryFile(home.HistoryPath(id)), shell, mainThread, time, logger);
+            new HistoryFile(home.HistoryPath(id)), _instructions, shell, mainThread, time, logger);
         agent.Changed += OnAgentChanged;
+        agent.ConversationIdChanged += OnConversationIdChanged;
         return agent;
     }
 
     private void OnAgentChanged() => Changed?.Invoke();
+
+    // Runs from the main loop during a Turn, so a failed save is logged rather than thrown.
+    private void OnConversationIdChanged()
+    {
+        try
+        {
+            Save();
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            logger.LogWarning(exception, "Could not save {AgentsFile}", home.AgentsFile);
+        }
+    }
 
     private IProvider FindProvider(AgentRecord record) =>
         _providers.FirstOrDefault(provider => provider.Id == record.Provider)

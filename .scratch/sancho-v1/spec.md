@@ -30,15 +30,15 @@ The screen is split into a left third and a right two-thirds.
 
 - **Agent list**: one row per Agent, showing its name and Provider. Markers show when it is working, when Me is Muted, when it is in Meeting mode, and when it has unseen output (History entries added since it was last selected). An Unavailable Agent's row is red. The Selected Agent's row is highlighted.
 - **History**: the Selected Agent's History, newest at the bottom. It follows new entries until you scroll up.
-  - Messages carry their labels: `Me:`, `Others:` or `Me (typed):`.
-  - Answers are plain wrapped text, without Markdown rendering. An answer that is only `.` is hidden.
-  - Each Tool call is one line, `⚙ <tool>  <summary>`, ending in `…` while it runs and `✓` or `✗` when it finishes.
+  - Messages carry their labels: `Me:`, `Others:` or `Me (typed):`. Me's Messages, typed or spoken, are cyan, and Others' are magenta.
+  - Answers are plain wrapped text in orange, without Markdown rendering. An answer that is only `.` is hidden.
+  - Each Tool call is one dim line, `⚙ <tool>  <summary>`, ending in `…` while it runs and `✓` or `✗` when it finishes.
   - A Shell command shows as `! <command>`, followed by its output and, after a non-zero exit, `exit <code>`.
   - A stopped Turn shows `(interrupted)`. A failed Turn shows its error in red. A new Conversation shows a dim `New conversation` line.
   - Short notices, such as the `/` note, appear here but aren't saved.
   - For an Unavailable Agent, the reason it is unavailable replaces History.
 - **Status line**, for the Selected Agent: Me, on or Muted, with a live level meter; Others, the same; and `working m:ss` while a Turn runs. A lost device, speech-model downloads and the Ctrl+C quit hint show here too.
-- **Queue**: hidden when empty, otherwise up to 5 lines, oldest first, labelled like History. While an input the Selected Agent hears is mid-Utterance, the last line is `Me: speaking…` or `Others: speaking…`. When there are more lines than fit, the first line reads `+N more`.
+- **Queue**: hidden when empty, otherwise up to 5 lines, oldest first, labelled and coloured like History. While an input the Selected Agent hears is mid-Utterance, the last line is `Me: speaking…` or `Others: speaking…`. When there are more lines than fit, the first line reads `+N more`.
 - **Input line**: one line that scrolls sideways for long text. Newlines in pasted text become spaces.
 
 ### Shortcuts

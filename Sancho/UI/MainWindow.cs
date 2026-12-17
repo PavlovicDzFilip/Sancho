@@ -33,8 +33,9 @@ internal sealed class MainWindow : Window
         var agentList = new AgentListView(agents) { X = 0, Y = 0, Width = Dim.Percent(33) };
         var help = new HelpPanel { X = 0, Y = Pos.AnchorEnd(), Width = Dim.Percent(33) };
         agentList.Height = Dim.Fill(to: help);
-        var queue = new View { X = Pos.Right(agentList), Width = Dim.Fill(), Height = 0, Visible = false };
-        _history = new HistoryPanel(agents) { X = Pos.Right(agentList), Y = 0, Width = Dim.Fill(), Height = Dim.Fill(Dim.Height(queue) + 2) };
+        var queue = new QueuePanel(agents) { X = Pos.Right(agentList), Width = Dim.Fill() };
+        // From the Queue's own count rather than Dim.Height(queue): the Queue is laid out after History, so its height would be stale here.
+        _history = new HistoryPanel(agents) { X = Pos.Right(agentList), Y = 0, Width = Dim.Fill(), Height = Dim.Fill(Dim.Func(_ => queue.LineCount + 2)) };
         _statusLine = new View { X = Pos.Right(agentList), Y = Pos.Bottom(_history), Width = Dim.Fill(), Height = 1 };
         queue.Y = Pos.Bottom(_statusLine);
         _inputLine = new TextField { X = Pos.Right(agentList), Y = Pos.Bottom(queue), Width = Dim.Fill() };
@@ -47,7 +48,20 @@ internal sealed class MainWindow : Window
         IsRunningChanged += OnIsRunningChanged;
     }
 
-    internal void Quit() => _app.RequestStop();
+    internal void Quit()
+    {
+        var working = _agents.WorkingCount;
+        if (working > 0)
+        {
+            var question = working == 1 ? "1 agent is working. Quit? (y/n)" : $"{working} agents are working. Quit? (y/n)";
+            if (!QuestionDialog.Ask(_app, question))
+            {
+                return;
+            }
+        }
+
+        _app.RequestStop();
+    }
 
     internal void StopOrQuit()
     {
@@ -59,7 +73,7 @@ internal sealed class MainWindow : Window
 
         _agents.Selected?.Stop();
         _quitHintShownAt = _timeProvider.GetTimestamp();
-        _statusLine.Text = "Press Ctrl+C again to quit";
+        ShowStatus();
     }
 
     internal void CreateAgent()
@@ -110,6 +124,8 @@ internal sealed class MainWindow : Window
         }
     }
 
+    internal void ClearQueue() => _agents.Selected?.ClearQueue();
+
     internal void ScrollHistoryUp() => _history.ScrollUp();
 
     internal void ScrollHistoryDown() => _history.ScrollDown();
@@ -152,6 +168,26 @@ internal sealed class MainWindow : Window
     private bool QuitHintIsShowing() =>
         _quitHintShownAt is { } shownAt && _timeProvider.GetElapsedTime(shownAt) < QuitHintDuration;
 
+    private void ShowStatus()
+    {
+        var parts = new List<string>();
+        if (_agents.Selected?.WorkingFor is { } working)
+        {
+            parts.Add($"working {(int)working.TotalMinutes}:{working.Seconds:D2}");
+        }
+
+        if (QuitHintIsShowing())
+        {
+            parts.Add("Press Ctrl+C again to quit");
+        }
+
+        var text = string.Join("   ", parts);
+        if (_statusLine.Text != text)
+        {
+            _statusLine.Text = text;
+        }
+    }
+
     internal void QuitAtOnce()
     {
         // RequestStop() stops only the top session, and the main window's session can't end while a dialog runs on top of it.
@@ -175,8 +211,9 @@ internal sealed class MainWindow : Window
         if (_quitHintShownAt is not null && !QuitHintIsShowing())
         {
             _quitHintShownAt = null;
-            _statusLine.Text = string.Empty;
         }
+
+        ShowStatus();
     }
 
     private void OnPaste(object? sender, PasteEventArgs e)

@@ -53,7 +53,7 @@ public class HistoryViewTests
 
         (string, HistoryLineStyle)[] expected =
         [
-            ("Others: yes", HistoryLineStyle.Normal),
+            ("Others: yes", HistoryLineStyle.Others),
             ("Login expired.", HistoryLineStyle.Error),
         ];
         Assert.Equal(expected, Pairs(lines));
@@ -79,7 +79,7 @@ public class HistoryViewTests
 
         (string, HistoryLineStyle)[] expected =
         [
-            ("Me: hi", HistoryLineStyle.Normal),
+            ("Me: hi", HistoryLineStyle.Me),
             ("(interrupted)", HistoryLineStyle.Dim),
         ];
         Assert.Equal(expected, Pairs(lines));
@@ -97,8 +97,21 @@ public class HistoryViewTests
 
         (string, HistoryLineStyle)[] expected =
         [
-            ("Me: hi", HistoryLineStyle.Normal),
-            ("Hello.", HistoryLineStyle.Normal),
+            ("Me: hi", HistoryLineStyle.Me),
+            ("Hello.", HistoryLineStyle.Agent),
+        ];
+        Assert.Equal(expected, Pairs(lines));
+    }
+
+    [Fact]
+    public void Lines_MultiLineAnswer_IsAgentStyledOnEveryLine()
+    {
+        var lines = HistoryView.Lines([new AgentAnswered(Start, "First line.\nSecond line.")]);
+
+        (string, HistoryLineStyle)[] expected =
+        [
+            ("First line.", HistoryLineStyle.Agent),
+            ("Second line.", HistoryLineStyle.Agent),
         ];
         Assert.Equal(expected, Pairs(lines));
     }
@@ -117,9 +130,9 @@ public class HistoryViewTests
 
         (string, HistoryLineStyle)[] expected =
         [
-            ("Me: a", HistoryLineStyle.Normal),
-            ("Others: b", HistoryLineStyle.Normal),
-            ("Me (typed): c d", HistoryLineStyle.Normal),
+            ("Me: a", HistoryLineStyle.Me),
+            ("Others: b", HistoryLineStyle.Others),
+            ("Me (typed): c d", HistoryLineStyle.Me),
         ];
         Assert.Equal(expected, Pairs(lines));
     }
@@ -137,7 +150,7 @@ public class HistoryViewTests
         [
             ("! dir", HistoryLineStyle.Normal),
             ("", HistoryLineStyle.Normal),
-            ("Me: hello", HistoryLineStyle.Normal),
+            ("Me: hello", HistoryLineStyle.Me),
         ];
         Assert.Equal(expected, Pairs(lines));
     }

@@ -5,4 +5,7 @@ internal enum HistoryLineStyle
     Normal,
     Dim,
     Error,
+    Me,
+    Others,
+    Agent,
 }

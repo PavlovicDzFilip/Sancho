@@ -252,6 +252,59 @@ public class AgentListTests
         Assert.Same(sancho, agents.Selected);
     }
 
+    [Fact]
+    public void HasUnseenOutput_EntryForAnAgentThatIsntSelected_LastsUntilItIsSelected()
+    {
+        using var temporary = new TemporaryDirectory();
+        var home = new SanchoHome(Path.Combine(temporary.Path, "home"));
+        var provider = new FakeProvider();
+        var agents = NewList(home, provider);
+        var first = agents.Create(provider, temporary.CreateSubdirectory("one"), provider.PermissionOptions[0]);
+        var second = agents.Create(provider, temporary.CreateSubdirectory("two"), provider.PermissionOptions[0]);
+
+        first.SendTypedLine("/x");
+        Assert.True(first.HasUnseenOutput);
+
+        agents.Select(first);
+        Assert.False(first.HasUnseenOutput);
+
+        first.SendTypedLine("/x");
+        agents.Select(second);
+
+        Assert.False(first.HasUnseenOutput);
+        Assert.False(second.HasUnseenOutput);
+    }
+
+    [Fact]
+    public async Task WorkingCount_CountsAgentsWithARunningTurn()
+    {
+        using var temporary = new TemporaryDirectory();
+        var home = new SanchoHome(Path.Combine(temporary.Path, "home"));
+        var provider = new FakeProvider();
+        var agents = NewList(home, provider);
+        var first = agents.Create(provider, temporary.CreateSubdirectory("one"), provider.PermissionOptions[0]);
+        var second = agents.Create(provider, temporary.CreateSubdirectory("two"), provider.PermissionOptions[0]);
+        try
+        {
+            Assert.Equal(0, agents.WorkingCount);
+
+            first.SendTypedLine("one");
+            await provider.Conversations[0].NextTextAsync();
+            Assert.Equal(1, agents.WorkingCount);
+
+            second.SendTypedLine("two");
+            await provider.Conversations[1].NextTextAsync();
+            Assert.Equal(2, agents.WorkingCount);
+
+            first.Close();
+            Assert.Equal(1, agents.WorkingCount);
+        }
+        finally
+        {
+            agents.CloseAll();
+        }
+    }
+
     private static AgentList NewList(SanchoHome home, params IProvider[] providers) =>
         new(
             new AgentStore(home), home, providers, new ShellCommandRunner(NullLogger<ShellCommandRunner>.Instance),

@@ -1,15 +1,15 @@
+using System.Diagnostics.CodeAnalysis;
 using Terminal.Gui.Input;
 
 namespace Sancho.UI;
 
 internal static class Shortcuts
 {
-    // A null action means the Shortcut's feature comes in a later ticket, so the key does nothing yet.
     public static IReadOnlyList<Shortcut> All { get; } =
     [
-        new("F2", "Mute/unmute Me", (Key.F2, null)),
-        new("F3", "Mute/unmute Others", (Key.F3, null)),
-        new("F4", "Audio devices", (Key.F4, null)),
+        new("F2", "Mute/unmute Me", (Key.F2, window => window.ToggleMe())),
+        new("F3", "Mute/unmute Others", (Key.F3, window => window.ToggleOthers())),
+        new("F4", "Audio devices", (Key.F4, window => window.ChooseDevices())),
         new("Ctrl+N", "New agent", (Key.N.WithCtrl, window => window.CreateAgent())),
         new("Ctrl+R", "Rename agent", (Key.R.WithCtrl, window => window.RenameAgent())),
         new("Ctrl+Delete", "Delete agent", (Key.Delete.WithCtrl, window => window.DeleteAgent())),
@@ -23,7 +23,7 @@ internal static class Shortcuts
         new("Ctrl+Q", "Quit", (Key.Q.WithCtrl, window => window.Quit())),
     ];
 
-    public static bool TryFind(Key key, out Action<MainWindow>? run)
+    public static bool TryFind(Key key, [NotNullWhen(true)] out Action<MainWindow>? run)
     {
         foreach (var shortcut in All)
         {

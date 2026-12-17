@@ -61,6 +61,16 @@ internal sealed class AgentListView : FrameView
             text += " •";
         }
 
+        if (agent.MeMuted)
+        {
+            text += " ⊘";
+        }
+
+        if (agent.InMeetingMode)
+        {
+            text += " ♫";
+        }
+
         return text;
     }
 

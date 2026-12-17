@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using Sancho.Audio;
 using Sancho.History;
 using Sancho.Providers;
 using Sancho.Shell;
@@ -25,8 +26,9 @@ internal sealed class Agent(
     public IProvider Provider { get; } = provider;
     public string Directory { get; } = directory;
     public PermissionOption Permission { get; } = permission;
-    public bool MeMuted { get; } = meMuted;
-    public bool OthersMuted { get; } = othersMuted;
+    public bool MeMuted { get; private set; } = meMuted;
+    public bool OthersMuted { get; private set; } = othersMuted;
+    public bool InMeetingMode => !OthersMuted;
     public string? ConversationId { get; private set; } = conversationId;
     public string? UnavailableReason { get; } = unavailableReason;
     public bool IsUnavailable => UnavailableReason is not null;
@@ -43,6 +45,21 @@ internal sealed class Agent(
     public event Action? ConversationIdChanged;
 
     public AgentRecord ToRecord() => new(Id, Name, Provider.Id, Directory, Permission.Id, MeMuted, OthersMuted, ConversationId);
+
+    public bool IsMuted(Input input) => input == Input.Me ? MeMuted : OthersMuted;
+
+    // Only flips the flag: AgentList saves the change and raises Changed.
+    public void ToggleMuted(Input input)
+    {
+        if (input == Input.Me)
+        {
+            MeMuted = !MeMuted;
+        }
+        else
+        {
+            OthersMuted = !OthersMuted;
+        }
+    }
 
     public IReadOnlyList<HistoryLine> HistoryLines() =>
         HistoryView.Lines(_history, _running?.Command, _running?.Output, _waitingShellCommands);

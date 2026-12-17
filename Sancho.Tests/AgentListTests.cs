@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using Sancho.Agents;
+using Sancho.Audio;
 using Sancho.Providers;
 using Sancho.Shell;
 using Sancho.Storage;
@@ -303,6 +304,102 @@ public class AgentListTests
         {
             agents.CloseAll();
         }
+    }
+
+    [Fact]
+    public void ToggleMuted_SavesBothMutesAndRaisesChanged()
+    {
+        using var temporary = new TemporaryDirectory();
+        var home = new SanchoHome(Path.Combine(temporary.Path, "home"));
+        var provider = new FakeProvider();
+        var agents = NewList(home, provider);
+        var agent = agents.Create(provider, temporary.CreateSubdirectory("Sancho"), provider.PermissionOptions[0]);
+        var changes = 0;
+        agents.Changed += () => changes++;
+
+        agents.ToggleMuted(agent, Input.Me);
+        agents.ToggleMuted(agent, Input.Others);
+
+        Assert.Equal(2, changes);
+        Assert.True(agent.MeMuted);
+        Assert.False(agent.OthersMuted);
+        var reloaded = NewList(home, provider);
+        reloaded.Load();
+        var saved = Assert.Single(reloaded.Agents);
+        Assert.True(saved.MeMuted);
+        Assert.False(saved.OthersMuted);
+    }
+
+    [Fact]
+    public void ToggleMuted_AgentNotInTheList_DoesNothing()
+    {
+        using var temporary = new TemporaryDirectory();
+        var home = new SanchoHome(Path.Combine(temporary.Path, "home"));
+        var provider = new FakeProvider();
+        var agents = NewList(home, provider);
+        var agent = agents.Create(provider, temporary.CreateSubdirectory("Sancho"), provider.PermissionOptions[0]);
+        agents.Delete(agent);
+        var changes = 0;
+        agents.Changed += () => changes++;
+
+        agents.ToggleMuted(agent, Input.Me);
+
+        Assert.False(agent.MeMuted);
+        Assert.Equal(0, changes);
+    }
+
+    [Fact]
+    public void IsHeard_FollowsTheMutesOfTheAgents()
+    {
+        using var temporary = new TemporaryDirectory();
+        var home = new SanchoHome(Path.Combine(temporary.Path, "home"));
+        var provider = new FakeProvider();
+        var agents = NewList(home, provider);
+        var first = agents.Create(provider, temporary.CreateSubdirectory("one"), provider.PermissionOptions[0]);
+        var second = agents.Create(provider, temporary.CreateSubdirectory("two"), provider.PermissionOptions[0]);
+
+        Assert.True(agents.IsHeard(Input.Me));
+        Assert.False(agents.IsHeard(Input.Others));
+
+        agents.ToggleMuted(first, Input.Me);
+        Assert.True(agents.IsHeard(Input.Me));
+
+        agents.ToggleMuted(second, Input.Me);
+        Assert.False(agents.IsHeard(Input.Me));
+
+        agents.ToggleMuted(first, Input.Others);
+        Assert.True(agents.IsHeard(Input.Others));
+    }
+
+    [Fact]
+    public void IsHeard_UnavailableAgent_HearsNothing()
+    {
+        using var temporary = new TemporaryDirectory();
+        var home = new SanchoHome(Path.Combine(temporary.Path, "home"));
+        new AgentStore(home).Save(
+        [
+            new AgentRecord(Guid.NewGuid(), "Sancho", "fake", Path.Combine(temporary.Path, "missing"), "default", MeMuted: false, OthersMuted: true, ConversationId: null),
+        ]);
+        var agents = NewList(home, new FakeProvider());
+        agents.Load();
+
+        Assert.True(Assert.Single(agents.Agents).IsUnavailable);
+        Assert.False(agents.IsHeard(Input.Me));
+    }
+
+    [Fact]
+    public void IsHeard_DeletedAgent_HearsNothing()
+    {
+        using var temporary = new TemporaryDirectory();
+        var home = new SanchoHome(Path.Combine(temporary.Path, "home"));
+        var provider = new FakeProvider();
+        var agents = NewList(home, provider);
+        var agent = agents.Create(provider, temporary.CreateSubdirectory("Sancho"), provider.PermissionOptions[0]);
+        Assert.True(agents.IsHeard(Input.Me));
+
+        agents.Delete(agent);
+
+        Assert.False(agents.IsHeard(Input.Me));
     }
 
     private static AgentList NewList(SanchoHome home, params IProvider[] providers) =>

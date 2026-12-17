@@ -1,4 +1,6 @@
 using Sancho.Agents;
+using Sancho.Audio;
+using Sancho.History;
 using Sancho.Providers;
 using Terminal.Gui.App;
 using Terminal.Gui.Drawing;
@@ -15,17 +17,20 @@ internal sealed class MainWindow : Window
     private readonly IApplication _app;
     private readonly TimeProvider _timeProvider;
     private readonly AgentList _agents;
+    private readonly AudioInputs _audio;
     private readonly List<IProvider> _providers;
     private readonly HistoryPanel _history;
-    private readonly View _statusLine;
+    private readonly StatusLine _statusLine;
     private readonly TextField _inputLine;
     private long? _quitHintShownAt;
+    private bool _quitting;
 
-    public MainWindow(IApplication app, TimeProvider timeProvider, AgentList agents, IEnumerable<IProvider> providers)
+    public MainWindow(IApplication app, TimeProvider timeProvider, AgentList agents, IEnumerable<IProvider> providers, AudioInputs audio)
     {
         _app = app;
         _timeProvider = timeProvider;
         _agents = agents;
+        _audio = audio;
         _providers = [.. providers];
         Title = "Sancho";
         BorderStyle = LineStyle.None;
@@ -36,7 +41,7 @@ internal sealed class MainWindow : Window
         var queue = new QueuePanel(agents) { X = Pos.Right(agentList), Width = Dim.Fill() };
         // From the Queue's own count rather than Dim.Height(queue): the Queue is laid out after History, so its height would be stale here.
         _history = new HistoryPanel(agents) { X = Pos.Right(agentList), Y = 0, Width = Dim.Fill(), Height = Dim.Fill(Dim.Func(_ => queue.LineCount + 2)) };
-        _statusLine = new View { X = Pos.Right(agentList), Y = Pos.Bottom(_history), Width = Dim.Fill(), Height = 1 };
+        _statusLine = new StatusLine { X = Pos.Right(agentList), Y = Pos.Bottom(_history), Width = Dim.Fill(), Height = 1 };
         queue.Y = Pos.Bottom(_statusLine);
         _inputLine = new TextField { X = Pos.Right(agentList), Y = Pos.Bottom(queue), Width = Dim.Fill() };
 
@@ -100,6 +105,28 @@ internal sealed class MainWindow : Window
         }
     }
 
+    internal void ToggleMe()
+    {
+        if (_agents.Selected is { } agent)
+        {
+            _agents.ToggleMuted(agent, Input.Me);
+        }
+    }
+
+    internal void ToggleOthers()
+    {
+        if (_agents.Selected is { } agent)
+        {
+            _agents.ToggleMuted(agent, Input.Others);
+        }
+    }
+
+    internal void ChooseDevices()
+    {
+        using var dialog = new DevicePickerDialog(_app, _audio);
+        _app.Run(dialog);
+    }
+
     internal void SelectPreviousAgent() => _agents.SelectPrevious();
 
     internal void SelectNextAgent() => _agents.SelectNext();
@@ -157,6 +184,18 @@ internal sealed class MainWindow : Window
 
     private bool OpenStartupDialogs()
     {
+        if (_audio.NeedsDevicePicker)
+        {
+            ChooseDevices();
+        }
+
+        // A double Ctrl+C during the picker has quit Sancho, so nothing more starts.
+        if (_quitting)
+        {
+            return false;
+        }
+
+        _audio.Start();
         if (_agents.Agents.Count == 0)
         {
             CreateAgent();
@@ -170,26 +209,56 @@ internal sealed class MainWindow : Window
 
     private void ShowStatus()
     {
-        var parts = new List<string>();
+        var groups = new List<IReadOnlyList<(string Text, HistoryLineStyle Style)>>();
+        if (_agents.Selected is { } agent)
+        {
+            groups.Add(InputParts(Input.Me, agent.MeMuted, "Me", "microphone lost", "no microphone"));
+            groups.Add(InputParts(Input.Others, agent.OthersMuted, "Others", "playback device lost", "no playback device"));
+        }
+
         if (_agents.Selected?.WorkingFor is { } working)
         {
-            parts.Add($"working {(int)working.TotalMinutes}:{working.Seconds:D2}");
+            groups.Add([($"working {(int)working.TotalMinutes}:{working.Seconds:D2}", HistoryLineStyle.Normal)]);
         }
 
+        // First, because at 120 columns the meters and the working time leave too little room after them, and a cut hint would hide
+        // that the next Ctrl+C quits.
         if (QuitHintIsShowing())
         {
-            parts.Add("Press Ctrl+C again to quit");
+            groups.Insert(0, [("Press Ctrl+C again to quit", HistoryLineStyle.Normal)]);
         }
 
-        var text = string.Join("   ", parts);
-        if (_statusLine.Text != text)
+        var parts = new List<(string Text, HistoryLineStyle Style)>();
+        foreach (var group in groups)
         {
-            _statusLine.Text = text;
+            if (parts.Count > 0)
+            {
+                parts.Add(("   ", HistoryLineStyle.Normal));
+            }
+
+            parts.AddRange(group);
         }
+
+        _statusLine.Show(parts);
+    }
+
+    // The label and the meter of one input. A lost or missing device is shown in place of the meter.
+    private IReadOnlyList<(string Text, HistoryLineStyle Style)> InputParts(Input input, bool muted, string name, string lostText, string missingText)
+    {
+        var style = input == Input.Me ? HistoryLineStyle.Me : HistoryLineStyle.Others;
+        var label = $"{name} {(muted ? "Muted" : "on")} ";
+        return _audio.Status(input) switch
+        {
+            InputStatus.Lost => [(label, style), (lostText, HistoryLineStyle.Error)],
+            InputStatus.NoDevice => [(label, style), (missingText, HistoryLineStyle.Dim)],
+            _ => [(label + StatusLine.Meter(_audio.Level(input)), style)],
+        };
     }
 
     internal void QuitAtOnce()
     {
+        _quitting = true;
+
         // RequestStop() stops only the top session, and the main window's session can't end while a dialog runs on top of it.
         if (_app.SessionStack is not { } sessions)
         {
@@ -241,8 +310,9 @@ internal sealed class MainWindow : Window
             return;
         }
 
-        // Handled even when Run is null, so these keys don't reach the input line or Terminal.Gui's default bindings.
+        // Handled before the action runs, so the key doesn't reach the input line or Terminal.Gui's default bindings, even after
+        // a dialog the action opens returns.
         key.Handled = true;
-        run?.Invoke(this);
+        run.Invoke(this);
     }
 }

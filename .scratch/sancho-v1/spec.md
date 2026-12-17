@@ -161,9 +161,9 @@ Keep replies short. Say what you did or found, without preamble.
 
 ### Stopping and failures
 
-- Esc with an empty input line stops the Selected Agent's running Turn and Shell command. The Turn is recorded as interrupted. Messages still in the Queue stay there; Ctrl+L clears them.
+- Esc with an empty input line stops the Selected Agent's running Turn and Shell command. The Turn is recorded as interrupted. Messages still in the Queue then go in a new Turn as soon as the Turn rule allows, at once if one of them is typed; to drop them instead, press Ctrl+L before stopping.
 - Ctrl+C stops them too, whatever the input line holds. Each press also shows `Press Ctrl+C again to quit` in the status line for 2 seconds, and a second press within that time quits at once, without asking, even when Agents are working. The double press quits from dialogs too.
-- When any Agent is working, Ctrl+Q asks `<N> agents are working. Quit? (y/n)`. Quitting either way stops all Turns, recorded as interrupted, and all Shell commands.
+- When any Agent is working, Ctrl+Q asks `<N> agents are working. Quit? (y/n)`, or `1 agent is working. Quit? (y/n)` when only one is. Quitting either way stops all Turns, recorded as interrupted, and all Shell commands.
 - Every Provider process and Shell command starts with `CreateNoWindow = true`, so it gets its own hidden console. A Ctrl+C in Sancho's window then never reaches it as a console signal, and only Sancho decides what stops.
 - Closing the terminal doesn't reach them either, so Sancho quits then, at once and without asking, as on a double Ctrl+C. .NET's `PosixSignalRegistration` reports the close as SIGHUP, on Windows too. Windows ends Sancho about 5 seconds after the close, so quitting has to finish by then. SIGTERM quits the same way.
 - A Turn fails when the Provider crashes, its login has expired, or it reports an error. History shows the error in red and the Turn ends. Its Messages aren't sent again, and the next Turn starts a fresh process that resumes the Conversation.

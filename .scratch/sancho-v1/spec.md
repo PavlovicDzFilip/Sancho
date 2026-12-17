@@ -30,6 +30,7 @@ The screen is split into a left third and a right two-thirds.
 
 - **Agent list**: one row per Agent, showing its name and Provider. Markers show when it is working, when Me is Muted, when it is in Meeting mode, and when it has unseen output (History entries added since it was last selected). An Unavailable Agent's row is red. The Selected Agent's row is highlighted.
 - **History**: the Selected Agent's History, newest at the bottom. It follows new entries until you scroll up.
+  - The panel's title is `History · <directory>`, the Selected Agent's directory, so you can see where its Shell commands run. An Unavailable Agent shows its directory too, and with no Agent the title is `History`. When the title is wider than the panel, the directory is cut from the left and starts with `…`, so the last folders stay visible: `History · …\dev\Sancho`. `History · ` is never cut, and the cut follows the panel's width.
   - Messages carry their labels: `Me:`, `Others:` or `Me (typed):`. Me's Messages, typed or spoken, are cyan, and Others' are magenta.
   - Answers are plain wrapped text in orange, without Markdown rendering. An answer that is only `.` is hidden.
   - Each Tool call is one dim line, `⚙ <tool>  <summary>`, ending in `…` while it runs and `✓` or `✗` when it finishes.

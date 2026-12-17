@@ -235,6 +235,67 @@ public class HistoryViewTests
     }
 
     [Fact]
+    public void Lines_ConversationStartedDuringATurn_ShowsNewConversationAboveTheTurnsMessages()
+    {
+        var lines = HistoryView.Lines(
+        [
+            new TurnStarted(Start, [new Message(MessageLabel.Typed, "list the files here")]),
+            new ConversationStarted(Start, "thread-1"),
+            new AgentAnswered(Start, "Files here."),
+            new TurnEnded(Start, TurnOutcome.Completed, null),
+        ]);
+
+        (string, HistoryLineStyle)[] expected =
+        [
+            ("New conversation", HistoryLineStyle.Dim),
+            ("", HistoryLineStyle.Normal),
+            ("Me (typed): list the files here", HistoryLineStyle.Me),
+            ("Files here.", HistoryLineStyle.Agent),
+        ];
+        Assert.Equal(expected, Pairs(lines));
+    }
+
+    [Fact]
+    public void Lines_ConversationStartedBeforeATurn_ReadsTheSame()
+    {
+        var lines = HistoryView.Lines(
+        [
+            new ConversationStarted(Start, "thread-1"),
+            new TurnStarted(Start, [new Message(MessageLabel.Typed, "list the files here")]),
+            new AgentAnswered(Start, "Files here."),
+            new TurnEnded(Start, TurnOutcome.Completed, null),
+        ]);
+
+        (string, HistoryLineStyle)[] expected =
+        [
+            ("New conversation", HistoryLineStyle.Dim),
+            ("", HistoryLineStyle.Normal),
+            ("Me (typed): list the files here", HistoryLineStyle.Me),
+            ("Files here.", HistoryLineStyle.Agent),
+        ];
+        Assert.Equal(expected, Pairs(lines));
+    }
+
+    [Fact]
+    public void Lines_ConversationStartedAfterATurnEnded_StaysAfterIt()
+    {
+        var lines = HistoryView.Lines(
+        [
+            new TurnStarted(Start, [new Message(MessageLabel.Me, "hi")]),
+            new TurnEnded(Start, TurnOutcome.Completed, null),
+            new ConversationStarted(Start, "thread-2"),
+        ]);
+
+        (string, HistoryLineStyle)[] expected =
+        [
+            ("Me: hi", HistoryLineStyle.Me),
+            ("", HistoryLineStyle.Normal),
+            ("New conversation", HistoryLineStyle.Dim),
+        ];
+        Assert.Equal(expected, Pairs(lines));
+    }
+
+    [Fact]
     public void Lines_ErrorNotice_ShowsItsTextInErrorStyle()
     {
         var lines = HistoryView.Lines([new Notice(Start, "Could not save History: disk full", IsError: true)]);

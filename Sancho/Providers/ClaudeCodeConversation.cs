@@ -146,8 +146,7 @@ internal sealed class ClaudeCodeConversation(
         {
             if (Text(fields[field]) is { } value && !string.IsNullOrWhiteSpace(value))
             {
-                var oneLine = value.ReplaceLineEndings(" ").Trim();
-                return oneLine.Length > 80 ? oneLine[..79] + "…" : oneLine;
+                return ToolCallSummary.OneLine(value);
             }
         }
 

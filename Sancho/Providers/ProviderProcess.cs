@@ -91,6 +91,19 @@ internal sealed class ProviderProcess : IDisposable
         }
     }
 
+    // Ends stdin, for a Provider that reads all of its input before it starts. Never throws, like WriteLineAsync.
+    public void CloseInput()
+    {
+        try
+        {
+            _process.StandardInput.Close();
+        }
+        catch (Exception exception) when (exception is IOException or ObjectDisposedException or InvalidOperationException)
+        {
+            _logger.LogDebug(exception, "Could not close the input of {Executable}", Path.GetFileName(_executable));
+        }
+    }
+
     // Drops lines that came after the previous Turn ended.
     public void DiscardWaitingLines()
     {

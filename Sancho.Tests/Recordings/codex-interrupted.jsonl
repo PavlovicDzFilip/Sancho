@@ -1,0 +1,4 @@
+{"type":"thread.started","thread_id":"019b2c3d-4e5f-7a6b-8c9d-0e1f2a3b4c5d"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"I’ll run the 25-second PowerShell sleep and report when it exits.","phase":"commentary"}}
+{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"\"C:\\\\WINDOWS\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command 'Start-Sleep -Seconds 25'","aggregated_output":"","exit_code":null,"status":"in_progress"}}

@@ -15,6 +15,7 @@ internal sealed class FakeProvider(string id = "fake", string name = "Fake Provi
     private readonly List<string?> _openedWith = [];
     private readonly List<FakeConversation> _conversations = [];
     private Exception? _openFailure;
+    private bool _idKnownAtOpen = true;
 
     public bool Installed { get; set; } = true;
 
@@ -32,6 +33,25 @@ internal sealed class FakeProvider(string id = "fake", string name = "Fake Provi
             lock (_gate)
             {
                 _openFailure = value;
+            }
+        }
+    }
+
+    // Codex and Cursor Agent name a new Conversation during its first Turn, so its ID is unknown at Open.
+    public bool IdKnownAtOpen
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _idKnownAtOpen;
+            }
+        }
+        set
+        {
+            lock (_gate)
+            {
+                _idKnownAtOpen = value;
             }
         }
     }
@@ -76,7 +96,8 @@ internal sealed class FakeProvider(string id = "fake", string name = "Fake Provi
                 throw failure;
             }
 
-            var conversation = new FakeConversation(conversationId ?? $"conversation-{_openedWith.Count}");
+            var generatedId = conversationId ?? $"conversation-{_openedWith.Count}";
+            var conversation = new FakeConversation(_idKnownAtOpen ? generatedId : conversationId);
             _conversations.Add(conversation);
             return conversation;
         }

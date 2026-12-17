@@ -28,6 +28,24 @@ public class ProviderProcessTests
     }
 
     [Fact]
+    public async Task CloseInput_ProcessReadingToTheEnd_GetsEverythingWritten()
+    {
+        using var temporary = new TemporaryDirectory();
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var process = ProviderProcess.Start(
+            PowerShellPath(),
+            PowerShellArguments("$all = [Console]::In.ReadToEnd(); [Console]::Out.WriteLine('got ' + $all.Replace([string][char]10, '|'))"),
+            temporary.Path,
+            NullLogger.Instance);
+
+        await process.WriteLineAsync("first");
+        await process.WriteLineAsync("second");
+        process.CloseInput();
+
+        Assert.Equal("got first|second|", await process.Lines.ReadAsync(cancellation.Token));
+    }
+
+    [Fact]
     public async Task Dispose_RunningProcess_KillsItAndEndsItsLines()
     {
         using var temporary = new TemporaryDirectory();

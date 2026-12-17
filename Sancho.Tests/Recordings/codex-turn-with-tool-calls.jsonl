@@ -1,0 +1,7 @@
+{"type":"thread.started","thread_id":"019b2c3d-4e5f-7a6b-8c9d-0e1f2a3b4c5d"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"I’ll list the files in the current workspace folder.","phase":"commentary"}}
+{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"\"C:\\\\WINDOWS\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command 'Get-ChildItem -Force | Select-Object Mode, Name'","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"\"C:\\\\WINDOWS\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command 'Get-ChildItem -Force | Select-Object Mode, Name'","aggregated_output":"\r\nMode   Name     \r\n----   ----     \r\n-a---- notes.txt\r\n-a---- todo.md  \r\n\r\n\r\n","exit_code":0,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"Files here:\n\n- `notes.txt`\n- `todo.md`","phase":"final_answer"}}
+{"type":"turn.completed","usage":{"input_tokens":36655,"cached_input_tokens":28873,"cache_write_input_tokens":0,"output_tokens":125,"reasoning_output_tokens":43}}

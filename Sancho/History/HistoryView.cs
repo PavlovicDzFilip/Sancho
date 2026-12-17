@@ -16,11 +16,25 @@ internal static class HistoryView
         }
 
         var lines = new List<HistoryLine>();
-        foreach (var historyEvent in historyEvents)
+        var shownAboveTurn = new HashSet<int>();
+        for (var index = 0; index < historyEvents.Count; index++)
         {
-            switch (historyEvent)
+            if (shownAboveTurn.Contains(index))
+            {
+                continue;
+            }
+
+            switch (historyEvents[index])
             {
                 case TurnStarted turnStarted:
+                    // Codex and Cursor Agent name a new Conversation during its first Turn; its line goes above the Turn's Messages,
+                    // as for Claude Code.
+                    if (IndexOfConversationStartedInTurn(historyEvents, index) is { } conversationIndex)
+                    {
+                        AddNewConversation(lines);
+                        shownAboveTurn.Add(conversationIndex);
+                    }
+
                     StartBlock(lines);
                     foreach (var message in turnStarted.Messages)
                     {
@@ -42,8 +56,7 @@ internal static class HistoryView
                     AddShellCommandRan(lines, shellCommandRan);
                     break;
                 case ConversationStarted:
-                    StartBlock(lines);
-                    lines.Add(new HistoryLine("New conversation", HistoryLineStyle.Dim));
+                    AddNewConversation(lines);
                     break;
                 case Notice notice:
                     StartBlock(lines);
@@ -124,6 +137,30 @@ internal static class HistoryView
         {
             lines.Add(new HistoryLine($"exit {shellCommandRan.ExitCode}", HistoryLineStyle.Dim));
         }
+    }
+
+    private static void AddNewConversation(List<HistoryLine> lines)
+    {
+        StartBlock(lines);
+        lines.Add(new HistoryLine("New conversation", HistoryLineStyle.Dim));
+    }
+
+    private static int? IndexOfConversationStartedInTurn(List<HistoryEvent> historyEvents, int turnStartedIndex)
+    {
+        for (var index = turnStartedIndex + 1; index < historyEvents.Count; index++)
+        {
+            if (historyEvents[index] is TurnStarted or TurnEnded)
+            {
+                break;
+            }
+
+            if (historyEvents[index] is ConversationStarted)
+            {
+                return index;
+            }
+        }
+
+        return null;
     }
 
     private static void AddText(List<HistoryLine> lines, string text, HistoryLineStyle style) =>

@@ -1,0 +1,4 @@
+{"type":"system","subtype":"init","apiKeySource":"login","cwd":"C:\\work\\project","session_id":"3f2b9c1e-8a4d-4e6f-9b0a-1c2d3e4f5a6b","model":"Sample Model","permissionMode":"default"}
+{"type":"user","message":{"role":"user","content":[{"type":"text","text":"Me (typed): run Start-Sleep -Seconds 30 in PowerShell"}]},"session_id":"3f2b9c1e-8a4d-4e6f-9b0a-1c2d3e4f5a6b"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Running it now."}]},"session_id":"3f2b9c1e-8a4d-4e6f-9b0a-1c2d3e4f5a6b","model_call_id":"2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e","timestamp_ms":1797508900000}
+{"type":"tool_call","subtype":"started","call_id":"toolu_01SampleShellCall","tool_call":{"shellToolCall":{"args":{"command":"Start-Sleep -Seconds 30"}}},"model_call_id":"2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e","session_id":"3f2b9c1e-8a4d-4e6f-9b0a-1c2d3e4f5a6b","timestamp_ms":1797508900010}

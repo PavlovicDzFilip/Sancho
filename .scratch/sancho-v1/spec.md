@@ -246,7 +246,7 @@ With `--permission-prompts none`, anything that would ask for approval is refuse
   - `thread.started` carries `thread_id`, the Conversation ID.
   - `item.started` and `item.completed` items of type `agent_message` are answers.
   - Items of type `command_execution`, `file_change`, `mcp_tool_call` and `web_search` are Tool calls; a failed status or non-zero exit code means `✗`.
-  - `turn.completed` ends the Turn; `turn.failed` and `error` fail it.
+  - `turn.completed` ends the Turn; `turn.failed` fails it. Codex also sends `error` lines for retries and warnings and can still complete the Turn after them, so an `error` fails the Turn only when the output ends without `turn.completed`, with the last `error` message as the Turn's error. Otherwise the `error` is only logged.
   - Other item types are ignored. The old `CodexAgentService` has the field names.
 - To stop a Turn, kill the process tree.
 

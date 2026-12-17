@@ -77,3 +77,5 @@ This ticket only needs ticket 02's code, but it changes the same Agent list and 
 9. Quit with Ctrl+Q and run `sancho` again. The picker doesn't open, and the markers are as you left them.
 
 When it all works, tick the manual box.
+
+**2026-12-17, decision.** The user kept the Windows-only guard: `Program.cs` exits on anything but Windows, the three WASAPI classes keep `[SupportedOSPlatform("windows")]`, and the projects stay on `net10.0`.

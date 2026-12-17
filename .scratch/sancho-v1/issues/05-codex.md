@@ -104,3 +104,5 @@ Agents on Codex work the same way as Agents on Claude Code.
 8. Press Ctrl+Q, then run `sancho` again in the same folder. Select the Codex Agent and type `what was the first thing I asked you?`. The answer still quotes the first question, and no new `New conversation` line appears.
 
 When it all works, tick the manual box.
+
+**2026-12-17, decision.** The user kept the code's handling of `error`: an `error` fails the Turn only when the output ends without `turn.completed`, and otherwise it is only logged. The spec's *Codex* section now says so.

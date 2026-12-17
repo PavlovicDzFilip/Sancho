@@ -170,3 +170,52 @@ Checked with probes on 2026-12-16: Terminal.Gui 2.6.0 headless (`DisableRealDriv
 - xUnit's analyzers xUnit1051 (pass `TestContext.Current.CancellationToken` to a method that takes a token) and xUnit1031 (don't block on a task in a test; make the test `async`) fail the build, because warnings are errors.
 - `Assert.Equivalent` compares collections without regard to order, so tests that check the order of events compare item by item.
 - A C# raw string literal takes the line endings of its source file, which depend on the checkout (`core.autocrlf=true` here), so `Instructions.Default` is normalized with `ReplaceLineEndings("\n")`.
+
+## Found while building ticket 05
+
+### Codex 0.177.4
+
+- Installed with npm. `%APPDATA%\npm\` holds three shims, `codex.cmd`, `codex.ps1` and `codex` (a shell script), and the package in `node_modules\@openai\codex\`, whose entry point is `bin\codex.js`. The `.cmd` shim runs a `node.exe` from its own folder if there is one, else `node` from PATH (here `C:\Program Files\nodejs\node.exe`). `codex.js` starts the package's native `codex.exe` with the same stdin, stdout and stderr, so a program that starts node on `codex.js` talks to the native program.
+- `codex login status` printed `Logged in using ChatGPT` from the Claude desktop app's Code tab. Unlike `claude`, Codex runs work from there.
+- The runs below came from a scratch program that started node on `codex.js` with a hidden console (`CreateNoWindow`) and UTF-8 pipes, wrote the Message to stdin and closed it. They ran in a scratch folder that isn't a git repository, and no trust question came.
+- A first Turn, `exec --json --skip-git-repo-check --sandbox read-only -` with "list the files here": `thread.started` (with `thread_id`) 0.8 s after the start, then `turn.started`, an `agent_message` with the `phase` `commentary`, a `command_execution` started and then completed, a second `agent_message` with the `phase` `final_answer`, and `turn.completed` with `usage` at 10.2 s. Codex exited with code 0 a second later.
+- Every Turn that ran, all with `--sandbox read-only`, wrote 4 lines to stderr when it started. The first begins `WARNING: This thread is configured to ask a human for approval.` and says that `codex exec` rejects approval requests at once; three lines of advice follow. So unless something comes later, a Turn's last stderr line is that advice.
+- An `agent_message` came only as `item.completed`, with `text` and `phase`. A `command_execution` came as `item.started` (`status` `in_progress`, `exit_code` null) and then `item.completed` (`status` `completed`, `exit_code` 0, and `aggregated_output`). Its `command` is the whole shell invocation, `"C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe" -Command 'Get-ChildItem -Force | Select-Object Mode, Name'`, so Sancho shows the command inside it.
+- Codex numbers items from `item_0` in every process, so the same item IDs come back every Turn. History matches a Tool call's end to its start by ID, so `CodexConversation` puts an ID of the Turn's own before Codex's.
+- A later Turn, `exec --sandbox read-only resume <id> --json --skip-git-repo-check -`, also starts with `thread.started`, repeating the ID, and it remembered the earlier Turns. Codex's file for the Conversation, under `~/.codex/sessions/<year>/<month>/<day>/`, records each Turn's settings: all three Turns ran with the read-only sandbox and on-request approvals. So a `--sandbox` placed before `resume` applies to the resumed Turn.
+- After `turn.completed`, Codex took 0.8 to 1 s to exit, so Sancho lets it exit by itself, for up to 5 seconds, before it kills it.
+- A resumed Turn running `Start-Sleep -Seconds 25` was killed 15 s in with `Process.Kill(entireProcessTree: true)` on node. Before the kill, node had `codex.exe`, two `node_repl`, `codex-code-mode-host`, `powershell` and five `conhost` processes under it; a second after, none was running. The output stopped at the command's `item.started`, and the exit code was -1. The next resume remembered the Turns before the kill.
+- Resuming an ID Codex doesn't know wrote nothing to stdout and one line to stderr, `Error: thread/resume: thread/resume failed: no rollout found for thread id <id> (code -32600)`, and exited with code 1 after 0.6 s.
+- A first Turn with an unknown model (`-m sancho-no-such-model`) exited with code 1 after these lines:
+  1. `thread.started`;
+  2. an `item.completed` whose item has the type `error`: a warning that the model's metadata wasn't found;
+  3. `turn.started`;
+  4. a top-level `error` saying the model isn't supported with a ChatGPT account;
+  5. `turn.failed`, whose `error.message` repeats it.
+- In Codex's source (`codex-rs/exec/src/event_processor_with_jsonl_output.rs` and `exec_events.rs`):
+  - Every error Codex reports becomes a top-level `error` line, retries included, and the Turn goes on, so `turn.completed` can still follow one.
+  - `turn.failed` comes when the Turn ends in failure.
+  - When a Turn ends, items that started and didn't finish get an `item.completed` that copies their status, which can still be `in_progress`. A Tool call can get an `item.started` and nothing more.
+  - A declined patch is reported as `failed`. A `file_change` can arrive as `item.completed` without an `item.started`.
+  - There are more item types than the spec names: `reasoning`, `todo_list`, `error`, and newer ones such as `collab_tool_call`. Sancho ignores them.
+
+### Sancho's Codex adapter against the real codex
+
+A scratch program drove `CodexProvider.Open(...).RunTurn(...)` with the read-only option, from the Code tab. It was built outside the repo from a copy of `Sancho/`, and named `Sancho.Tests` so that `InternalsVisibleTo` let it use Sancho's internal classes.
+
+- `FindLaunch` picked `C:\Program Files\nodejs\node.exe`, with the npm install's `codex.js` as its first argument.
+- "list the files here" gave:
+  1. the commentary answer;
+  2. the `Shell` Tool call `Get-ChildItem -Force | Select-Object Mode, Name`, finished as succeeded;
+  3. the answer;
+  4. `TurnEnded` `Completed`, at 10.2 s.
+
+  `RunTurn` finished 1.1 s later, once Codex had exited by itself.
+- A resumed Turn running `Start-Sleep -Seconds 30` was stopped 2 s after its Tool call started. The Tool call finished as failed and the Turn ended `Interrupted`, 89 ms after the stop.
+- The next resume answered `You asked me to list the files in the current directory.`
+- Resuming an unknown ID failed after 0.8 s with `Codex can't resume this conversation: Error: thread/resume: …`, and `CanResume` was false.
+- After each run, no new `codex` or `node` process was left.
+
+### Tests
+
+- Windows PowerShell 5.1 refuses a lone `-` argument after `-File`: `powershell.exe -File t.ps1 exec --json -` fails with `Cannot process argument because the value of argument "name" is not valid` and exit code 1. Through `-Command '& ./t.ps1'`, the later arguments become part of the command and reach the script intact. So the stand-in Codex in `CodexConversationTests` runs that way, from its own folder, and records its arguments with `[Environment]::GetCommandLineArgs()`. `pwsh` isn't installed on this machine, so the stand-in tests ran on Windows PowerShell.

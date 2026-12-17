@@ -423,6 +423,53 @@ public class AgentTests
     }
 
     [Fact]
+    public async Task SendTypedLine_ConversationNamedDuringTheTurn_RecordsAndSavesItsId()
+    {
+        using var temporary = new TemporaryDirectory();
+        var home = new SanchoHome(Path.Combine(temporary.Path, "home"));
+        var provider = new FakeProvider { IdKnownAtOpen = false };
+        var agents = NewList(home, provider);
+        var agent = agents.Create(provider, temporary.CreateSubdirectory("Sancho"), provider.PermissionOptions[0]);
+        try
+        {
+            agent.SendTypedLine("hello");
+            var conversation = provider.Conversations.Single();
+            var text = await conversation.NextTextAsync();
+
+            Assert.StartsWith("<sancho-instructions>\n", text);
+            Assert.Null(agent.ConversationId);
+
+            conversation.Id = "thread-1";
+            await WhenAsync(
+                agent,
+                () =>
+                {
+                    conversation.Send(new AgentAnswered(DateTimeOffset.UtcNow, "Hi."));
+                    conversation.End();
+                },
+                () => !agent.IsWorking);
+
+            HistoryEvent[] expected =
+            [
+                new TurnStarted(default, [new Message(MessageLabel.Typed, "hello")]),
+                new ConversationStarted(default, "thread-1"),
+                new AgentAnswered(default, "Hi."),
+                new TurnEnded(default, TurnOutcome.Completed, null),
+            ];
+            AssertEvents(expected, agent.History);
+            Assert.Equal("thread-1", agent.ConversationId);
+
+            var reloaded = NewList(home, provider);
+            reloaded.Load();
+            Assert.Equal("thread-1", Assert.Single(reloaded.Agents).ConversationId);
+        }
+        finally
+        {
+            agents.CloseAll();
+        }
+    }
+
+    [Fact]
     public async Task Stop_DuringATurn_EndsItInterruptedAndTheQueueGoesNext()
     {
         using var temporary = new TemporaryDirectory();

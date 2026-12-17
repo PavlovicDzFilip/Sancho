@@ -14,9 +14,13 @@ internal sealed class Agent(
     HistoryFile historyFile, Instructions instructions, ShellCommandRunner shell, IMainThread mainThread, TimeProvider time, ILogger logger)
 {
     private static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan QuietDelay = TimeSpan.FromSeconds(4);
+    private static readonly Input[] Inputs = [Input.Me, Input.Others];
 
     private readonly List<HistoryEvent> _history = [];
     private readonly List<QueueEntry> _queue = [];
+    private readonly HashSet<Input> _speaking = [];
+    private readonly Dictionary<Input, long> _lastSpokeAt = new();
     private readonly Dictionary<Input, List<(long At, bool Muted)>> _muteToggles = new()
     {
         [Input.Me] = [],
@@ -31,6 +35,7 @@ internal sealed class Agent(
     private IConversation? _conversation;
     private ActiveTurn? _turn;
     private ActiveShellCommand? _running;
+    private ITimer? _quietTimer;
 
     public Guid Id { get; } = id;
     public string Name { get; set; } = name;
@@ -181,8 +186,28 @@ internal sealed class Agent(
 
     public void MarkSeen() => HasUnseenOutput = false;
 
+    // Runs on the UI thread from the Transcriber's SpeechStarted.
+    public void OnSpeechStarted(Input input)
+    {
+        _speaking.Add(input);
+        StartTurnIfReady();
+    }
+
+    // Runs on the UI thread from the Transcriber's SpeechEnded; at is the time the speech ended on the audio frames' clock.
+    public void OnSpeechEnded(Input input, long at)
+    {
+        _speaking.Remove(input);
+        _lastSpokeAt[input] = at;
+        StartTurnIfReady();
+    }
+
+    // A mute change can make the Turn rule true or false, so AgentList calls this after ToggleMuted.
+    public void RecheckTurnRule() => StartTurnIfReady();
+
     public void Close()
     {
+        _quietTimer?.Dispose();
+        _quietTimer = null;
         _queue.Clear();
         if (_turn is { } turn)
         {
@@ -313,9 +338,12 @@ internal sealed class Agent(
         Changed?.Invoke();
     }
 
-    // The Turn rule, checked whenever something changes. Ticket 09 adds the speech conditions here.
+    // The Turn rule, checked whenever something changes, including right after a Turn ends.
     private void StartTurnIfReady()
     {
+        _quietTimer?.Dispose();
+        _quietTimer = null;
+
         if (IsUnavailable || _turn is not null || _queue.Count == 0)
         {
             return;
@@ -324,7 +352,67 @@ internal sealed class Agent(
         if (_queue.Any(entry => entry.Message.Label == MessageLabel.Typed))
         {
             StartTurn();
+            return;
         }
+
+        if (HeardQuietly())
+        {
+            StartTurn();
+            return;
+        }
+
+        // While a heard input is speaking, its SpeechEnded re-checks the rule; there is no moment to wait for yet.
+        if (Inputs.Any(input => !IsMuted(input) && _speaking.Contains(input)))
+        {
+            return;
+        }
+
+        TimeSpan? remaining = null;
+        foreach (var input in Inputs)
+        {
+            if (IsMuted(input) || !_lastSpokeAt.TryGetValue(input, out var lastAt))
+            {
+                continue;
+            }
+
+            var left = QuietDelay - time.GetElapsedTime(lastAt);
+            if (left > TimeSpan.Zero && (remaining is null || left < remaining))
+            {
+                remaining = left;
+            }
+        }
+
+        if (remaining is not { } delay)
+        {
+            return;
+        }
+
+        // The callback runs on a thread-pool thread with TimeProvider.System, so it only posts back to the UI thread.
+        _quietTimer = time.CreateTimer(_ => mainThread.Post(StartTurnIfReady), null, delay, Timeout.InfiniteTimeSpan);
+    }
+
+    // True when every input the Agent hears is not mid-Utterance and has been quiet for QuietDelay. Muted inputs don't count.
+    private bool HeardQuietly()
+    {
+        foreach (var input in Inputs)
+        {
+            if (IsMuted(input))
+            {
+                continue;
+            }
+
+            if (_speaking.Contains(input))
+            {
+                return false;
+            }
+
+            if (_lastSpokeAt.TryGetValue(input, out var lastAt) && time.GetElapsedTime(lastAt) < QuietDelay)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private void AddToQueue(QueueEntry entry)

@@ -97,7 +97,7 @@ public class QueuePanelTests
         Assert.True(panel.Visible);
         Assert.Equal(1, panel.LineCount);
 
-        agents.OnSpeechEnded(Input.Others);
+        agents.OnSpeechEnded(Input.Others, TimeProvider.System.GetTimestamp());
         Assert.False(panel.Visible);
     }
 

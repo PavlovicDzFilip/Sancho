@@ -1,9 +1,11 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Sancho.Agents;
+using Sancho.Audio;
 using Sancho.History;
 using Sancho.Providers;
 using Sancho.Shell;
+using Sancho.Speech;
 using Sancho.Storage;
 
 namespace Sancho.Tests;
@@ -671,6 +673,377 @@ public class AgentTests
             Assert.Null(agent.RunningShellCommand);
             await Task.Delay(1000, TestContext.Current.CancellationToken);
             Assert.False(File.Exists(home.HistoryPath(agent.Id)));
+        }
+        finally
+        {
+            agents.CloseAll();
+        }
+    }
+
+    [Fact]
+    public void Speech_MidUtterance_NoTurnStartsEvenAfterTenSeconds()
+    {
+        using var temporary = new TemporaryDirectory();
+        var home = new SanchoHome(Path.Combine(temporary.Path, "home"));
+        var provider = new FakeProvider();
+        var time = new FakeTimeProvider();
+        var agents = NewList(home, time, provider);
+        var agent = agents.Create(provider, temporary.CreateSubdirectory("Sancho"), provider.PermissionOptions[0]);
+        try
+        {
+            var start = time.GetTimestamp();
+            agents.OnSpeechStarted(Input.Me);
+            agents.Route(new Utterance(Input.Me, start, time.GetTimestamp(), "hello"));
+
+            Assert.False(agent.IsWorking);
+            Assert.Equal("Me: hello", Assert.Single(agent.Queue).LabelledText);
+
+            time.Advance(TimeSpan.FromSeconds(10));
+
+            Assert.False(agent.IsWorking);
+            Assert.Equal("Me: hello", Assert.Single(agent.Queue).LabelledText);
+            Assert.Empty(provider.Conversations);
+        }
+        finally
+        {
+            agents.CloseAll();
+        }
+    }
+
+    [Fact]
+    public async Task Speech_FourSecondsAfterTheLastUtteranceEnded_TurnStartsWithTheSpeechMessage()
+    {
+        using var temporary = new TemporaryDirectory();
+        var home = new SanchoHome(Path.Combine(temporary.Path, "home"));
+        var provider = new FakeProvider();
+        var time = new FakeTimeProvider();
+        var agents = NewList(home, time, provider);
+        var agent = agents.Create(provider, temporary.CreateSubdirectory("Sancho"), provider.PermissionOptions[0]);
+        try
+        {
+            var start = time.GetTimestamp();
+            agents.OnSpeechStarted(Input.Me);
+            time.Advance(TimeSpan.FromSeconds(1));
+            var end = time.GetTimestamp();
+            agents.OnSpeechEnded(Input.Me, end);
+            agents.Route(new Utterance(Input.Me, start, end, "hello"));
+
+            time.Advance(TimeSpan.FromSeconds(3) + TimeSpan.FromMilliseconds(999));
+
+            Assert.False(agent.IsWorking);
+            Assert.Single(agent.Queue);
+            Assert.Empty(provider.Conversations);
+
+            time.Advance(TimeSpan.FromMilliseconds(1));
+
+            Assert.True(agent.IsWorking);
+            var text = await provider.Conversations.Single().NextTextAsync();
+            Assert.EndsWith("Me: hello", text);
+        }
+        finally
+        {
+            agents.CloseAll();
+        }
+    }
+
+    [Fact]
+    public async Task Speech_DecodedAfterSpeechEnded_WaitsForTheFullQuietTime()
+    {
+        using var temporary = new TemporaryDirectory();
+        var home = new SanchoHome(Path.Combine(temporary.Path, "home"));
+        var provider = new FakeProvider();
+        var time = new FakeTimeProvider();
+        var agents = NewList(home, time, provider);
+        var agent = agents.Create(provider, temporary.CreateSubdirectory("Sancho"), provider.PermissionOptions[0]);
+        try
+        {
+            var start = time.GetTimestamp();
+            agents.OnSpeechStarted(Input.Me);
+            time.Advance(TimeSpan.FromSeconds(1));
+            var end = time.GetTimestamp();
+            agents.OnSpeechEnded(Input.Me, end);
+
+            time.Advance(TimeSpan.FromSeconds(2));
+            agents.Route(new Utterance(Input.Me, start, end, "hello"));
+            Assert.False(agent.IsWorking);
+            Assert.Single(agent.Queue);
+
+            time.Advance(TimeSpan.FromSeconds(1) + TimeSpan.FromMilliseconds(999));
+            Assert.False(agent.IsWorking);
+            Assert.Single(agent.Queue);
+            Assert.Empty(provider.Conversations);
+
+            time.Advance(TimeSpan.FromMilliseconds(1));
+
+            Assert.True(agent.IsWorking);
+            Assert.EndsWith("Me: hello", await provider.Conversations.Single().NextTextAsync());
+        }
+        finally
+        {
+            agents.CloseAll();
+        }
+    }
+
+    [Fact]
+    public async Task Speech_MutingTheSpeakingInput_StartsTheWaitingTurnAtOnce()
+    {
+        using var temporary = new TemporaryDirectory();
+        var home = new SanchoHome(Path.Combine(temporary.Path, "home"));
+        var provider = new FakeProvider();
+        var time = new FakeTimeProvider();
+        var agents = NewList(home, time, provider);
+        var agent = agents.Create(provider, temporary.CreateSubdirectory("Sancho"), provider.PermissionOptions[0]);
+        try
+        {
+            var start = time.GetTimestamp();
+            agents.OnSpeechStarted(Input.Me);
+            time.Advance(TimeSpan.FromSeconds(1));
+            var end = time.GetTimestamp();
+            agents.OnSpeechEnded(Input.Me, end);
+            agents.Route(new Utterance(Input.Me, start, end, "hello"));
+            Assert.False(agent.IsWorking);
+
+            agents.ToggleMuted(agent, Input.Me);
+
+            Assert.True(agent.IsWorking);
+            var conversation = provider.Conversations.Single();
+            Assert.EndsWith("Me: hello", await conversation.NextTextAsync());
+            time.Advance(TimeSpan.FromSeconds(10));
+            Assert.False(conversation.HasUnreadText);
+        }
+        finally
+        {
+            agents.CloseAll();
+        }
+    }
+
+    [Fact]
+    public async Task Speech_OthersMutedSpeaking_DoesNotHoldBackATurn()
+    {
+        using var temporary = new TemporaryDirectory();
+        var home = new SanchoHome(Path.Combine(temporary.Path, "home"));
+        var provider = new FakeProvider();
+        var time = new FakeTimeProvider();
+        var agents = NewList(home, time, provider);
+        var agent = agents.Create(provider, temporary.CreateSubdirectory("Sancho"), provider.PermissionOptions[0]);
+        try
+        {
+            agents.OnSpeechStarted(Input.Others);
+            var at = time.GetTimestamp();
+            agents.Route(new Utterance(Input.Me, at, at, "hello"));
+
+            Assert.True(agent.IsWorking);
+            Assert.EndsWith("Me: hello", await provider.Conversations.Single().NextTextAsync());
+        }
+        finally
+        {
+            agents.CloseAll();
+        }
+    }
+
+    [Fact]
+    public async Task Speech_TypedMessageWhileSomeoneIsSpeaking_StartsTurnAtOnce()
+    {
+        using var temporary = new TemporaryDirectory();
+        var home = new SanchoHome(Path.Combine(temporary.Path, "home"));
+        var provider = new FakeProvider();
+        var time = new FakeTimeProvider();
+        var agents = NewList(home, time, provider);
+        var agent = agents.Create(provider, temporary.CreateSubdirectory("Sancho"), provider.PermissionOptions[0]);
+        try
+        {
+            agents.OnSpeechStarted(Input.Me);
+
+            agent.SendTypedLine("hello");
+
+            Assert.True(agent.IsWorking);
+            Assert.EndsWith("Me (typed): hello", await provider.Conversations.Single().NextTextAsync());
+        }
+        finally
+        {
+            agents.CloseAll();
+        }
+    }
+
+    [Fact]
+    public async Task Speech_TurnEndingWhileTalking_WaitsForFourSecondsOfQuiet()
+    {
+        using var temporary = new TemporaryDirectory();
+        var home = new SanchoHome(Path.Combine(temporary.Path, "home"));
+        var provider = new FakeProvider();
+        var time = new FakeTimeProvider();
+        var agents = NewList(home, time, provider);
+        var agent = agents.Create(provider, temporary.CreateSubdirectory("Sancho"), provider.PermissionOptions[0]);
+        try
+        {
+            agent.SendTypedLine("one");
+            var conversation = provider.Conversations.Single();
+            await conversation.NextTextAsync();
+
+            agents.OnSpeechStarted(Input.Me);
+            var start = time.GetTimestamp();
+            time.Advance(TimeSpan.FromSeconds(1));
+            var end = time.GetTimestamp();
+            agents.OnSpeechEnded(Input.Me, end);
+            agent.ReceiveUtterance(new Utterance(Input.Me, start, end, "two"));
+            Assert.True(agent.IsWorking);
+            Assert.Single(agent.Queue);
+
+            time.Advance(TimeSpan.FromSeconds(1));
+            await WhenAsync(agent, () => conversation.End(), () => !agent.IsWorking);
+            Assert.False(conversation.HasUnreadText);
+            Assert.Equal("Me: two", Assert.Single(agent.Queue).LabelledText);
+
+            time.Advance(TimeSpan.FromSeconds(2) + TimeSpan.FromMilliseconds(999));
+            Assert.False(agent.IsWorking);
+            Assert.False(conversation.HasUnreadText);
+
+            time.Advance(TimeSpan.FromMilliseconds(1));
+
+            Assert.True(agent.IsWorking);
+            Assert.Equal("Me: two", await conversation.NextTextAsync());
+        }
+        finally
+        {
+            agents.CloseAll();
+        }
+    }
+
+    [Fact]
+    public async Task Speech_OnlyOthersUtterancesInMeetingMode_StartsTurnAfterFourSeconds()
+    {
+        using var temporary = new TemporaryDirectory();
+        var home = new SanchoHome(Path.Combine(temporary.Path, "home"));
+        var provider = new FakeProvider();
+        var time = new FakeTimeProvider();
+        var agents = NewList(home, time, provider);
+        var agent = agents.Create(provider, temporary.CreateSubdirectory("Sancho"), provider.PermissionOptions[0]);
+        try
+        {
+            agents.ToggleMuted(agent, Input.Others);
+            Assert.True(agent.InMeetingMode);
+            time.Advance(TimeSpan.FromSeconds(1));
+            var start = time.GetTimestamp();
+            agents.OnSpeechStarted(Input.Others);
+            time.Advance(TimeSpan.FromSeconds(1));
+            var end = time.GetTimestamp();
+            agents.OnSpeechEnded(Input.Others, end);
+            agents.Route(new Utterance(Input.Others, start, end, "yes"));
+            Assert.False(agent.IsWorking);
+
+            time.Advance(TimeSpan.FromSeconds(3) + TimeSpan.FromMilliseconds(999));
+            Assert.False(agent.IsWorking);
+            Assert.Single(agent.Queue);
+
+            time.Advance(TimeSpan.FromMilliseconds(1));
+
+            Assert.True(agent.IsWorking);
+            Assert.EndsWith("Others: yes", await provider.Conversations.Single().NextTextAsync());
+        }
+        finally
+        {
+            agents.CloseAll();
+        }
+    }
+
+    [Fact]
+    public void Speech_StartingToSpeakDuringTheQuietWait_HoldsBackTheTurn()
+    {
+        using var temporary = new TemporaryDirectory();
+        var home = new SanchoHome(Path.Combine(temporary.Path, "home"));
+        var provider = new FakeProvider();
+        var time = new FakeTimeProvider();
+        var agents = NewList(home, time, provider);
+        var agent = agents.Create(provider, temporary.CreateSubdirectory("Sancho"), provider.PermissionOptions[0]);
+        try
+        {
+            var start = time.GetTimestamp();
+            agents.OnSpeechStarted(Input.Me);
+            time.Advance(TimeSpan.FromSeconds(1));
+            var end = time.GetTimestamp();
+            agents.OnSpeechEnded(Input.Me, end);
+            agents.Route(new Utterance(Input.Me, start, end, "hello"));
+
+            time.Advance(TimeSpan.FromSeconds(2));
+            agents.OnSpeechStarted(Input.Me);
+            time.Advance(TimeSpan.FromSeconds(10));
+
+            Assert.False(agent.IsWorking);
+            Assert.Equal("Me: hello", Assert.Single(agent.Queue).LabelledText);
+            Assert.Empty(provider.Conversations);
+
+            agents.OnSpeechEnded(Input.Me, time.GetTimestamp());
+            time.Advance(TimeSpan.FromSeconds(3) + TimeSpan.FromMilliseconds(999));
+            Assert.False(agent.IsWorking);
+
+            time.Advance(TimeSpan.FromMilliseconds(1));
+            Assert.True(agent.IsWorking);
+        }
+        finally
+        {
+            agents.CloseAll();
+        }
+    }
+
+    [Fact]
+    public void Speech_UnmutingASpeakingInput_HoldsBackAWaitingSpeechOnlyTurn()
+    {
+        using var temporary = new TemporaryDirectory();
+        var home = new SanchoHome(Path.Combine(temporary.Path, "home"));
+        var provider = new FakeProvider();
+        var time = new FakeTimeProvider();
+        var agents = NewList(home, time, provider);
+        var agent = agents.Create(provider, temporary.CreateSubdirectory("Sancho"), provider.PermissionOptions[0]);
+        try
+        {
+            var start = time.GetTimestamp();
+            agents.OnSpeechStarted(Input.Me);
+            time.Advance(TimeSpan.FromSeconds(1));
+            var end = time.GetTimestamp();
+            agents.OnSpeechEnded(Input.Me, end);
+            agents.Route(new Utterance(Input.Me, start, end, "hello"));
+            Assert.False(agent.IsWorking);
+
+            agents.OnSpeechStarted(Input.Others);
+            agents.ToggleMuted(agent, Input.Others);
+            time.Advance(TimeSpan.FromSeconds(10));
+
+            Assert.False(agent.IsWorking);
+            Assert.Equal("Me: hello", Assert.Single(agent.Queue).LabelledText);
+            Assert.Empty(provider.Conversations);
+        }
+        finally
+        {
+            agents.CloseAll();
+        }
+    }
+
+    [Fact]
+    public async Task Speech_MutingASpeakingInput_StartsTheQueuedUtteranceAtOnce()
+    {
+        using var temporary = new TemporaryDirectory();
+        var home = new SanchoHome(Path.Combine(temporary.Path, "home"));
+        var provider = new FakeProvider();
+        var time = new FakeTimeProvider();
+        var agents = NewList(home, time, provider);
+        var agent = agents.Create(provider, temporary.CreateSubdirectory("Sancho"), provider.PermissionOptions[0]);
+        try
+        {
+            agents.ToggleMuted(agent, Input.Others);
+            agents.OnSpeechStarted(Input.Others);
+            agents.OnSpeechStarted(Input.Me);
+            var start = time.GetTimestamp();
+            time.Advance(TimeSpan.FromSeconds(1));
+            var end = time.GetTimestamp();
+            agents.OnSpeechEnded(Input.Me, end);
+            agents.Route(new Utterance(Input.Me, start, end, "hello"));
+            time.Advance(TimeSpan.FromSeconds(10));
+            Assert.False(agent.IsWorking);
+
+            agents.ToggleMuted(agent, Input.Others);
+
+            Assert.True(agent.IsWorking);
+            Assert.EndsWith("Me: hello", await provider.Conversations.Single().NextTextAsync());
         }
         finally
         {

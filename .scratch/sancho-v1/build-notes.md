@@ -309,3 +309,10 @@ Checked on 2026-12-17 with scratch programs outside the repo. They read the old 
 - On 2 s of pure silence, Whisper returns "[" (base.en) or "You" (medium.en). On quiet noise it returns "(buzzing)" or "[BLANK_AUDIO]". The −40 dB check and the noise-text filter both matter.
 - Over 30 s, sherpa writes "Only waves less than 30 seconds are supported..." and truncates the audio, and medium.en then exited with code 255. Decoding needs windows of at most 28 s.
 - The native code writes its warnings to stderr, the console Terminal.Gui draws on. One example is "the decode stopped at the token limit" (6 tokens a second, 224 context tokens), seen on 29.5 s of fast repeated speech. Text written this way would mark the screen until a redraw.
+
+## Found while building ticket 09
+
+Checked on 2026-12-17 by the ticket's tests.
+
+- `FakeTimeProvider` runs a `CreateTimer` callback synchronously inside `Advance`, on the thread that calls `Advance`. `Agent`'s quiet timer only calls `mainThread.Post(StartTurnIfReady)`, so with `InlineMainThread` in tests the re-check runs inline, and the fake timer drives `StartTurnIfReady` directly with no real waiting.
+- `HeardThroughout` treats a toggle at `start` or `end` as during the Utterance. `FakeTimeProvider` starts at 0, so a test that mutes an input at the initial timestamp and routes an Utterance whose `StartedAt` is that same timestamp gets nothing; advance at least a tick after `ToggleMuted` before stamping the Utterance's start, as `AgentListTests` already did.

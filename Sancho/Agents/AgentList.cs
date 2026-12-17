@@ -46,16 +46,28 @@ internal sealed class AgentList(
     // Runs on the UI thread from the Transcriber's SpeechStarted.
     public void OnSpeechStarted(Input input)
     {
-        if (_speaking.Add(input))
+        var added = _speaking.Add(input);
+        foreach (var agent in _agents)
+        {
+            agent.OnSpeechStarted(input);
+        }
+
+        if (added)
         {
             Changed?.Invoke();
         }
     }
 
-    // Runs on the UI thread from the Transcriber's SpeechEnded.
-    public void OnSpeechEnded(Input input)
+    // Runs on the UI thread from the Transcriber's SpeechEnded; at is the time the speech ended on the audio frames' clock.
+    public void OnSpeechEnded(Input input, long at)
     {
-        if (_speaking.Remove(input))
+        var removed = _speaking.Remove(input);
+        foreach (var agent in _agents)
+        {
+            agent.OnSpeechEnded(input, at);
+        }
+
+        if (removed)
         {
             Changed?.Invoke();
         }
@@ -182,6 +194,7 @@ internal sealed class AgentList(
         Save();
         logger.LogInformation("Agent {Name} {Change} {Input}", agent.Name, agent.IsMuted(input) ? "muted" : "unmuted", input);
         Changed?.Invoke();
+        agent.RecheckTurnRule();
     }
 
     public void Delete(Agent agent)
@@ -234,6 +247,12 @@ internal sealed class AgentList(
         var agent = new Agent(
             id, name, provider, directory, permission, meMuted, othersMuted, conversationId, unavailableReason,
             new HistoryFile(home.HistoryPath(id)), _instructions, shell, mainThread, time, logger);
+        // An Agent made while someone is already speaking should know, so it doesn't think nobody is speaking.
+        foreach (var input in _speaking)
+        {
+            agent.OnSpeechStarted(input);
+        }
+
         agent.Changed += OnAgentChanged;
         agent.ConversationIdChanged += OnConversationIdChanged;
         return agent;

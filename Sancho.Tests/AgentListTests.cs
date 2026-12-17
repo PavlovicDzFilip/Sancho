@@ -422,6 +422,7 @@ public class AgentListTests
         var end = Stamp(time);
         time.Advance(TimeSpan.FromSeconds(1));
         agents.ToggleMuted(muted, Input.Me);
+        agents.OnSpeechStarted(Input.Me);
 
         var utterance = new Utterance(Input.Me, start, end, "hello");
         agents.Route(utterance);
@@ -473,7 +474,7 @@ public class AgentListTests
     }
 
     [Fact]
-    public void Route_MutedAfterTheUtteranceEnded_StillGetsIt()
+    public async Task Route_MutedAfterTheUtteranceEnded_StillGetsIt()
     {
         using var temporary = new TemporaryDirectory();
         var home = new SanchoHome(Path.Combine(temporary.Path, "home"));
@@ -481,16 +482,24 @@ public class AgentListTests
         var time = new FakeTimeProvider();
         var agents = NewList(home, time, provider);
         var agent = agents.Create(provider, temporary.CreateSubdirectory("Sancho"), provider.PermissionOptions[0]);
-        var start = Stamp(time);
-        time.Advance(TimeSpan.FromSeconds(1));
-        var end = Stamp(time);
-        time.Advance(TimeSpan.FromSeconds(1));
-        agents.ToggleMuted(agent, Input.Me);
+        try
+        {
+            var start = Stamp(time);
+            time.Advance(TimeSpan.FromSeconds(1));
+            var end = Stamp(time);
+            time.Advance(TimeSpan.FromSeconds(1));
+            agents.ToggleMuted(agent, Input.Me);
 
-        agents.Route(new Utterance(Input.Me, start, end, "hello"));
+            agents.Route(new Utterance(Input.Me, start, end, "hello"));
 
-        Assert.Equal("Me: hello", Assert.Single(agent.Queue).LabelledText);
-        Assert.False(agent.IsWorking);
+            Assert.True(agent.IsWorking);
+            Assert.Empty(agent.Queue);
+            Assert.EndsWith("Me: hello", await provider.Conversations.Single().NextTextAsync());
+        }
+        finally
+        {
+            agents.CloseAll();
+        }
     }
 
     [Fact]
@@ -527,6 +536,7 @@ public class AgentListTests
         var agents = NewList(home, time, provider);
         agents.Load();
         var agent = Assert.Single(agents.Agents);
+        agents.OnSpeechStarted(Input.Others);
 
         agents.Route(new Utterance(Input.Me, Stamp(time), Stamp(time), "hello"));
         agents.Route(new Utterance(Input.Others, Stamp(time), Stamp(time), "yes"));
@@ -646,11 +656,11 @@ public class AgentListTests
 
         var changes = 0;
         agents.Changed += () => changes++;
-        agents.OnSpeechEnded(Input.Others);
+        agents.OnSpeechEnded(Input.Others, time.GetTimestamp());
         Assert.Equal(1, changes);
         Assert.Empty(agents.SpeakingFor(agent));
 
-        agents.OnSpeechEnded(Input.Others);
+        agents.OnSpeechEnded(Input.Others, time.GetTimestamp());
         Assert.Equal(1, changes);
     }
 

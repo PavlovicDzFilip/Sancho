@@ -109,7 +109,7 @@ var transcriber = services.GetRequiredService<Transcriber>();
 audio.FrameCaptured += transcriber.Accept;
 audio.CaptureStopped += transcriber.OnCaptureStopped;
 transcriber.SpeechStarted += (input, _) => agents.OnSpeechStarted(input);
-transcriber.SpeechEnded += (input, _) => agents.OnSpeechEnded(input);
+transcriber.SpeechEnded += (input, at) => agents.OnSpeechEnded(input, at);
 transcriber.Transcribed += agents.Route;
 
 var quitDone = new TaskCompletionSource();

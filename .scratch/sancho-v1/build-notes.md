@@ -248,3 +248,28 @@ A scratch program drove `CodexProvider.Open(...).RunTurn(...)` with the read-onl
 ### Tests
 
 - `powershell.exe -File <script> <arguments>` passes every argument intact to the script's `[Environment]::GetCommandLineArgs()`. That includes `-p`, `--force`, and a multi-line text with quotes, `$env:PATH`, parentheses, backticks, trailing backslashes and `é ✓`, which PowerShell doesn't evaluate. A stdin the caller has closed reads as empty. So the stand-in Cursor Agent runs with `-File`; Codex's stand-in can't, because Windows PowerShell rejects its lone `-` argument.
+
+## Found while building ticket 07
+
+### NAudio 3.3.0
+
+Checked on 2026-12-17 with scratch programs outside the repo, against the devices on this machine.
+
+- NAudio 3.3.0 is the newest release on NuGet (3.0.0 to 3.3.0 exist). Its packages (`NAudio`, `NAudio.Core`, `NAudio.Wasapi`, `NAudio.WinMM`, `NAudio.Midi`) target plain `net9.0`, so Sancho keeps `net10.0`. `NAudio.Midi` also has a `net9.0-windows10.0.19041` build, which a `net10.0` project doesn't pick.
+- `WasapiCapture` and `WasapiLoopbackCapture` are `[Obsolete]` in 3.3.0, which fails the build here (CS0618 under warnings as errors). Their replacement is `new WasapiRecorderBuilder().WithDevice(device)`, plus `.WithLoopbackCapture()` for a playback device, then `.Build()`, which returns a `WasapiRecorder`. Without `WithFormat`, it captures in the device's mix format.
+- `WasapiRecorder.DataAvailable` is a `CaptureDataAvailableHandler(ReadOnlySpan<byte> buffer, AudioClientBufferFlags flags, long devicePosition, long qpcPosition)`; the span is valid only during the call. `RecordingStopped` is `EventHandler<StoppedEventArgs>`, and its `Exception` is the error.
+- NAudio 3's WASAPI types carry `[SupportedOSPlatform("windows")]`, so on `net10.0` every call to them fails the build with CA1416. A class marked `[SupportedOSPlatform("windows")]` may use them. Code that isn't marked gets CA1416 when it uses such a class. After an early `if (!OperatingSystem.IsWindows()) return`, a probe got no warning for a direct `new`, a generic type argument (`AddSingleton<IAudioCapture, MicrophoneCapture>()`), or a local function. A lambda still warned, after that guard and even inside an `if (OperatingSystem.IsWindows())` block. Without the guard, the generic registration warns too, so `Program.cs` starts with that guard (`Sancho runs only on Windows.`). An assembly-wide `[SupportedOSPlatform("windows")]` made the test project fail to build.
+- `MMDeviceEnumerator.CreateNotificationClient(useSynchronizationContext: false)` returns an `MMDeviceNotificationClient` with the events `DeviceStateChanged` (`DeviceId`, `NewState`), `DeviceAdded` and `DeviceRemoved` (`DeviceId`), `DefaultDeviceChanged` and `PropertyValueChanged`. With `false`, they come on a Windows audio thread. NAudio's docs say a handler must not block or call into the audio stack, for example by disposing a recorder. Disposing the client unregisters it.
+- `NAudio.Dsp.WdlResampler` is Span-based in 3.x: `ResamplePrepare(int, int, out Span<float>)` and `ResampleOut(Span<float>, int, int, int)`. For a stream pushed in pieces, use feed mode, `SetFeedMode(true)`. In the default output-driven mode, handing it fewer input samples than it asked for makes WDL flush, padding with zeros.
+- The process's main thread is MTA, and `Stopwatch.Frequency` is 10 MHz here.
+- This machine's active devices, all with a `WaveFormatExtensible` IEEE float mix format:
+  - recording: `Headset (soundcore Space Q45)` at 16 kHz mono (a Bluetooth headset), and `Microphone Array (AMD Audio Device)` at 48 kHz with 4 channels, the default;
+  - playback: `Speakers (Realtek(R) Audio)`, and `Headphones (soundcore Space Q45)` (the default), both 48 kHz stereo.
+
+  Over 20 more endpoints are listed as `NotPresent`, `Unplugged` or `Disabled`, some sharing a name. Device IDs look like `{0.0.1.00000000}.{guid}` for recording and `{0.0.0.00000000}.{guid}` for playback.
+- A 2-second capture of the default microphone, from the Code tab: the first callback came 553 ms after the start. Callbacks alternated between 7,680 bytes (10 ms) and 0 bytes, so empty callbacks are normal. Audio arrived at real-time rate, but every sample was exactly zero. A Windows privacy setting or a muted microphone could explain that; it wasn't looked into.
+- Loopback capture of the default playback device while nothing played got no callbacks at all in 2 seconds. While a quiet tone played, it got 10 ms callbacks (3,840 bytes), some empty ones, and 33 packets with the `Silent` flag. So loopback produces no audio while the device plays nothing, and Sancho fills that time with silence itself (`FrameConverter.FillSilence`).
+- Sancho's own adapters, run for 2 seconds each by a scratch program on 2026-12-17 afternoon, when the Bluetooth headset was off, so only the AMD microphone array and the Realtek speakers were listed:
+  - `MicrophoneCapture.Start` blocked for 560 ms, and `LoopbackCapture.Start` for 472 ms. Starting capture runs on the UI thread, so the screen pauses that long when an input starts.
+  - The microphone gave a 512-sample frame every 32 ms (30.3 to 33.1 ms apart by timestamp), each raised 32 to 41 ms after its first sample, all on one thread. Every sample was zero again.
+  - Loopback with nothing playing gave silent frames from `FillSilence` exactly 32.0 ms apart, raised 235 to 331 ms after their first sample: the 200 ms margin plus the 100 ms timer. The timer's frames come on thread-pool threads, so `FrameCaptured` arrives on more than one thread, one frame at a time.

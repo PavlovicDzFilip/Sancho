@@ -4,12 +4,20 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Sancho;
 using Sancho.Agents;
+using Sancho.Audio;
 using Sancho.Providers;
 using Sancho.Shell;
 using Sancho.Storage;
 using Sancho.UI;
 using Serilog;
 using Terminal.Gui.App;
+
+// The audio captures use WASAPI, so the check comes before they are registered: the analyzer then accepts those registrations.
+if (!OperatingSystem.IsWindows())
+{
+    Console.Error.WriteLine("Sancho runs only on Windows.");
+    return 1;
+}
 
 using var instance = SingleInstanceLock.TryAcquire("Sancho");
 if (instance is null)
@@ -41,6 +49,9 @@ using var services = new ServiceCollection()
     .AddSingleton<ShellCommandRunner>()
     .AddSingleton<IMainThread, ApplicationMainThread>()
     .AddSingleton<AgentList>()
+    .AddSingleton<IAudioCapture, MicrophoneCapture>()
+    .AddSingleton<IAudioCapture, LoopbackCapture>()
+    .AddSingleton<AudioInputs>()
     .AddSingleton<MainWindow>()
     .BuildServiceProvider();
 
@@ -54,6 +65,18 @@ try
 catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
 {
     logger.LogWarning(exception, "Could not write the default Instructions to {InstructionsFile}", home.InstructionsFile);
+}
+
+var audio = services.GetRequiredService<AudioInputs>();
+try
+{
+    audio.Load();
+}
+catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException)
+{
+    logger.LogCritical(exception, "Could not load {ConfigFile}", home.ConfigFile);
+    Console.Error.WriteLine($"Could not load {home.ConfigFile}: {exception.Message}");
+    return 1;
 }
 
 var agents = services.GetRequiredService<AgentList>();
@@ -79,6 +102,7 @@ try
     using var terminalClosed = PosixSignalRegistration.Create(PosixSignal.SIGHUP, QuitOnSignal);
     using var stopAsked = PosixSignalRegistration.Create(PosixSignal.SIGTERM, QuitOnSignal);
     app.Run(window);
+    audio.Dispose();
     agents.CloseAll();
     agents.Save();
     logger.LogInformation("Sancho stopped");

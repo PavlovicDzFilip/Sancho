@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using Microsoft.Extensions.Logging;
+using Sancho.Audio;
 using Sancho.History;
 using Sancho.Providers;
 using Sancho.Shell;
@@ -20,6 +21,8 @@ internal sealed class AgentList(
     public Agent? Selected { get; private set; }
 
     public int WorkingCount => _agents.Count(agent => agent.IsWorking);
+
+    public bool IsHeard(Input input) => _agents.Any(agent => !agent.IsUnavailable && !agent.IsMuted(input));
 
     public event Action? Changed;
 
@@ -119,6 +122,19 @@ internal sealed class AgentList(
         Changed?.Invoke();
         error = null;
         return true;
+    }
+
+    public void ToggleMuted(Agent agent, Input input)
+    {
+        if (!_agents.Contains(agent))
+        {
+            return;
+        }
+
+        agent.ToggleMuted(input);
+        Save();
+        logger.LogInformation("Agent {Name} {Change} {Input}", agent.Name, agent.IsMuted(input) ? "muted" : "unmuted", input);
+        Changed?.Invoke();
     }
 
     public void Delete(Agent agent)

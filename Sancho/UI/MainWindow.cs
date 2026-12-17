@@ -2,6 +2,7 @@ using Sancho.Agents;
 using Sancho.Audio;
 using Sancho.History;
 using Sancho.Providers;
+using Sancho.Speech;
 using Terminal.Gui.App;
 using Terminal.Gui.Drawing;
 using Terminal.Gui.Input;
@@ -18,6 +19,7 @@ internal sealed class MainWindow : Window
     private readonly TimeProvider _timeProvider;
     private readonly AgentList _agents;
     private readonly AudioInputs _audio;
+    private readonly Transcriber _transcriber;
     private readonly List<IProvider> _providers;
     private readonly HistoryPanel _history;
     private readonly StatusLine _statusLine;
@@ -25,12 +27,15 @@ internal sealed class MainWindow : Window
     private long? _quitHintShownAt;
     private bool _quitting;
 
-    public MainWindow(IApplication app, TimeProvider timeProvider, AgentList agents, IEnumerable<IProvider> providers, AudioInputs audio)
+    public MainWindow(
+        IApplication app, TimeProvider timeProvider, AgentList agents, IEnumerable<IProvider> providers, AudioInputs audio,
+        Transcriber transcriber)
     {
         _app = app;
         _timeProvider = timeProvider;
         _agents = agents;
         _audio = audio;
+        _transcriber = transcriber;
         _providers = [.. providers];
         Title = "Sancho";
         BorderStyle = LineStyle.None;
@@ -219,6 +224,15 @@ internal sealed class MainWindow : Window
         if (_agents.Selected?.WorkingFor is { } working)
         {
             groups.Add([($"working {(int)working.TotalMinutes}:{working.Seconds:D2}", HistoryLineStyle.Normal)]);
+        }
+
+        if (_transcriber.Download is { } download)
+        {
+            groups.Add([(StatusLine.DownloadText(download), HistoryLineStyle.Normal)]);
+        }
+        else if (_transcriber.Problem is { } problem)
+        {
+            groups.Add([(problem, HistoryLineStyle.Error)]);
         }
 
         // First, because at 120 columns the meters and the working time leave too little room after them, and a cut hint would hide

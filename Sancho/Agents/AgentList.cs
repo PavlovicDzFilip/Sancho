@@ -4,6 +4,7 @@ using Sancho.Audio;
 using Sancho.History;
 using Sancho.Providers;
 using Sancho.Shell;
+using Sancho.Speech;
 using Sancho.Storage;
 
 namespace Sancho.Agents;
@@ -12,9 +13,12 @@ internal sealed class AgentList(
     AgentStore store, SanchoHome home, IEnumerable<IProvider> providers, ShellCommandRunner shell,
     IMainThread mainThread, TimeProvider time, ILogger<AgentList> logger)
 {
+    private static readonly Input[] InputOrder = [Input.Me, Input.Others];
+
     private readonly List<IProvider> _providers = [.. providers];
     private readonly List<Agent> _agents = [];
     private readonly Instructions _instructions = new(home);
+    private readonly HashSet<Input> _speaking = [];
 
     public IReadOnlyList<Agent> Agents => _agents;
 
@@ -24,7 +28,50 @@ internal sealed class AgentList(
 
     public bool IsHeard(Input input) => _agents.Any(agent => !agent.IsUnavailable && !agent.IsMuted(input));
 
+    public bool IsSpeaking(Input input) => _speaking.Contains(input);
+
     public event Action? Changed;
+
+    // The inputs that are speaking and that this Agent hears, Me first.
+    public IReadOnlyList<Input> SpeakingFor(Agent? agent)
+    {
+        if (agent is null || agent.IsUnavailable)
+        {
+            return [];
+        }
+
+        return [.. InputOrder.Where(input => IsSpeaking(input) && !agent.IsMuted(input))];
+    }
+
+    // Runs on the UI thread from the Transcriber's SpeechStarted.
+    public void OnSpeechStarted(Input input)
+    {
+        if (_speaking.Add(input))
+        {
+            Changed?.Invoke();
+        }
+    }
+
+    // Runs on the UI thread from the Transcriber's SpeechEnded.
+    public void OnSpeechEnded(Input input)
+    {
+        if (_speaking.Remove(input))
+        {
+            Changed?.Invoke();
+        }
+    }
+
+    // Gives the Utterance to every available Agent that heard its input for the whole Utterance.
+    public void Route(Utterance utterance)
+    {
+        foreach (var agent in _agents)
+        {
+            if (!agent.IsUnavailable && agent.HeardThroughout(utterance.Input, utterance.StartedAt, utterance.EndedAt))
+            {
+                agent.ReceiveUtterance(utterance);
+            }
+        }
+    }
 
     public void Load()
     {
@@ -131,7 +178,7 @@ internal sealed class AgentList(
             return;
         }
 
-        agent.ToggleMuted(input);
+        agent.ToggleMuted(input, time.GetTimestamp());
         Save();
         logger.LogInformation("Agent {Name} {Change} {Input}", agent.Name, agent.IsMuted(input) ? "muted" : "unmuted", input);
         Changed?.Invoke();

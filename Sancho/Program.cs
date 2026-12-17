@@ -7,6 +7,7 @@ using Sancho.Agents;
 using Sancho.Audio;
 using Sancho.Providers;
 using Sancho.Shell;
+using Sancho.Speech;
 using Sancho.Storage;
 using Sancho.UI;
 using Serilog;
@@ -49,6 +50,9 @@ using var services = new ServiceCollection()
     .AddSingleton<ShellCommandRunner>()
     .AddSingleton<IMainThread, ApplicationMainThread>()
     .AddSingleton<AgentList>()
+    .AddSingleton(_ => new HttpClient { Timeout = TimeSpan.FromMinutes(30) })
+    .AddSingleton<SpeechModels>()
+    .AddSingleton<Transcriber>()
     .AddSingleton<IAudioCapture, MicrophoneCapture>()
     .AddSingleton<IAudioCapture, LoopbackCapture>()
     .AddSingleton<AudioInputs>()
@@ -65,6 +69,16 @@ try
 catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
 {
     logger.LogWarning(exception, "Could not write the default Instructions to {InstructionsFile}", home.InstructionsFile);
+}
+
+var models = services.GetRequiredService<SpeechModels>();
+try
+{
+    models.MoveOldModels();
+}
+catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+{
+    logger.LogWarning(exception, "Could not rename the old speech models folder to {SpeechModelsDirectory}", home.SpeechModelsDirectory);
 }
 
 var audio = services.GetRequiredService<AudioInputs>();
@@ -91,17 +105,30 @@ catch (Exception exception) when (exception is JsonException or InvalidDataExcep
     return 1;
 }
 
+var transcriber = services.GetRequiredService<Transcriber>();
+audio.FrameCaptured += transcriber.Accept;
+audio.CaptureStopped += transcriber.OnCaptureStopped;
+transcriber.SpeechStarted += (input, _) => agents.OnSpeechStarted(input);
+transcriber.SpeechEnded += (input, _) => agents.OnSpeechEnded(input);
+transcriber.Transcribed += agents.Route;
+
 var quitDone = new TaskCompletionSource();
 try
 {
     var app = services.GetRequiredService<IApplication>();
     app.Init();
     var window = services.GetRequiredService<MainWindow>();
+    var time = services.GetRequiredService<TimeProvider>();
+    var model = SpeechModels.Choose(audio.Config.SpeechModel);
+    var loading = new CancellationTokenSource();
+    _ = Task.Run(() => transcriber.LoadAsync(models, model, files => new SherpaSpeechRecognizer(files, time.TimestampFrequency), loading.Token));
     // Closing the terminal raises SIGHUP, on Windows too, and SIGTERM asks Sancho to stop. Both quit like a double Ctrl+C, so Shell commands
     // are stopped and recorded: they have hidden consoles of their own, so the close never reaches them.
     using var terminalClosed = PosixSignalRegistration.Create(PosixSignal.SIGHUP, QuitOnSignal);
     using var stopAsked = PosixSignalRegistration.Create(PosixSignal.SIGTERM, QuitOnSignal);
     app.Run(window);
+    loading.Cancel();
+    transcriber.Dispose();
     audio.Dispose();
     agents.CloseAll();
     agents.Save();

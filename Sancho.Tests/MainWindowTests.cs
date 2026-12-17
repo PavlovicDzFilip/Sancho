@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.Net;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Sancho.Agents;
@@ -6,6 +7,7 @@ using Sancho.Audio;
 using Sancho.History;
 using Sancho.Providers;
 using Sancho.Shell;
+using Sancho.Speech;
 using Sancho.Storage;
 using Sancho.UI;
 using Terminal.Gui.App;
@@ -1087,6 +1089,51 @@ public class MainWindowTests
     }
 
     [Fact]
+    public void Run_SpeechModelLoadFails_StatusLineShowsSpeechModelFailed()
+    {
+        using var temporary = new TemporaryDirectory();
+        var provider = new FakeProvider();
+        using var app = Application.Create(new VirtualTimeProvider());
+        app.Init();
+        app.Driver!.SetScreenSize(120, 30);
+        var agents = NewListWithOneAgent(temporary, provider);
+        var time = new FakeTimeProvider();
+        using var window = NewWindowFromSavedConfig(temporary, app, time, agents, [provider], out _, out _, out var transcriber);
+        using var http = new HttpClient(new NotFoundHandler());
+        var models = new SpeechModels(HomeIn(temporary), http, NullLogger<SpeechModels>.Instance);
+        var iterations = 0;
+        var step = 0;
+        _ = Task.Run(
+            () => transcriber.LoadAsync(
+                models,
+                "small.en",
+                _ => throw new InvalidOperationException("The recognizer shouldn't be created when the download fails."),
+                TestContext.Current.CancellationToken),
+            TestContext.Current.CancellationToken);
+        app.Iteration += (_, _) =>
+        {
+            iterations++;
+            switch (step)
+            {
+                case 0 when ScreenShows(app, "speech model failed"):
+                    step = 1;
+                    StopEverything(app);
+                    break;
+            }
+
+            if (iterations == ProcessSafetyStop)
+            {
+                StopEverything(app);
+            }
+        };
+
+        app.Run(window);
+
+        Assert.Equal(1, step);
+        Assert.True(iterations < ProcessSafetyStop, "The failed speech model didn't show in the status line in time.");
+    }
+
+    [Fact]
     public void Run_TurnRunning_StatusLineShowsTheWorkingTime()
     {
         using var temporary = new TemporaryDirectory();
@@ -1916,12 +1963,28 @@ public class MainWindowTests
         TemporaryDirectory temporary, IApplication app, TimeProvider time, AgentList agents, IEnumerable<IProvider> providers,
         out FakeAudioCapture microphone, out FakeAudioCapture playback)
     {
+        return NewWindowFromSavedConfig(temporary, app, time, agents, providers, out microphone, out playback, out _);
+    }
+
+    // The same window, which also returns its Transcriber for the tests that drive its download state.
+    private static MainWindow NewWindowFromSavedConfig(
+        TemporaryDirectory temporary, IApplication app, TimeProvider time, AgentList agents, IEnumerable<IProvider> providers,
+        out FakeAudioCapture microphone, out FakeAudioCapture playback, out Transcriber transcriber)
+    {
         microphone = new FakeAudioCapture(Input.Me, new AudioDevice(FakeAudioCapture.MicrophoneId, "Microphone"));
         playback = new FakeAudioCapture(Input.Others, new AudioDevice(FakeAudioCapture.PlaybackId, "Speakers"));
         var audio = new AudioInputs(
             [microphone, playback], HomeIn(temporary), agents, new InlineMainThread(), time, NullLogger<AudioInputs>.Instance);
         audio.Load();
-        return new MainWindow(app, time, agents, providers, audio);
+        transcriber = new Transcriber(new InlineMainThread(), time, NullLogger<Transcriber>.Instance);
+        return new MainWindow(app, time, agents, providers, audio, transcriber);
+    }
+
+    // Answers 404 for every request, so a speech model download fails at once.
+    private sealed class NotFoundHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
     }
 
     private static void StopEverything(IApplication app)

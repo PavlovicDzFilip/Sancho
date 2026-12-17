@@ -1,4 +1,5 @@
 using Sancho.History;
+using Sancho.Speech;
 using Terminal.Gui.Drawing;
 using Terminal.Gui.Text;
 using Terminal.Gui.ViewBase;
@@ -19,6 +20,18 @@ internal sealed class StatusLine : View
 
         _parts = [.. parts];
         SetNeedsDraw();
+    }
+
+    internal static string DownloadText(ModelDownload download)
+    {
+        var text = $"downloading speech model {download.FileNumber}/{download.FileCount}";
+        if (download.TotalBytes is > 0)
+        {
+            var percent = (int)(100 * download.ReceivedBytes / download.TotalBytes.Value);
+            text += $" {percent}%";
+        }
+
+        return text;
     }
 
     // Eight cells on a 60 dB scale: none lit at -60 dB and below, all lit at 0 dB and above.

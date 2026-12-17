@@ -326,6 +326,55 @@ public class AudioInputsTests
         Assert.Equal(1, rig.Me.StartCount);
     }
 
+    [Fact]
+    public void ToggleMuted_StoppingAnInput_RaisesCaptureStoppedOnlyForThatInput()
+    {
+        using var temporary = new TemporaryDirectory();
+        var rig = new Rig(temporary);
+        var agent = rig.Agents.Create(rig.Provider, temporary.CreateSubdirectory("Sancho"), rig.Provider.PermissionOptions[0]);
+        using var audio = rig.Start(SavedDevices);
+        var stopped = new List<Input>();
+        audio.CaptureStopped += stopped.Add;
+
+        rig.Agents.ToggleMuted(agent, Input.Me);
+        rig.Agents.ToggleMuted(agent, Input.Me);
+        rig.Agents.ToggleMuted(agent, Input.Me);
+        rig.Agents.ToggleMuted(agent, Input.Others);
+        rig.Agents.ToggleMuted(agent, Input.Others);
+
+        Assert.Equal(new[] { Input.Me, Input.Me, Input.Others }, stopped);
+    }
+
+    [Fact]
+    public void Dispose_StopsRunningCaptures_RaisesCaptureStoppedForThemOnly()
+    {
+        using var temporary = new TemporaryDirectory();
+        var rig = new Rig(temporary);
+        rig.Agents.Create(rig.Provider, temporary.CreateSubdirectory("Sancho"), rig.Provider.PermissionOptions[0]);
+        var audio = rig.Start(SavedDevices);
+        var stopped = new List<Input>();
+        audio.CaptureStopped += stopped.Add;
+
+        audio.Dispose();
+
+        Assert.Equal(new[] { Input.Me }, stopped);
+    }
+
+    [Fact]
+    public void Unplug_RunningMicrophone_RaisesCaptureStopped()
+    {
+        using var temporary = new TemporaryDirectory();
+        var rig = new Rig(temporary);
+        rig.Agents.Create(rig.Provider, temporary.CreateSubdirectory("Sancho"), rig.Provider.PermissionOptions[0]);
+        using var audio = rig.Start(SavedDevices);
+        var stopped = new List<Input>();
+        audio.CaptureStopped += stopped.Add;
+
+        rig.Me.Unplug(FakeAudioCapture.MicrophoneId);
+
+        Assert.Equal(new[] { Input.Me }, stopped);
+    }
+
     // The clock, the Agents and the two fake captures that a test shares with the AudioInputs it creates.
     private sealed class Rig
     {

@@ -1,8 +1,11 @@
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using Sancho.Agents;
 using Sancho.Audio;
+using Sancho.History;
 using Sancho.Providers;
 using Sancho.Shell;
+using Sancho.Speech;
 using Sancho.Storage;
 
 namespace Sancho.Tests;
@@ -402,8 +405,281 @@ public class AgentListTests
         Assert.False(agents.IsHeard(Input.Me));
     }
 
-    private static AgentList NewList(SanchoHome home, params IProvider[] providers) =>
+    [Fact]
+    public void Route_MutedDuringTheUtterance_SkipsThatAgentAndGivesItToAnother()
+    {
+        using var temporary = new TemporaryDirectory();
+        var home = new SanchoHome(Path.Combine(temporary.Path, "home"));
+        var provider = new FakeProvider();
+        var time = new FakeTimeProvider();
+        var agents = NewList(home, time, provider);
+        var muted = agents.Create(provider, temporary.CreateSubdirectory("one"), provider.PermissionOptions[0]);
+        var hearing = agents.Create(provider, temporary.CreateSubdirectory("two"), provider.PermissionOptions[0]);
+        var start = Stamp(time);
+        time.Advance(TimeSpan.FromSeconds(1));
+        agents.ToggleMuted(muted, Input.Me);
+        time.Advance(TimeSpan.FromSeconds(1));
+        var end = Stamp(time);
+        time.Advance(TimeSpan.FromSeconds(1));
+        agents.ToggleMuted(muted, Input.Me);
+
+        var utterance = new Utterance(Input.Me, start, end, "hello");
+        agents.Route(utterance);
+
+        Assert.Empty(muted.Queue);
+        Assert.Equal(utterance.Text, Assert.Single(hearing.Queue).Text);
+        Assert.Equal(MessageLabel.Me, hearing.Queue[0].Label);
+    }
+
+    [Fact]
+    public void Route_MutedBeforeTheUtteranceStarted_SkipsThatAgent()
+    {
+        using var temporary = new TemporaryDirectory();
+        var home = new SanchoHome(Path.Combine(temporary.Path, "home"));
+        var provider = new FakeProvider();
+        var time = new FakeTimeProvider();
+        var agents = NewList(home, time, provider);
+        var muted = agents.Create(provider, temporary.CreateSubdirectory("one"), provider.PermissionOptions[0]);
+        agents.ToggleMuted(muted, Input.Me);
+        var start = Stamp(time);
+        time.Advance(TimeSpan.FromSeconds(1));
+        var end = Stamp(time);
+
+        agents.Route(new Utterance(Input.Me, start, end, "hello"));
+
+        Assert.Empty(muted.Queue);
+    }
+
+    [Fact]
+    public void Route_MutedAndUnmutedInsideTheUtterance_StillSkipsThatAgent()
+    {
+        using var temporary = new TemporaryDirectory();
+        var home = new SanchoHome(Path.Combine(temporary.Path, "home"));
+        var provider = new FakeProvider();
+        var time = new FakeTimeProvider();
+        var agents = NewList(home, time, provider);
+        var agent = agents.Create(provider, temporary.CreateSubdirectory("Sancho"), provider.PermissionOptions[0]);
+        var start = Stamp(time);
+        time.Advance(TimeSpan.FromSeconds(1));
+        agents.ToggleMuted(agent, Input.Me);
+        time.Advance(TimeSpan.FromSeconds(1));
+        agents.ToggleMuted(agent, Input.Me);
+        time.Advance(TimeSpan.FromSeconds(1));
+        var end = Stamp(time);
+
+        agents.Route(new Utterance(Input.Me, start, end, "hello"));
+
+        Assert.Empty(agent.Queue);
+    }
+
+    [Fact]
+    public void Route_MutedAfterTheUtteranceEnded_StillGetsIt()
+    {
+        using var temporary = new TemporaryDirectory();
+        var home = new SanchoHome(Path.Combine(temporary.Path, "home"));
+        var provider = new FakeProvider();
+        var time = new FakeTimeProvider();
+        var agents = NewList(home, time, provider);
+        var agent = agents.Create(provider, temporary.CreateSubdirectory("Sancho"), provider.PermissionOptions[0]);
+        var start = Stamp(time);
+        time.Advance(TimeSpan.FromSeconds(1));
+        var end = Stamp(time);
+        time.Advance(TimeSpan.FromSeconds(1));
+        agents.ToggleMuted(agent, Input.Me);
+
+        agents.Route(new Utterance(Input.Me, start, end, "hello"));
+
+        Assert.Equal("Me: hello", Assert.Single(agent.Queue).LabelledText);
+        Assert.False(agent.IsWorking);
+    }
+
+    [Fact]
+    public void Route_UnavailableAgent_GetsNothing()
+    {
+        using var temporary = new TemporaryDirectory();
+        var home = new SanchoHome(Path.Combine(temporary.Path, "home"));
+        var provider = new FakeProvider();
+        var time = new FakeTimeProvider();
+        var folder = temporary.CreateSubdirectory("Gone");
+        NewList(home, time, provider).Create(provider, folder, provider.PermissionOptions[0]);
+        Directory.Delete(folder);
+        var agents = NewList(home, time, provider);
+        agents.Load();
+        var agent = Assert.Single(agents.Agents);
+
+        agents.Route(new Utterance(Input.Me, Stamp(time), Stamp(time), "hello"));
+
+        Assert.True(agent.IsUnavailable);
+        Assert.Empty(agent.Queue);
+    }
+
+    [Fact]
+    public void Route_AgentWithMeMutedFromCreation_GetsNothing()
+    {
+        using var temporary = new TemporaryDirectory();
+        var home = new SanchoHome(Path.Combine(temporary.Path, "home"));
+        var provider = new FakeProvider();
+        var time = new FakeTimeProvider();
+        new AgentStore(home).Save(
+        [
+            new AgentRecord(Guid.NewGuid(), "Quiet", "fake", temporary.CreateSubdirectory("Quiet"), "default", MeMuted: true, OthersMuted: false, ConversationId: null),
+        ]);
+        var agents = NewList(home, time, provider);
+        agents.Load();
+        var agent = Assert.Single(agents.Agents);
+
+        agents.Route(new Utterance(Input.Me, Stamp(time), Stamp(time), "hello"));
+        agents.Route(new Utterance(Input.Others, Stamp(time), Stamp(time), "yes"));
+
+        Assert.DoesNotContain(agent.Queue, message => message.Label == MessageLabel.Me);
+        Assert.Equal("Others: yes", Assert.Single(agent.Queue).LabelledText);
+    }
+
+    [Fact]
+    public void HeardThroughout_TogglesAroundTheRange_AnswerWhetherTheInputWasMutedThroughout()
+    {
+        using var temporary = new TemporaryDirectory();
+        var home = new SanchoHome(Path.Combine(temporary.Path, "home"));
+        var provider = new FakeProvider();
+        var time = new FakeTimeProvider();
+        var agents = NewList(home, time, provider);
+        var agent = agents.Create(provider, temporary.CreateSubdirectory("Sancho"), provider.PermissionOptions[0]);
+
+        Assert.True(agent.HeardThroughout(Input.Me, 0, 0));
+        Assert.False(agent.HeardThroughout(Input.Others, 0, 0));
+
+        agents.ToggleMuted(agent, Input.Me);
+        var toggledAt = Stamp(time);
+        time.Advance(TimeSpan.FromSeconds(1));
+        var later = Stamp(time);
+
+        Assert.False(agent.HeardThroughout(Input.Me, toggledAt, later));
+        Assert.False(agent.HeardThroughout(Input.Me, toggledAt, toggledAt));
+        Assert.True(agent.HeardThroughout(Input.Me, 0, toggledAt - 1));
+        Assert.False(agent.HeardThroughout(Input.Me, 0, toggledAt));
+
+        agents.ToggleMuted(agent, Input.Me);
+        var unmutedAt = Stamp(time);
+        Assert.False(agent.HeardThroughout(Input.Me, 0, unmutedAt));
+        Assert.False(agent.HeardThroughout(Input.Me, 0, unmutedAt - 1));
+        Assert.True(agent.HeardThroughout(Input.Me, unmutedAt + 1, unmutedAt + 100));
+    }
+
+    [Fact]
+    public void Routing_OutOfOrderUtterancesAndATypedLine_AreQueuedByStartTime()
+    {
+        using var temporary = new TemporaryDirectory();
+        var home = new SanchoHome(Path.Combine(temporary.Path, "home"));
+        var provider = new FakeProvider();
+        var time = new FakeTimeProvider();
+        var agents = NewList(home, time, provider);
+        var agent = agents.Create(provider, temporary.CreateSubdirectory("Sancho"), provider.PermissionOptions[0]);
+        try
+        {
+            agents.ToggleMuted(agent, Input.Others);
+
+            // Starts a Turn, so the lines after it stay in the Queue.
+            agent.SendTypedLine("first");
+            time.Advance(TimeSpan.FromSeconds(1));
+            var typedAt = Stamp(time);
+            agent.SendTypedLine("typed");
+            time.Advance(TimeSpan.FromSeconds(1));
+            var late = Stamp(time);
+
+            agents.Route(new Utterance(Input.Others, late, late, "late"));
+            agents.Route(new Utterance(Input.Me, typedAt - 1, late, "early"));
+
+            Assert.Equal(
+                new[] { "Me: early", "Me (typed): typed", "Others: late" },
+                agent.Queue.Select(message => message.LabelledText));
+        }
+        finally
+        {
+            agents.CloseAll();
+        }
+    }
+
+    [Fact]
+    public void Routing_UtteranceWithTheSameStartTimeAsATypedLine_GoesAfterIt()
+    {
+        using var temporary = new TemporaryDirectory();
+        var home = new SanchoHome(Path.Combine(temporary.Path, "home"));
+        var provider = new FakeProvider();
+        var time = new FakeTimeProvider();
+        var agents = NewList(home, time, provider);
+        var agent = agents.Create(provider, temporary.CreateSubdirectory("Sancho"), provider.PermissionOptions[0]);
+        try
+        {
+            agent.SendTypedLine("first");
+            var at = Stamp(time);
+            agent.SendTypedLine("typed");
+
+            agents.Route(new Utterance(Input.Me, at, at, "same time"));
+
+            Assert.Equal(
+                new[] { "Me (typed): typed", "Me: same time" },
+                agent.Queue.Select(message => message.LabelledText));
+        }
+        finally
+        {
+            agents.CloseAll();
+        }
+    }
+
+    [Fact]
+    public void SpeakingFor_InputsSpeakingAndHeard_AreMeFirstAndSkipMutedInputs()
+    {
+        using var temporary = new TemporaryDirectory();
+        var home = new SanchoHome(Path.Combine(temporary.Path, "home"));
+        var provider = new FakeProvider();
+        var time = new FakeTimeProvider();
+        var agents = NewList(home, time, provider);
+        var agent = agents.Create(provider, temporary.CreateSubdirectory("Sancho"), provider.PermissionOptions[0]);
+        agents.ToggleMuted(agent, Input.Others);
+
+        agents.OnSpeechStarted(Input.Others);
+        agents.OnSpeechStarted(Input.Me);
+        Assert.Equal(new[] { Input.Me, Input.Others }, agents.SpeakingFor(agent));
+
+        agents.ToggleMuted(agent, Input.Me);
+        Assert.Equal(new[] { Input.Others }, agents.SpeakingFor(agent));
+
+        var changes = 0;
+        agents.Changed += () => changes++;
+        agents.OnSpeechEnded(Input.Others);
+        Assert.Equal(1, changes);
+        Assert.Empty(agents.SpeakingFor(agent));
+
+        agents.OnSpeechEnded(Input.Others);
+        Assert.Equal(1, changes);
+    }
+
+    [Fact]
+    public void SpeakingFor_NullOrUnavailableAgent_IsEmpty()
+    {
+        using var temporary = new TemporaryDirectory();
+        var home = new SanchoHome(Path.Combine(temporary.Path, "home"));
+        var provider = new FakeProvider();
+        var time = new FakeTimeProvider();
+        var folder = temporary.CreateSubdirectory("Gone");
+        NewList(home, time, provider).Create(provider, folder, provider.PermissionOptions[0]);
+        Directory.Delete(folder);
+        var agents = NewList(home, time, provider);
+        agents.Load();
+        var agent = Assert.Single(agents.Agents);
+        agents.OnSpeechStarted(Input.Me);
+
+        Assert.Empty(agents.SpeakingFor(null));
+        Assert.Empty(agents.SpeakingFor(agent));
+        Assert.True(agents.IsSpeaking(Input.Me));
+    }
+
+    private static long Stamp(FakeTimeProvider time) => time.GetTimestamp();
+
+    private static AgentList NewList(SanchoHome home, TimeProvider time, params IProvider[] providers) =>
         new(
             new AgentStore(home), home, providers, new ShellCommandRunner(NullLogger<ShellCommandRunner>.Instance),
-            new InlineMainThread(), TimeProvider.System, NullLogger<AgentList>.Instance);
+            new InlineMainThread(), time, NullLogger<AgentList>.Instance);
+
+    private static AgentList NewList(SanchoHome home, params IProvider[] providers) => NewList(home, TimeProvider.System, providers);
 }

@@ -49,6 +49,9 @@ internal sealed class AudioInputs : IDisposable
 
     public event Action<Input, AudioFrame>? FrameCaptured;
 
+    // Raised when a running capture stops, for any reason, on the thread that stopped it.
+    public event Action<Input>? CaptureStopped;
+
     public void Load() => Config = AppConfig.Load(_home);
 
     public string? DeviceId(Input input) => input == Input.Me ? Config.Microphone : Config.Playback;
@@ -229,6 +232,7 @@ internal sealed class AudioInputs : IDisposable
         state.RunningDeviceId = null;
         SetStatus(state, InputStatus.Lost);
         LogLost(input, deviceId);
+        CaptureStopped?.Invoke(input);
     }
 
     // Runs on the capture's thread, so it writes only the level and the frame time, which the UI thread reads through Volatile.
@@ -253,6 +257,7 @@ internal sealed class AudioInputs : IDisposable
 
         _captures[input].Stop();
         state.RunningDeviceId = null;
+        CaptureStopped?.Invoke(input);
     }
 
     private static void SetStatus(InputState state, InputStatus status)

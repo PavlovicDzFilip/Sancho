@@ -24,6 +24,7 @@
 
   <ItemGroup>
     <None Include="Recordings\**\*.jsonl" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Recordings\**\*.wav" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

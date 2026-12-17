@@ -3,6 +3,7 @@ using Sancho.Audio;
 using Sancho.History;
 using Sancho.Providers;
 using Sancho.Shell;
+using Sancho.Speech;
 using Sancho.Storage;
 
 namespace Sancho.Agents;
@@ -15,7 +16,17 @@ internal sealed class Agent(
     private static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(3);
 
     private readonly List<HistoryEvent> _history = [];
-    private readonly List<Message> _queue = [];
+    private readonly List<QueueEntry> _queue = [];
+    private readonly Dictionary<Input, List<(long At, bool Muted)>> _muteToggles = new()
+    {
+        [Input.Me] = [],
+        [Input.Others] = [],
+    };
+    private readonly Dictionary<Input, bool> _initialMuted = new()
+    {
+        [Input.Me] = meMuted,
+        [Input.Others] = othersMuted,
+    };
     private readonly Queue<string> _waitingShellCommands = new();
     private IConversation? _conversation;
     private ActiveTurn? _turn;
@@ -34,7 +45,7 @@ internal sealed class Agent(
     public bool IsUnavailable => UnavailableReason is not null;
 
     public IReadOnlyList<HistoryEvent> History => _history;   // saved events and notices, in the order they were shown
-    public IReadOnlyList<Message> Queue => _queue;
+    public IReadOnlyList<Message> Queue => [.. _queue.Select(entry => entry.Message)];
     public bool IsWorking => _turn is not null;
     public TimeSpan? WorkingFor => _turn is { } turn ? time.GetElapsedTime(turn.StartedAt) : null;
     public bool HasUnseenOutput { get; private set; }
@@ -48,8 +59,8 @@ internal sealed class Agent(
 
     public bool IsMuted(Input input) => input == Input.Me ? MeMuted : OthersMuted;
 
-    // Only flips the flag: AgentList saves the change and raises Changed.
-    public void ToggleMuted(Input input)
+    // Only flips the flag: AgentList saves the change and raises Changed. The time of the toggle is kept for HeardThroughout.
+    public void ToggleMuted(Input input, long at)
     {
         if (input == Input.Me)
         {
@@ -59,6 +70,30 @@ internal sealed class Agent(
         {
             OthersMuted = !OthersMuted;
         }
+
+        _muteToggles[input].Add((at, IsMuted(input)));
+    }
+
+    // False when the input was toggled at any time from start to end, or was Muted at end.
+    public bool HeardThroughout(Input input, long start, long end)
+    {
+        var muted = _initialMuted[input];
+        var lastAt = long.MinValue;
+        foreach (var (at, state) in _muteToggles[input])
+        {
+            if (at >= start && at <= end)
+            {
+                return false;
+            }
+
+            if (at <= end && at >= lastAt)
+            {
+                muted = state;
+                lastAt = at;
+            }
+        }
+
+        return !muted;
     }
 
     public IReadOnlyList<HistoryLine> HistoryLines() =>
@@ -107,10 +142,24 @@ internal sealed class Agent(
             return false;
         }
 
-        _queue.Add(new Message(MessageLabel.Typed, text));
+        AddToQueue(new QueueEntry(time.GetTimestamp(), new Message(MessageLabel.Typed, text)));
         Changed?.Invoke();
         StartTurnIfReady();
         return true;
+    }
+
+    // Records an Utterance for an Agent that heard its input throughout. The Queue is ordered by start time; equal times keep arrival order.
+    public void ReceiveUtterance(Utterance utterance)
+    {
+        if (IsUnavailable)
+        {
+            return;
+        }
+
+        var label = utterance.Input == Input.Me ? MessageLabel.Me : MessageLabel.Others;
+        AddToQueue(new QueueEntry(utterance.StartedAt, new Message(label, utterance.Text)));
+        Changed?.Invoke();
+        StartTurnIfReady();
     }
 
     public void Stop()
@@ -272,15 +321,28 @@ internal sealed class Agent(
             return;
         }
 
-        if (_queue.Any(message => message.Label == MessageLabel.Typed))
+        if (_queue.Any(entry => entry.Message.Label == MessageLabel.Typed))
         {
             StartTurn();
         }
     }
 
+    private void AddToQueue(QueueEntry entry)
+    {
+        var index = _queue.FindIndex(queued => queued.StartedAt > entry.StartedAt);
+        if (index < 0)
+        {
+            _queue.Add(entry);
+        }
+        else
+        {
+            _queue.Insert(index, entry);
+        }
+    }
+
     private void StartTurn()
     {
-        var messages = _queue.ToList();
+        var messages = _queue.Select(entry => entry.Message).ToList();
         _queue.Clear();
         var isNewConversation = ConversationId is null;
         IConversation conversation;
@@ -405,6 +467,8 @@ internal sealed class Agent(
         Record(new ConversationStarted(time.GetUtcNow(), id));
         ConversationIdChanged?.Invoke();
     }
+
+    private sealed record QueueEntry(long StartedAt, Message Message);
 
     // Named apart from the RunningShellCommand property, which C# doesn't allow to share a name with a nested type.
     private sealed class ActiveShellCommand(string command, DateTimeOffset startedAt)

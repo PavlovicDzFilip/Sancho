@@ -18,4 +18,6 @@ internal sealed class SanchoHome(string root)
     public string LogFile => Path.Combine(root, "logs", "sancho.log");
 
     public string SpeechModelsDirectory => Path.Combine(root, "speech-models");
+
+    public string OldModelsDirectory => Path.Combine(root, "models");
 }

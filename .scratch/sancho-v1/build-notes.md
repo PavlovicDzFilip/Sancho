@@ -283,3 +283,29 @@ Checked on 2026-12-17 by `HistoryPanelTests`, which draw the panel offscreen.
 - A `FrameView`'s title is drawn between the border's corner and bar glyphs, `╭┤Title├──╮`, so it gets `Frame.Width - 4` columns and no padding. A title of exactly that width shows whole at panel widths 26 and 27. `HistoryPanel.TitleFor` uses that figure and measures with `GetColumns()`, so wide characters count as two.
 - `Title` is hotkey text. A `_` is taken as the hotkey marker and isn't drawn, so the title string `History · C:\dev\my_project` drew as `History · C:\dev\myproject`. Setting `HotKeySpecifier = new Rune(0xffff)` in the constructor turns that off. Any view whose title shows user text needs it.
 - `FrameChanged`, a public event, fires when a view's resolved size changes, including at the first layout. `HistoryPanel` recomputes its title there. Setting `Title` inside it redraws without another layout.
+
+## Found while building ticket 08
+
+Checked on 2026-12-17 with builds, a hex dump, and reads of the package's files.
+
+### sherpa-onnx 2.0.4
+
+- `org.k2fsa.sherpa.onnx` 2.0.4 restores from the local package cache and builds on `net10.0` with warnings as errors, with no NU19xx warnings.
+- The package has no XML docs. Reflection over its `sherpa-onnx.dll` in Windows PowerShell 5.1 failed: `GetTypes()` threw `ReflectionTypeLoadException` and no type loaded. So member names were checked against the DLL's metadata strings with `grep -a`, and then by the compiler.
+
+### Tests
+
+- `Sancho.Tests/Recordings/known-words.wav` has an 18-byte `fmt ` chunk, so its `data` chunk starts at byte 46, not 44. The real-model test walks the RIFF chunks for that reason.
+- The old `~/.sancho/models` folder holds `sherpa-onnx-whisper-<model>` folders with the four file names the code expects (`<model>-encoder.int8.onnx`, `<model>-decoder.int8.onnx`, `<model>-tokens.txt` and `silero_vad.onnx`). Once `MoveOldModels` renames it to `speech-models`, the real-model test finds a model.
+
+### sherpa-onnx with the real models
+
+Checked on 2026-12-17 with scratch programs outside the repo. They read the old `~/.sancho/models` in place and wrote nothing there.
+
+- Reflection over the package works from .NET 10. The VAD API is `VoiceActivityDetector(VadModelConfig, float bufferSeconds)` with `AcceptWaveform(float[])`, `IsSpeechDetected()`, `IsEmpty()`, `Front()` (a `SpeechSegment` with `long Start` and `float[] Samples`), `Pop()`, `Reset()`, `Flush()` and `Clear()`. `VoiceActivityDetector`, `OfflineRecognizer` and `OfflineStream` are `IDisposable`.
+- `IsSpeechDetected()` turns true only after `MinSpeechDuration` of speech, and stays true for `MinSilenceDuration` after speech stops. The VAD dates the start back to the newest sample − 2 windows − `MinSpeechDuration`. With the settings in `SherpaSpeechRecognizer`, the known-words WAV placed 0.5 s into silence gave starts at 0.582 s and 1.990 s and ends at 1.628 s and 3.388 s. The comma pause made two runs, which the Transcriber's one-second rule joins.
+- sherpa allocates the VAD's whole buffer up front, `bufferSeconds × 16000` floats, so 660 s would take 42 MB per input.
+- base.en loads in 0.5 s and decodes the 3.6 s WAV in 0.2 s. medium.en loads in 3.4 s and decodes it in 2.0 s. Both gave "Open the red door, then close the blue window." exactly.
+- On 2 s of pure silence, Whisper returns "[" (base.en) or "You" (medium.en). On quiet noise it returns "(buzzing)" or "[BLANK_AUDIO]". The −40 dB check and the noise-text filter both matter.
+- Over 30 s, sherpa writes "Only waves less than 30 seconds are supported..." and truncates the audio, and medium.en then exited with code 255. Decoding needs windows of at most 28 s.
+- The native code writes its warnings to stderr, the console Terminal.Gui draws on. One example is "the decode stopped at the token limit" (6 tokens a second, 224 context tokens), seen on 29.5 s of fast repeated speech. Text written this way would mark the screen until a redraw.

@@ -323,6 +323,118 @@ public class NewAgentDialogTests
     }
 
     [Fact]
+    public void Keys_RightOnASubfolder_OpensIt()
+    {
+        using var temporary = new TemporaryDirectory();
+        var provider = new FakeProvider();
+        var agents = NewList(temporary, provider);
+        var folder = temporary.CreateSubdirectory("Projects");
+        var alpha = temporary.CreateSubdirectory(Path.Combine("Projects", "Alpha"));
+        temporary.CreateSubdirectory(Path.Combine("Projects", "Alpha", "Inner"));
+        using var app = Application.Create(new VirtualTimeProvider());
+        app.Init();
+        using var window = new Window();
+        using var dialog = new NewAgentDialog(app, agents, [provider], folder);
+        var windowSession = app.Begin(window);
+        var dialogSession = app.Begin(dialog);
+        var filter = dialog.SubViews.OfType<TextField>().Single();
+
+        app.Keyboard.RaiseKeyDownEvent(Key.CursorDown);
+        app.Keyboard.RaiseKeyDownEvent(Key.CursorDown);
+        app.Keyboard.RaiseKeyDownEvent(Key.CursorRight);
+
+        Assert.Equal(alpha, dialog.CurrentDirectory);
+        Assert.Equal(new[] { "Use this directory", "..", "Inner\\" }, dialog.Rows);
+        Assert.Equal(string.Empty, filter.Text);
+
+        app.End(dialogSession!);
+        app.End(windowSession!);
+    }
+
+    [Fact]
+    public void Keys_Left_GoesToTheParentFolder()
+    {
+        using var temporary = new TemporaryDirectory();
+        var provider = new FakeProvider();
+        var agents = NewList(temporary, provider);
+        var folder = temporary.CreateSubdirectory("Projects");
+        var alpha = temporary.CreateSubdirectory(Path.Combine("Projects", "Alpha"));
+        using var app = Application.Create(new VirtualTimeProvider());
+        app.Init();
+        using var window = new Window();
+        using var dialog = new NewAgentDialog(app, agents, [provider], folder);
+        var windowSession = app.Begin(window);
+        var dialogSession = app.Begin(dialog);
+        var filter = dialog.SubViews.OfType<TextField>().Single();
+
+        app.Keyboard.RaiseKeyDownEvent(Key.CursorDown);
+        app.Keyboard.RaiseKeyDownEvent(Key.CursorDown);
+        app.Keyboard.RaiseKeyDownEvent(Key.Enter);
+        Assert.Equal(alpha, dialog.CurrentDirectory);
+
+        app.Keyboard.RaiseKeyDownEvent(Key.CursorLeft);
+
+        Assert.Equal(folder, dialog.CurrentDirectory);
+        Assert.Equal(string.Empty, filter.Text);
+
+        app.End(dialogSession!);
+        app.End(windowSession!);
+    }
+
+    [Fact]
+    public void Keys_RightOnUseThisDirectoryOrParent_StaysAndKeepsTheFilterEmpty()
+    {
+        using var temporary = new TemporaryDirectory();
+        var provider = new FakeProvider();
+        var agents = NewList(temporary, provider);
+        var folder = temporary.CreateSubdirectory("Projects");
+        temporary.CreateSubdirectory(Path.Combine("Projects", "Alpha"));
+        using var app = Application.Create(new VirtualTimeProvider());
+        app.Init();
+        using var window = new Window();
+        using var dialog = new NewAgentDialog(app, agents, [provider], folder);
+        var windowSession = app.Begin(window);
+        var dialogSession = app.Begin(dialog);
+        var filter = dialog.SubViews.OfType<TextField>().Single();
+
+        app.Keyboard.RaiseKeyDownEvent(Key.CursorRight);
+        Assert.Equal(folder, dialog.CurrentDirectory);
+        app.Keyboard.RaiseKeyDownEvent(Key.CursorDown);
+        app.Keyboard.RaiseKeyDownEvent(Key.CursorRight);
+
+        Assert.Equal(folder, dialog.CurrentDirectory);
+        Assert.Equal(string.Empty, filter.Text);
+
+        app.End(dialogSession!);
+        app.End(windowSession!);
+    }
+
+    [Fact]
+    public void Keys_LeftAndRightOnTheProviderStep_DoNotChangeTheStepOrRow()
+    {
+        using var temporary = new TemporaryDirectory();
+        var claude = new FakeProvider("claude", "Claude Code");
+        var codex = new FakeProvider("codex", "Codex");
+        var agents = NewList(temporary, claude, codex);
+        var folder = temporary.CreateSubdirectory("Sancho");
+        using var app = Application.Create(new VirtualTimeProvider());
+        app.Init();
+        using var window = new Window();
+        using var dialog = new NewAgentDialog(app, agents, [claude, codex], folder);
+        var windowSession = app.Begin(window);
+        var dialogSession = app.Begin(dialog);
+
+        app.Keyboard.RaiseKeyDownEvent(Key.CursorRight);
+        app.Keyboard.RaiseKeyDownEvent(Key.CursorLeft);
+
+        Assert.Equal(NewAgentStep.Provider, dialog.Step);
+        Assert.Equal(new[] { "Claude Code", "Codex" }, dialog.Rows);
+
+        app.End(dialogSession!);
+        app.End(windowSession!);
+    }
+
+    [Fact]
     public void Keys_OpenASubfolderThenEnterTwice_CreatesTheAgentInTheSubfolder()
     {
         using var temporary = new TemporaryDirectory();

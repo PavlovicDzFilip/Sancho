@@ -29,7 +29,7 @@ The screen is split into a left third and a right two-thirds.
 ### Panels
 
 - **Agent list**: one row per Agent, showing its name and Provider. Markers show when it is working, when Me is Muted, when it is in Meeting mode, and when it has unseen output (History entries added since it was last selected). An Unavailable Agent's row is red. The Selected Agent's row is highlighted.
-- **History**: the Selected Agent's History, newest at the bottom. It follows new entries until you scroll up.
+- **History**: the Selected Agent's History, newest at the bottom. It follows new entries until you scroll up. The mouse wheel scrolls History too; one wheel notch is one page, the same as PgUp/PgDn.
   - The panel's title is `History · <directory>`, the Selected Agent's directory, so you can see where its Shell commands run. An Unavailable Agent shows its directory too, and with no Agent the title is `History`. When the title is wider than the panel, the directory is cut from the left and starts with `…`, so the last folders stay visible: `History · …\dev\Sancho`. `History · ` is never cut, and the cut follows the panel's width.
   - Messages carry their labels: `Me:`, `Others:` or `Me (typed):`. Me's Messages, typed or spoken, are cyan, and Others' are magenta.
   - Answers are plain wrapped text in orange, without Markdown rendering. An answer that is only `.` is hidden.
@@ -70,7 +70,7 @@ The help panel shows one row per Shortcut: the key from the first column, padded
 Ctrl+N opens three steps. They also open by themselves on first start, when there are no Agents.
 
 1. **Provider**: the installed Providers. The step is skipped when only one is installed. With none installed, it says so and can only be cancelled.
-2. **Directory**: starts in the folder Sancho was started from. The first row chooses the current folder, then comes `..`, then its subfolders. Enter on a folder opens it, typing filters the subfolders, and pasting an existing full path opens that folder.
+2. **Directory**: starts in the folder Sancho was started from. The first row chooses the current folder, then comes `..`, then its subfolders. Enter on a folder opens it, → opens the highlighted folder, ← goes to its parent folder, typing filters the subfolders, and pasting an existing full path opens that folder.
 3. **Permissions**: the Provider's own options (see [Providers](#providers)), each with a one-line explanation. A note says that nothing can be approved during a Turn, so anything these permissions don't allow is refused.
 
 Esc goes back a step, and Esc on the first step cancels. The new Agent:
@@ -108,9 +108,9 @@ At startup, an Agent is Unavailable if its directory no longer exists or its Pro
 Messages wait in the Agent's Queue, ordered by when they were spoken; a typed line counts from when Enter was pressed. A Turn starts when the Agent is idle, its Queue isn't empty, and either:
 
 - the Queue holds a typed Message, or
-- no input the Agent hears is mid-Utterance, and 4 seconds have passed since the last Utterance on those inputs ended.
+- Me is not mid-Utterance, and 4 seconds have passed since Me's last Utterance ended.
 
-The rule is checked whenever something changes, including right after a Turn ends, so a Turn that ends while you're talking waits until you finish. Inputs the Agent has Muted don't count. Ctrl+L clears the Selected Agent's Queue.
+Only Me holds a Turn back: Others' Utterances never wait for quiet and never hold a Turn back, so what others say reaches the Agent as soon as it is transcribed. The rule is checked whenever something changes, including right after a Turn ends, so a Turn that ends while you're talking waits until you finish. Inputs the Agent has Muted don't count. Ctrl+L clears the Selected Agent's Queue.
 
 ### What a Turn sends
 

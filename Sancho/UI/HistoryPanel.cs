@@ -2,6 +2,7 @@ using System.Text;
 using Sancho.Agents;
 using Sancho.History;
 using Terminal.Gui.Drawing;
+using Terminal.Gui.Input;
 using Terminal.Gui.Text;
 using Terminal.Gui.ViewBase;
 using Terminal.Gui.Views;
@@ -130,6 +131,23 @@ internal sealed class HistoryPanel : FrameView
         }
 
         return true;
+    }
+
+    protected override bool OnMouseEvent(Mouse mouse)
+    {
+        if (mouse.Flags.HasFlag(MouseFlags.WheeledUp))
+        {
+            ScrollUp();
+            return true;
+        }
+
+        if (mouse.Flags.HasFlag(MouseFlags.WheeledDown))
+        {
+            ScrollDown();
+            return true;
+        }
+
+        return base.OnMouseEvent(mouse);
     }
 
     protected override void Dispose(bool disposing)

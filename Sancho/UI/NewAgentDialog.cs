@@ -127,6 +127,20 @@ internal sealed class NewAgentDialog : Dialog
         {
             _list.MovePageDown(false);
         }
+        else if (key == Key.CursorRight && Step == NewAgentStep.Directory)
+        {
+            if (_list.SelectedItem is { } index && _rows[index] is { Path: { } path, IsParent: false })
+            {
+                Open(path);
+            }
+        }
+        else if (key == Key.CursorLeft && Step == NewAgentStep.Directory)
+        {
+            if (Path.GetDirectoryName(_folder) is { } parent)
+            {
+                Open(parent);
+            }
+        }
         else
         {
             handled = false;
@@ -217,8 +231,8 @@ internal sealed class NewAgentDialog : Dialog
         ShowDirectoryHeading();
         _note.Text = string.Empty;
         _hint.Text = _providerSkipped
-            ? "Enter: open or choose   Type to filter or paste a full path   Esc: cancel"
-            : "Enter: open or choose   Type to filter or paste a full path   Esc: back";
+            ? "Enter: open or choose   ←: parent   →: open folder   Type to filter or paste a full path   Esc: cancel"
+            : "Enter: open or choose   ←: parent   →: open folder   Type to filter or paste a full path   Esc: back";
         _filter.Visible = true;
         _filter.Text = string.Empty;
         Open(_folder);
@@ -266,7 +280,7 @@ internal sealed class NewAgentDialog : Dialog
         var rows = new List<Row> { new("Use this directory") };
         if (Path.GetDirectoryName(_folder) is { } parent)
         {
-            rows.Add(new Row("..", parent));
+            rows.Add(new Row("..", parent, IsParent: true));
         }
 
         var firstMatch = rows.Count;
@@ -312,5 +326,5 @@ internal sealed class NewAgentDialog : Dialog
         return false;
     }
 
-    private sealed record Row(string Label, string? Path = null);
+    private sealed record Row(string Label, string? Path = null, bool IsParent = false);
 }

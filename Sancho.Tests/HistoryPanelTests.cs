@@ -1,3 +1,4 @@
+using System.Drawing;
 using Microsoft.Extensions.Logging.Abstractions;
 using Sancho.Agents;
 using Sancho.History;
@@ -7,9 +8,12 @@ using Sancho.Storage;
 using Sancho.UI;
 using Terminal.Gui.App;
 using Terminal.Gui.Drawing;
+using Terminal.Gui.Input;
+using Terminal.Gui.Testing;
 using Terminal.Gui.Time;
 using Terminal.Gui.ViewBase;
 using Terminal.Gui.Views;
+using Color = Terminal.Gui.Drawing.Color;
 
 namespace Sancho.Tests;
 
@@ -161,6 +165,62 @@ public class HistoryPanelTests
         Assert.True(newestShownAtStart, "The newest line isn't visible before scrolling.");
         Assert.True(newestHidden, "The newest line is still visible after scrolling up.");
         Assert.True(olderShown, "An older line isn't visible after scrolling up.");
+    }
+
+    [Fact]
+    public void WheelUp_MoreLinesThanFit_HidesTheNewestLineAndShowsAnOlderOne()
+    {
+        using var temporary = new TemporaryDirectory();
+        var provider = new FakeProvider();
+        var agents = NewListWithHistory(temporary, provider, "command", 30);
+        using var app = Application.Create(new VirtualTimeProvider());
+        app.Init();
+        app.Driver!.SetScreenSize(60, 12);
+        using var window = NewWindow(agents);
+        var history = window.SubViews.OfType<HistoryPanel>().Single();
+        var session = app.Begin(window);
+        app.LayoutAndDraw(true);
+
+        var newestShownAtStart = ScreenShows(app, "! command 30");
+        var viewport = history.ViewportToScreen();
+        var centre = new Point(viewport.X + viewport.Width / 2, viewport.Y + viewport.Height / 2);
+        app.InjectMouse(new Mouse { ScreenPosition = centre, Flags = MouseFlags.WheeledUp });
+        app.LayoutAndDraw(true);
+        var newestHidden = !ScreenShows(app, "! command 30");
+        var olderShown = ScreenShows(app, "! command 21");
+        app.End(session!);
+
+        Assert.True(newestShownAtStart, "The newest line isn't visible before scrolling.");
+        Assert.True(newestHidden, "The newest line is still visible after wheeling up.");
+        Assert.True(olderShown, "An older line isn't visible after wheeling up.");
+    }
+
+    [Fact]
+    public void WheelDown_AfterWheelUp_ShowsTheNewestLineAgain()
+    {
+        using var temporary = new TemporaryDirectory();
+        var provider = new FakeProvider();
+        var agents = NewListWithHistory(temporary, provider, "command", 30);
+        using var app = Application.Create(new VirtualTimeProvider());
+        app.Init();
+        app.Driver!.SetScreenSize(60, 12);
+        using var window = NewWindow(agents);
+        var history = window.SubViews.OfType<HistoryPanel>().Single();
+        var session = app.Begin(window);
+        app.LayoutAndDraw(true);
+
+        var viewport = history.ViewportToScreen();
+        var centre = new Point(viewport.X + viewport.Width / 2, viewport.Y + viewport.Height / 2);
+        app.InjectMouse(new Mouse { ScreenPosition = centre, Flags = MouseFlags.WheeledUp });
+        app.LayoutAndDraw(true);
+        var hiddenAfterWheelUp = !ScreenShows(app, "! command 30");
+        app.InjectMouse(new Mouse { ScreenPosition = centre, Flags = MouseFlags.WheeledDown });
+        app.LayoutAndDraw(true);
+        var shownAfterWheelDown = ScreenShows(app, "! command 30");
+        app.End(session!);
+
+        Assert.True(hiddenAfterWheelUp, "The newest line is still visible after wheeling up.");
+        Assert.True(shownAfterWheelDown, "The newest line isn't visible after wheeling down.");
     }
 
     [Fact]

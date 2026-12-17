@@ -273,3 +273,13 @@ Checked on 2026-12-17 with scratch programs outside the repo, against the device
   - `MicrophoneCapture.Start` blocked for 560 ms, and `LoopbackCapture.Start` for 472 ms. Starting capture runs on the UI thread, so the screen pauses that long when an input starts.
   - The microphone gave a 512-sample frame every 32 ms (30.3 to 33.1 ms apart by timestamp), each raised 32 to 41 ms after its first sample, all on one thread. Every sample was zero again.
   - Loopback with nothing playing gave silent frames from `FillSilence` exactly 32.0 ms apart, raised 235 to 331 ms after their first sample: the 200 ms margin plus the 100 ms timer. The timer's frames come on thread-pool threads, so `FrameCaptured` arrives on more than one thread, one frame at a time.
+
+## Found while showing the directory in History's title
+
+Checked on 2026-12-17 by `HistoryPanelTests`, which draw the panel offscreen.
+
+### Terminal.Gui
+
+- A `FrameView`'s title is drawn between the border's corner and bar glyphs, `╭┤Title├──╮`, so it gets `Frame.Width - 4` columns and no padding. A title of exactly that width shows whole at panel widths 26 and 27. `HistoryPanel.TitleFor` uses that figure and measures with `GetColumns()`, so wide characters count as two.
+- `Title` is hotkey text. A `_` is taken as the hotkey marker and isn't drawn, so the title string `History · C:\dev\my_project` drew as `History · C:\dev\myproject`. Setting `HotKeySpecifier = new Rune(0xffff)` in the constructor turns that off. Any view whose title shows user text needs it.
+- `FrameChanged`, a public event, fires when a view's resolved size changes, including at the first layout. `HistoryPanel` recomputes its title there. Setting `Title` inside it redraws without another layout.

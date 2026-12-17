@@ -1,3 +1,4 @@
+using System.Text;
 using Sancho.Agents;
 using Sancho.History;
 using Terminal.Gui.Drawing;
@@ -9,6 +10,7 @@ namespace Sancho.UI;
 
 internal sealed class HistoryPanel : FrameView
 {
+    private const string TitleLabel = "History";
     private readonly AgentList _agents;
     private Agent? _shownAgent;
     private IReadOnlyList<HistoryLine> _rows = [];
@@ -21,9 +23,12 @@ internal sealed class HistoryPanel : FrameView
     {
         _agents = agents;
         _shownAgent = agents.Selected;
-        Title = "History";
+        // A "_" in the directory would otherwise be taken as a hotkey marker and dropped from the title.
+        HotKeySpecifier = new Rune(0xffff);
+        UpdateTitle();
         CanFocus = false;
         _agents.Changed += OnChanged;
+        FrameChanged += (_, _) => UpdateTitle();
     }
 
     public void ScrollUp()
@@ -78,6 +83,39 @@ internal sealed class HistoryPanel : FrameView
         return rows;
     }
 
+    internal static string TitleFor(string? directory, int panelWidth)
+    {
+        if (directory is null)
+        {
+            return TitleLabel;
+        }
+
+        var title = $"{TitleLabel} · {directory}";
+        // The border's corners and bars take four of the panel's columns; the title gets the rest.
+        var columns = panelWidth - 4;
+        if (panelWidth <= 0 || title.GetColumns() <= columns)
+        {
+            return title;
+        }
+
+        var shortened = $"{TitleLabel} · …";
+        var room = columns - shortened.GetColumns();
+        var used = 0;
+        var start = directory.Length;
+        foreach (var rune in directory.EnumerateRunes().Reverse())
+        {
+            used += rune.GetColumns();
+            if (used > room)
+            {
+                break;
+            }
+
+            start -= rune.Utf16SequenceLength;
+        }
+
+        return shortened + directory[start..];
+    }
+
     protected override bool OnDrawingContent(DrawContext? context)
     {
         var rows = Rows();
@@ -111,11 +149,14 @@ internal sealed class HistoryPanel : FrameView
             // A newly selected Agent shows its newest lines.
             _shownAgent = _agents.Selected;
             _following = true;
+            UpdateTitle();
         }
 
         _stale = true;
         SetNeedsDraw();
     }
+
+    private void UpdateTitle() => Title = TitleFor(_shownAgent?.Directory, Frame.Width);
 
     private IReadOnlyList<HistoryLine> Lines()
     {

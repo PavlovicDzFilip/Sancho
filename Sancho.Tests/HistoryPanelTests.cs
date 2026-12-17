@@ -251,6 +251,195 @@ public class HistoryPanelTests
         Assert.True(firstAgentGone, "The first Agent's History is still shown.");
     }
 
+    [Fact]
+    public void Title_SelectedAgent_ShowsItsDirectory()
+    {
+        using var temporary = new TemporaryDirectory();
+        var provider = new FakeProvider();
+        var agents = NewList(temporary, provider);
+        agents.Create(provider, @"C:\dev\Sancho", provider.PermissionOptions[0]);
+        using var app = Application.Create(new VirtualTimeProvider());
+        app.Init();
+        app.Driver!.SetScreenSize(60, 12);
+        using var window = NewWindow(agents);
+        var session = app.Begin(window);
+        app.LayoutAndDraw(true);
+
+        var shown = ScreenShows(app, @"History · C:\dev\Sancho");
+        app.End(session!);
+
+        Assert.True(shown, "The title doesn't show the Selected Agent's directory.");
+    }
+
+    [Fact]
+    public void Title_AnotherAgentSelected_ShowsItsDirectory()
+    {
+        using var temporary = new TemporaryDirectory();
+        var provider = new FakeProvider();
+        var agents = NewList(temporary, provider);
+        var alpha = agents.Create(provider, @"C:\dev\Alpha", provider.PermissionOptions[0]);
+        var beta = agents.Create(provider, @"C:\dev\Beta", provider.PermissionOptions[0]);
+        using var app = Application.Create(new VirtualTimeProvider());
+        app.Init();
+        app.Driver!.SetScreenSize(60, 12);
+        using var window = NewWindow(agents);
+        var session = app.Begin(window);
+        app.LayoutAndDraw(true);
+
+        agents.Select(alpha);
+        app.LayoutAndDraw(true);
+        var alphaShown = ScreenShows(app, @"History · C:\dev\Alpha");
+        var alphaHidesBeta = !ScreenShows(app, @"C:\dev\Beta");
+        agents.Select(beta);
+        app.LayoutAndDraw(true);
+        var betaShown = ScreenShows(app, @"History · C:\dev\Beta");
+        var betaHidesAlpha = !ScreenShows(app, @"C:\dev\Alpha");
+        app.End(session!);
+
+        Assert.True(alphaShown, "The title doesn't show the first Agent's directory.");
+        Assert.True(alphaHidesBeta, "The title shows the second Agent's directory while the first is selected.");
+        Assert.True(betaShown, "The title doesn't show the second Agent's directory.");
+        Assert.True(betaHidesAlpha, "The title shows the first Agent's directory while the second is selected.");
+    }
+
+    [Fact]
+    public void Title_NoAgent_IsHistory()
+    {
+        using var temporary = new TemporaryDirectory();
+        var provider = new FakeProvider();
+        var agents = NewList(temporary, provider);
+        using var app = Application.Create(new VirtualTimeProvider());
+        app.Init();
+        app.Driver!.SetScreenSize(60, 12);
+        using var window = NewWindow(agents);
+        var history = window.SubViews.OfType<HistoryPanel>().Single();
+        var session = app.Begin(window);
+        app.LayoutAndDraw(true);
+
+        var emptyTitle = history.Title;
+        var emptyShown = ScreenShows(app, "History");
+        var emptyHasNoDot = !ScreenShows(app, "·");
+        var agent = agents.Create(provider, @"C:\dev\Sancho", provider.PermissionOptions[0]);
+        app.LayoutAndDraw(true);
+        var createdTitle = history.Title;
+        var createdShown = ScreenShows(app, @"History · C:\dev\Sancho");
+        agents.Delete(agent);
+        app.LayoutAndDraw(true);
+        var deletedTitle = history.Title;
+        var deletedHasNoDot = !ScreenShows(app, "·");
+        app.End(session!);
+
+        Assert.Equal("History", emptyTitle);
+        Assert.True(emptyShown, "The title isn't shown with no Agent.");
+        Assert.True(emptyHasNoDot, "The title shows a directory with no Agent.");
+        Assert.Equal(@"History · C:\dev\Sancho", createdTitle);
+        Assert.True(createdShown, "The new Agent's directory isn't shown in the title.");
+        Assert.Equal("History", deletedTitle);
+        Assert.True(deletedHasNoDot, "The title still shows a directory after the Agent is deleted.");
+    }
+
+    [Fact]
+    public void Title_UnavailableAgent_ShowsItsDirectory()
+    {
+        using var temporary = new TemporaryDirectory();
+        var provider = new FakeProvider();
+        var directory = temporary.CreateSubdirectory("Gone");
+        NewList(temporary, provider).Create(provider, directory, provider.PermissionOptions[0]);
+        Directory.Delete(directory);
+        var agents = NewList(temporary, provider);
+        agents.Load();
+        using var app = Application.Create(new VirtualTimeProvider());
+        app.Init();
+        app.Driver!.SetScreenSize(200, 12);
+        using var window = NewWindow(agents);
+        var session = app.Begin(window);
+        app.LayoutAndDraw(true);
+
+        var shown = ScreenShows(app, $"History · {directory}");
+        app.End(session!);
+
+        Assert.True(shown, "The title doesn't show the unavailable Agent's directory.");
+    }
+
+    [Fact]
+    public void Title_DirectoryWiderThanThePanel_IsCutFromTheLeft()
+    {
+        using var temporary = new TemporaryDirectory();
+        var provider = new FakeProvider();
+        var agents = NewList(temporary, provider);
+        agents.Create(provider, @"C:\dev\Sancho", provider.PermissionOptions[0]);
+        using var app = Application.Create(new VirtualTimeProvider());
+        app.Init();
+        app.Driver!.SetScreenSize(27, 12);
+        using var window = NewWindow(agents);
+        var history = window.SubViews.OfType<HistoryPanel>().Single();
+        var session = app.Begin(window);
+        app.LayoutAndDraw(true);
+
+        var wholeTitle = history.Title;
+        var wholeShown = ScreenShows(app, @"History · C:\dev\Sancho");
+        app.Driver!.SetScreenSize(26, 12);
+        app.LayoutAndDraw(true);
+        var cutTitle = history.Title;
+        var cutShown = ScreenShows(app, @"History · …\dev\Sancho");
+        var cutHidesRoot = !ScreenShows(app, @"C:\dev");
+        app.Driver!.SetScreenSize(27, 12);
+        app.LayoutAndDraw(true);
+        var backTitle = history.Title;
+        var backShown = ScreenShows(app, @"History · C:\dev\Sancho");
+        app.End(session!);
+
+        Assert.Equal(@"History · C:\dev\Sancho", wholeTitle);
+        Assert.True(wholeShown, "The title isn't whole at width 27.");
+        Assert.Equal(@"History · …\dev\Sancho", cutTitle);
+        Assert.True(cutShown, "The title isn't cut from the left at width 26.");
+        Assert.True(cutHidesRoot, "The cut title still shows the start of the directory.");
+        Assert.Equal(@"History · C:\dev\Sancho", backTitle);
+        Assert.True(backShown, "The title isn't whole again at width 27.");
+    }
+
+    [Fact]
+    public void Title_DirectoryWithUnderscore_ShowsTheUnderscore()
+    {
+        using var temporary = new TemporaryDirectory();
+        var provider = new FakeProvider();
+        var agents = NewList(temporary, provider);
+        agents.Create(provider, @"C:\dev\my_project", provider.PermissionOptions[0]);
+        using var app = Application.Create(new VirtualTimeProvider());
+        app.Init();
+        app.Driver!.SetScreenSize(60, 12);
+        using var window = NewWindow(agents);
+        var session = app.Begin(window);
+        app.LayoutAndDraw(true);
+
+        var shown = ScreenShows(app, @"History · C:\dev\my_project");
+        app.End(session!);
+
+        Assert.True(shown, "The title doesn't show the underscore in the directory.");
+    }
+
+    [Fact]
+    public void TitleFor_DirectoryWithWideCharacters_IsCutByColumns()
+    {
+        var whole = HistoryPanel.TitleFor(@"C:\dev\日本語", 27);
+        var cut = HistoryPanel.TitleFor(@"C:\dev\日本語", 26);
+
+        Assert.Equal(@"History · C:\dev\日本語", whole);
+        Assert.Equal(@"History · …\dev\日本語", cut);
+    }
+
+    [Fact]
+    public void TitleFor_PanelTooNarrowForTheLabel_KeepsTheLabelAndTheEllipsis()
+    {
+        var narrow = HistoryPanel.TitleFor(@"C:\dev\Sancho", 8);
+        var unknownWidth = HistoryPanel.TitleFor(@"C:\dev\Sancho", 0);
+        var noAgent = HistoryPanel.TitleFor(null, 80);
+
+        Assert.Equal("History · …", narrow);
+        Assert.Equal(@"History · C:\dev\Sancho", unknownWidth);
+        Assert.Equal("History", noAgent);
+    }
+
     // A window that holds only a HistoryPanel, filling the screen.
     private static Window NewWindow(AgentList agents)
     {

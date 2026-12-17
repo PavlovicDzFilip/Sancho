@@ -16,4 +16,7 @@ internal sealed class CodexProvider : IProvider
     public IReadOnlyList<PermissionOption> PermissionOptions => Options;
 
     public bool IsInstalled() => PathSearch.Find("codex") is not null;
+
+    public IConversation Open(string directory, PermissionOption permission, string? conversationId) =>
+        throw new NotSupportedException("Sancho can't talk to Codex yet.");
 }

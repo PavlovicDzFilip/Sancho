@@ -82,6 +82,43 @@ public class HistoryPanelTests
     }
 
     [Fact]
+    public void Draw_ParticipantsAnswersAndToolCalls_HaveTheirColours()
+    {
+        using var temporary = new TemporaryDirectory();
+        var provider = new FakeProvider();
+        var agents = NewList(temporary, provider);
+        var agent = agents.Create(provider, temporary.CreateSubdirectory("Sancho"), provider.PermissionOptions[0]);
+        var now = DateTimeOffset.UtcNow;
+        WriteHistory(temporary, agent,
+        [
+            new TurnStarted(now, [new Message(MessageLabel.Typed, "hello"), new Message(MessageLabel.Others, "hi")]),
+            new ToolCallStarted(now, "t1", "Bash", "ls"),
+            new ToolCallFinished(now, "t1", true),
+            new AgentAnswered(now, "Hello."),
+            new TurnEnded(now, TurnOutcome.Completed, null),
+        ]);
+        var loaded = NewList(temporary, provider);
+        loaded.Load();
+        using var app = Application.Create(new VirtualTimeProvider());
+        app.Init();
+        app.Driver!.SetScreenSize(60, 12);
+        using var window = NewWindow(loaded);
+        var session = app.Begin(window);
+        app.LayoutAndDraw(true);
+
+        var typed = FirstCellForeground(app, "Me (typed): hello");
+        var others = FirstCellForeground(app, "Others: hi");
+        var tool = FirstCellForeground(app, "⚙ Bash");
+        var answer = FirstCellForeground(app, "Hello.");
+        app.End(session!);
+
+        Assert.Equal(new Color(ColorName16.Cyan), typed);
+        Assert.Equal(new Color(ColorName16.Magenta), others);
+        Assert.Equal(new Color(ColorName16.DarkGray), tool);
+        Assert.Equal(new Color(StandardColor.Orange), answer);
+    }
+
+    [Fact]
     public void Draw_MoreLinesThanFit_ShowsTheNewestLine()
     {
         using var temporary = new TemporaryDirectory();
@@ -243,6 +280,16 @@ public class HistoryPanelTests
         }
     }
 
+    private static void WriteHistory(TemporaryDirectory temporary, Agent agent, IEnumerable<HistoryEvent> events)
+    {
+        var home = new SanchoHome(Path.Combine(temporary.Path, "home"));
+        var history = new HistoryFile(home.HistoryPath(agent.Id));
+        foreach (var historyEvent in events)
+        {
+            history.Append(historyEvent);
+        }
+    }
+
     private static AgentList NewList(TemporaryDirectory temporary, params IProvider[] providers)
     {
         var home = new SanchoHome(Path.Combine(temporary.Path, "home"));
@@ -254,16 +301,20 @@ public class HistoryPanelTests
     private static bool ScreenShows(IApplication app, string text) =>
         app.Driver!.ToString()!.Contains(text, StringComparison.Ordinal);
 
-    private static bool IsRedText(IApplication app, string text)
+    private static bool IsRedText(IApplication app, string text) =>
+        FirstCellForeground(app, text) is { } foreground && foreground.Equals(new Color(ColorName16.Red));
+
+    // The foreground of the first cell of the row that shows the text, or null when no row does.
+    private static Color? FirstCellForeground(IApplication app, string text)
     {
         var lines = app.Driver!.ToString()!.Split('\n');
         var row = Array.FindIndex(lines, line => line.Contains(text, StringComparison.Ordinal));
         if (row < 0)
         {
-            return false;
+            return null;
         }
 
         var column = lines[row].IndexOf(text, StringComparison.Ordinal);
-        return app.Driver!.Contents![row, column].Attribute is { Foreground: var foreground } && foreground.Equals(new Color(ColorName16.Red));
+        return app.Driver!.Contents![row, column].Attribute?.Foreground;
     }
 }

@@ -47,6 +47,15 @@ using var services = new ServiceCollection()
 var logger = services.GetRequiredService<ILogger<Program>>();
 logger.LogInformation("Sancho started");
 
+try
+{
+    new Instructions(home).WriteDefaultIfMissing();
+}
+catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+{
+    logger.LogWarning(exception, "Could not write the default Instructions to {InstructionsFile}", home.InstructionsFile);
+}
+
 var agents = services.GetRequiredService<AgentList>();
 try
 {

@@ -24,12 +24,12 @@ internal static class HistoryView
                     StartBlock(lines);
                     foreach (var message in turnStarted.Messages)
                     {
-                        lines.Add(new HistoryLine($"{MessageLabelText(message.Label)}: {message.Text.ReplaceLineEndings(" ")}", HistoryLineStyle.Normal));
+                        lines.Add(MessageLine(message));
                     }
 
                     break;
                 case AgentAnswered agentAnswered when agentAnswered.Text.Trim() != ".":
-                    AddText(lines, agentAnswered.Text, HistoryLineStyle.Normal);
+                    AddText(lines, agentAnswered.Text, HistoryLineStyle.Agent);
                     break;
                 case ToolCallStarted toolCallStarted:
                     lines.Add(ToolCallLine(toolCallStarted, finishes));
@@ -71,13 +71,9 @@ internal static class HistoryView
         return lines;
     }
 
-    private static string MessageLabelText(MessageLabel label) => label switch
-    {
-        MessageLabel.Me => "Me",
-        MessageLabel.Others => "Others",
-        MessageLabel.Typed => "Me (typed)",
-        _ => throw new ArgumentOutOfRangeException(nameof(label)),
-    };
+    // Me's Messages, typed or spoken, share Me's colour.
+    internal static HistoryLine MessageLine(Message message) =>
+        new(message.LabelledText, message.Label == MessageLabel.Others ? HistoryLineStyle.Others : HistoryLineStyle.Me);
 
     private static HistoryLine ToolCallLine(ToolCallStarted toolCallStarted, Dictionary<string, ToolCallFinished> finishes)
     {

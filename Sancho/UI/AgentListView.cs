@@ -43,9 +43,25 @@ internal sealed class AgentListView : FrameView
         _rendering = true;
 
         // SetSource resets the selection and raises ValueChanged, which is not a click, so the guard ignores it.
-        _list.SetSource(new ObservableCollection<string>(agents.Select(agent => $"{agent.Name} ({agent.Provider.Name})")));
+        _list.SetSource(new ObservableCollection<string>(agents.Select(RowText)));
         _list.SelectedItem = _agents.Selected is { } selected ? agents.IndexOf(selected) : null;
         _rendering = false;
+    }
+
+    private string RowText(Agent agent)
+    {
+        var text = $"{agent.Name} ({agent.Provider.Name})";
+        if (agent.IsWorking)
+        {
+            text += " ⚙";
+        }
+
+        if (agent.HasUnseenOutput && agent != _agents.Selected)
+        {
+            text += " •";
+        }
+
+        return text;
     }
 
     private void OnValueChanged(object? sender, ValueChangedEventArgs<int?> e)

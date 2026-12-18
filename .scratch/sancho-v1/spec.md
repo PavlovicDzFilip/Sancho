@@ -48,7 +48,7 @@ The screen is split into a left third and a right two-thirds.
 |---|---|---|
 | F2 | Mute/unmute Me | Mute or unmute Me for the Selected Agent |
 | F3 | Mute/unmute Others | Mute or unmute Others, which turns Meeting mode off or on, for the Selected Agent |
-| F4 | Audio devices | Choose the audio devices |
+| F4 | Microphone | Choose the microphone |
 | Ctrl+N | New agent | Create an Agent |
 | Ctrl+R | Rename agent | Rename the Selected Agent |
 | Ctrl+Delete | Delete agent | Delete the Selected Agent, after asking |
@@ -184,7 +184,7 @@ Keep replies short. Say what you did or found, without preamble.
 
 ### Devices
 
-The whole app uses one microphone (Me) and one playback device (Others), saved in `config.json`. The device picker (F4) lists recording and playback devices and marks the current ones. It opens by itself at startup when no device is saved or a saved device is missing; on first start it opens before the creation steps. Others is captured from the chosen playback device with WASAPI loopback capture, so it hears everything played through that device. Headphones are assumed; there is no echo cancellation.
+The app uses one microphone (Me), saved in `config.json`, and the Windows default playback device (Others), which isn't chosen. The microphone picker (F4) lists recording devices and marks the current one. It opens by itself at startup when no microphone is saved or the saved microphone is missing; on first start it opens before the creation steps. Others is captured from the default playback device with WASAPI loopback capture (the Multimedia-role default render device, as the old Sancho did), so it hears everything played through that device and follows the default when it changes; nothing is captured from a playback device chosen by hand. Headphones are assumed; there is no echo cancellation.
 
 ### Capture
 
@@ -278,7 +278,7 @@ With `--permission-prompts none`, anything that would ask for approval is refuse
 
 | Path | Holds |
 |---|---|
-| `config.json` | `microphone` and `playback` (device IDs), and `speechModel` |
+| `config.json` | `microphone` (device ID) and `speechModel` |
 | `agents.json` | the Agents in list order: `id` (a GUID), `name`, `provider` (`claude`, `codex` or `cursor`), `directory`, `permission`, `meMuted`, `othersMuted`, `conversationId` |
 | `.sancho.md` | the Instructions |
 | `history/<agent id>.jsonl` | each Agent's History events |
@@ -349,7 +349,7 @@ Startup, in order:
 1. Check that no other Sancho is running. If one is, print `Sancho is already running.` and exit with code 1.
 2. Prepare `~/.sancho`: rename `models` if needed and write the default Instructions if missing.
 3. Load the config and the Agents, mark Unavailable Agents, and close unfinished Turns in History.
-4. Show the screen. Open the device picker and then the creation steps, when needed.
+4. Show the screen. Open the microphone picker and then the creation steps, when needed.
 5. Start capture for the inputs that are heard, and load the speech model in the background, downloading it if missing.
 
 Quit: stop all Turns and Shell commands, kill the Provider processes, and save `agents.json`. Closing the terminal, or SIGTERM, quits the same way, without asking.

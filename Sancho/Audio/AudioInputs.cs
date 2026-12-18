@@ -54,7 +54,23 @@ internal sealed class AudioInputs : IDisposable
 
     public void Load() => Config = AppConfig.Load(_home);
 
-    public string? DeviceId(Input input) => input == Input.Me ? Config.Microphone : Config.Playback;
+    public string? DeviceId(Input input)
+    {
+        if (input == Input.Me)
+        {
+            return Config.Microphone;
+        }
+
+        try
+        {
+            return _captures[Input.Others].DefaultDeviceId();
+        }
+        catch (Exception exception)
+        {
+            _logger.LogWarning(exception, "Could not find the default playback device");
+            return null;
+        }
+    }
 
     public IReadOnlyList<AudioDevice> Devices(Input input)
     {
@@ -69,12 +85,12 @@ internal sealed class AudioInputs : IDisposable
         }
     }
 
-    // True when either input has no device chosen, or its chosen device is no longer listed.
-    public bool NeedsDevicePicker => IsMissing(Input.Me) || IsMissing(Input.Others);
+    // True when the microphone has no device chosen, or its chosen device is no longer listed.
+    public bool NeedsDevicePicker => IsMissing(Input.Me);
 
-    public void ChooseDevices(string? microphone, string? playback)
+    public void ChooseMicrophone(string? microphone)
     {
-        Config = Config with { Microphone = microphone, Playback = playback };
+        Config = Config with { Microphone = microphone };
         try
         {
             Config.Save(_home);
@@ -84,7 +100,7 @@ internal sealed class AudioInputs : IDisposable
             _logger.LogWarning(exception, "Could not save {ConfigFile}", _home.ConfigFile);
         }
 
-        _logger.LogInformation("Chose microphone {Microphone} and playback {Playback}", microphone, playback);
+        _logger.LogInformation("Chose microphone {Microphone}", microphone);
         UpdateInputs();
     }
 
@@ -273,6 +289,12 @@ internal sealed class AudioInputs : IDisposable
     private bool IsMissing(Input input)
     {
         var deviceId = DeviceId(input);
+        if (input == Input.Others)
+        {
+            // Others always captures the Windows default playback device, which is always listed while it exists.
+            return deviceId is null;
+        }
+
         return deviceId is null || !Devices(input).Any(device => device.Id == deviceId);
     }
 

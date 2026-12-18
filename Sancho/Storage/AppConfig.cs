@@ -2,13 +2,13 @@ using System.Text.Json;
 
 namespace Sancho.Storage;
 
-// The contents of config.json: the devices Me and Others capture from, and the speech model.
-internal sealed record AppConfig(string? Microphone, string? Playback, string? SpeechModel)
+// The contents of config.json: the microphone Me captures from, and the speech model.
+internal sealed record AppConfig(string? Microphone, string? SpeechModel)
 {
     // Unlike AgentStore's options, this doesn't require every constructor parameter, so a config.json missing one loads it as null.
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
-    public static AppConfig Empty { get; } = new(null, null, null);
+    public static AppConfig Empty { get; } = new(null, null);
 
     public static AppConfig Load(SanchoHome home)
     {

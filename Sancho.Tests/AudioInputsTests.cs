@@ -9,7 +9,7 @@ namespace Sancho.Tests;
 
 public class AudioInputsTests
 {
-    private static readonly AppConfig SavedDevices = new(FakeAudioCapture.MicrophoneId, FakeAudioCapture.PlaybackId, null);
+    private static readonly AppConfig SavedDevices = new(FakeAudioCapture.MicrophoneId, null);
 
     [Fact]
     public void Start_NewAgentHearsMe_RunsMeOnTheSavedMicrophoneAndNotOthers()
@@ -109,7 +109,7 @@ public class AudioInputsTests
         var rig = new Rig(temporary);
         rig.Agents.Create(rig.Provider, temporary.CreateSubdirectory("Sancho"), rig.Provider.PermissionOptions[0]);
 
-        using var audio = rig.Start(new AppConfig(null, FakeAudioCapture.PlaybackId, null));
+        using var audio = rig.Start(new AppConfig(null, null));
 
         Assert.Equal(InputStatus.NoDevice, audio.Status(Input.Me));
         Assert.Equal(0, rig.Me.StartCount);
@@ -124,7 +124,7 @@ public class AudioInputsTests
         var agent = rig.Agents.Create(rig.Provider, temporary.CreateSubdirectory("Sancho"), rig.Provider.PermissionOptions[0]);
         rig.Agents.ToggleMuted(agent, Input.Me);
 
-        using var audio = rig.Start(new AppConfig(null, FakeAudioCapture.PlaybackId, null));
+        using var audio = rig.Start(new AppConfig(null, null));
 
         Assert.Equal(InputStatus.Off, audio.Status(Input.Me));
         Assert.Equal(0, rig.Me.StartCount);
@@ -242,7 +242,7 @@ public class AudioInputsTests
     }
 
     [Fact]
-    public void NeedsDevicePicker_BothSavedDevicesListed_IsFalse()
+    public void NeedsDevicePicker_MicrophoneSavedAndListed_IsFalse()
     {
         using var temporary = new TemporaryDirectory();
         var rig = new Rig(temporary);
@@ -258,7 +258,7 @@ public class AudioInputsTests
         using var temporary = new TemporaryDirectory();
         var rig = new Rig(temporary);
 
-        using var audio = rig.Load(new AppConfig("mic-gone", FakeAudioCapture.PlaybackId, null));
+        using var audio = rig.Load(new AppConfig("mic-gone", null));
 
         Assert.True(audio.NeedsDevicePicker);
     }
@@ -277,22 +277,69 @@ public class AudioInputsTests
     }
 
     [Fact]
-    public void ChooseDevices_SavesBothDevicesKeepsSpeechModelAndMovesARunningCapture()
+    public void ChooseMicrophone_SavesItKeepsSpeechModelAndMovesARunningCapture()
     {
         using var temporary = new TemporaryDirectory();
         var rig = new Rig(temporary);
         rig.Agents.Create(rig.Provider, temporary.CreateSubdirectory("Sancho"), rig.Provider.PermissionOptions[0]);
-        using var audio = rig.Start(new AppConfig(FakeAudioCapture.MicrophoneId, FakeAudioCapture.PlaybackId, "small.en"));
+        using var audio = rig.Start(new AppConfig(FakeAudioCapture.MicrophoneId, "small.en"));
         rig.Me.PlugIn(new AudioDevice("mic-2", "Second microphone"));
 
-        audio.ChooseDevices("mic-2", FakeAudioCapture.PlaybackId);
+        audio.ChooseMicrophone("mic-2");
 
         var saved = AppConfig.Load(rig.Home);
         Assert.Equal("mic-2", saved.Microphone);
-        Assert.Equal(FakeAudioCapture.PlaybackId, saved.Playback);
         Assert.Equal("small.en", saved.SpeechModel);
         Assert.Equal("mic-2", rig.Me.RunningDeviceId);
         Assert.Equal(InputStatus.Capturing, audio.Status(Input.Me));
+    }
+
+    [Fact]
+    public void Others_MeetingMode_UsesTheDefaultPlaybackDevice()
+    {
+        using var temporary = new TemporaryDirectory();
+        var rig = new Rig(temporary);
+        var agent = rig.Agents.Create(rig.Provider, temporary.CreateSubdirectory("Sancho"), rig.Provider.PermissionOptions[0]);
+        using var audio = rig.Start(SavedDevices);
+
+        rig.Agents.ToggleMuted(agent, Input.Others);
+
+        Assert.True(agent.InMeetingMode);
+        Assert.Equal(FakeAudioCapture.PlaybackId, rig.Others.RunningDeviceId);
+        Assert.Equal(InputStatus.Capturing, audio.Status(Input.Others));
+    }
+
+    [Fact]
+    public void Others_DefaultPlaybackDeviceChanges_CaptureFollowsIt()
+    {
+        using var temporary = new TemporaryDirectory();
+        var rig = new Rig(temporary);
+        var agent = rig.Agents.Create(rig.Provider, temporary.CreateSubdirectory("Sancho"), rig.Provider.PermissionOptions[0]);
+        rig.Others.PlugIn(new AudioDevice("speakers-2", "Headphones"));
+        using var audio = rig.Start(SavedDevices);
+        rig.Agents.ToggleMuted(agent, Input.Others);
+        Assert.Equal(FakeAudioCapture.PlaybackId, rig.Others.RunningDeviceId);
+
+        rig.Others.ChangeDefault("speakers-2");
+
+        Assert.Equal("speakers-2", rig.Others.RunningDeviceId);
+        Assert.Equal(InputStatus.Capturing, audio.Status(Input.Others));
+        Assert.Equal(2, rig.Others.StartCount);
+    }
+
+    [Fact]
+    public void Others_NoDefaultPlaybackDevice_IsNoDevice()
+    {
+        using var temporary = new TemporaryDirectory();
+        var rig = new Rig(temporary);
+        var agent = rig.Agents.Create(rig.Provider, temporary.CreateSubdirectory("Sancho"), rig.Provider.PermissionOptions[0]);
+        rig.Others.DefaultDevice = null;
+        using var audio = rig.Start(SavedDevices);
+
+        rig.Agents.ToggleMuted(agent, Input.Others);
+
+        Assert.Equal(InputStatus.NoDevice, audio.Status(Input.Others));
+        Assert.Equal(0, rig.Others.StartCount);
     }
 
     [Fact]

@@ -10,6 +10,9 @@ internal sealed class FakeAudioCapture(Input input, params AudioDevice[] devices
 
     public List<AudioDevice> Devices { get; } = [.. devices];
 
+    // The Windows default device for this input's flow, which a test can change by hand.
+    public string? DefaultDevice { get; set; } = devices.Length > 0 ? devices[0].Id : null;
+
     public string? RunningDeviceId { get; private set; }
 
     public int StartCount { get; private set; }
@@ -25,6 +28,15 @@ internal sealed class FakeAudioCapture(Input input, params AudioDevice[] devices
     public event Action? DevicesChanged;
 
     public IReadOnlyList<AudioDevice> ListDevices() => [.. Devices];
+
+    public string? DefaultDeviceId() => DefaultDevice;
+
+    // Simulates Windows changing the default device, which raises DevicesChanged as the real capture does.
+    public void ChangeDefault(string? deviceId)
+    {
+        DefaultDevice = deviceId;
+        DevicesChanged?.Invoke();
+    }
 
     public void Start(string deviceId)
     {

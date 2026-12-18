@@ -1714,7 +1714,7 @@ public class MainWindowTests
     {
         using var temporary = new TemporaryDirectory();
         var provider = new FakeProvider();
-        new AppConfig("mic-gone", FakeAudioCapture.PlaybackId, null).Save(HomeIn(temporary));
+        new AppConfig("mic-gone", null).Save(HomeIn(temporary));
         using var app = Application.Create(new VirtualTimeProvider());
         app.Init();
         var agents = NewListWithOneAgent(temporary, provider);
@@ -1830,7 +1830,7 @@ public class MainWindowTests
     {
         using var temporary = new TemporaryDirectory();
         var provider = new FakeProvider();
-        new AppConfig("mic-gone", FakeAudioCapture.PlaybackId, null).Save(HomeIn(temporary));
+        new AppConfig("mic-gone", null).Save(HomeIn(temporary));
         using var app = Application.Create(new VirtualTimeProvider());
         app.Init();
         var agents = NewListWithOneAgent(temporary, provider);
@@ -1944,7 +1944,7 @@ public class MainWindowTests
 
     private static SanchoHome HomeIn(TemporaryDirectory temporary) => new(Path.Combine(temporary.Path, "home"));
 
-    // A window whose saved devices are both listed, so the picker doesn't open at startup.
+    // A window whose saved microphone is listed, so the picker doesn't open at startup.
     private static MainWindow NewWindow(
         TemporaryDirectory temporary, IApplication app, TimeProvider time, AgentList agents, IEnumerable<IProvider> providers) =>
         NewWindow(temporary, app, time, agents, providers, out _, out _);
@@ -1954,7 +1954,7 @@ public class MainWindowTests
         TemporaryDirectory temporary, IApplication app, TimeProvider time, AgentList agents, IEnumerable<IProvider> providers,
         out FakeAudioCapture microphone, out FakeAudioCapture playback)
     {
-        new AppConfig(FakeAudioCapture.MicrophoneId, FakeAudioCapture.PlaybackId, null).Save(HomeIn(temporary));
+        new AppConfig(FakeAudioCapture.MicrophoneId, null).Save(HomeIn(temporary));
         return NewWindowFromSavedConfig(temporary, app, time, agents, providers, out microphone, out playback);
     }
 

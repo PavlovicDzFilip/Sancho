@@ -18,6 +18,10 @@ internal interface IAudioCapture : IDisposable
     // The devices this input can use now: the present and enabled recording devices for Me, playback devices for Others.
     IReadOnlyList<AudioDevice> ListDevices();
 
+    // The Windows default device for this input's flow — the default recording device for Me and the default playback device
+    // (Multimedia role) for Others — or null when there is none. AudioInputs uses it for Others.
+    string? DefaultDeviceId();
+
     // Starts capturing from the device, stopping any capture already running. Throws when the device can't be opened.
     void Start(string deviceId);
 

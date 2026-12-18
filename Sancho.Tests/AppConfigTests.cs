@@ -19,7 +19,7 @@ public class AppConfigTests
     {
         using var temporary = new TemporaryDirectory();
         var home = new SanchoHome(Path.Combine(temporary.Path, "home"));
-        var config = new AppConfig("mic-1", "speakers-1", "small.en");
+        var config = new AppConfig("mic-1", "small.en");
 
         config.Save(home);
 
@@ -37,8 +37,21 @@ public class AppConfigTests
         var config = AppConfig.Load(home);
 
         Assert.Null(config.Microphone);
-        Assert.Null(config.Playback);
+        Assert.Null(config.SpeechModel);
         Assert.Equal(AppConfig.Empty, config);
+    }
+
+    [Fact]
+    public void Load_ConfigWithPlayback_IgnoresIt()
+    {
+        using var temporary = new TemporaryDirectory();
+        var home = new SanchoHome(Path.Combine(temporary.Path, "home"));
+        Directory.CreateDirectory(home.Root);
+        File.WriteAllText(home.ConfigFile, """{"microphone":"mic-1","playback":"speakers-1","speechModel":"small.en"}""");
+
+        var config = AppConfig.Load(home);
+
+        Assert.Equal(new AppConfig("mic-1", "small.en"), config);
     }
 
     [Fact]
@@ -69,7 +82,7 @@ public class AppConfigTests
         using var temporary = new TemporaryDirectory();
         var home = new SanchoHome(Path.Combine(temporary.Path, "home"));
 
-        new AppConfig("mic-1", "speakers-1", null).Save(home);
+        new AppConfig("mic-1", null).Save(home);
 
         Assert.True(File.Exists(home.ConfigFile));
         Assert.False(File.Exists(home.ConfigFile + ".tmp"));

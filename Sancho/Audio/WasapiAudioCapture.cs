@@ -37,6 +37,13 @@ internal abstract class WasapiAudioCapture : IAudioCapture
         _notifications.DeviceStateChanged += (_, _) => DevicesChanged?.Invoke();
         _notifications.DeviceAdded += (_, _) => DevicesChanged?.Invoke();
         _notifications.DeviceRemoved += (_, _) => DevicesChanged?.Invoke();
+        _notifications.DefaultDeviceChanged += (_, e) =>
+        {
+            if (e.Flow == _flow && e.Role == Role.Multimedia)
+            {
+                DevicesChanged?.Invoke();
+            }
+        };
     }
 
     public Input Input { get; }
@@ -60,6 +67,19 @@ internal abstract class WasapiAudioCapture : IAudioCapture
         }
 
         return result;
+    }
+
+    public string? DefaultDeviceId()
+    {
+        if (!_enumerator.TryGetDefaultAudioEndpoint(_flow, Role.Multimedia, out MMDevice? device))
+        {
+            return null;
+        }
+
+        using (device)
+        {
+            return device.ID;
+        }
     }
 
     public void Start(string deviceId)

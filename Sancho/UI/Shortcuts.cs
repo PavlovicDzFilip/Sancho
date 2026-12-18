@@ -9,7 +9,7 @@ internal static class Shortcuts
     [
         new("F2", "Mute/unmute Me", (Key.F2, window => window.ToggleMe())),
         new("F3", "Mute/unmute Others", (Key.F3, window => window.ToggleOthers())),
-        new("F4", "Audio devices", (Key.F4, window => window.ChooseDevices())),
+        new("F4", "Microphone", (Key.F4, window => window.ChooseMicrophone())),
         new("Ctrl+N", "New agent", (Key.N.WithCtrl, window => window.CreateAgent())),
         new("Ctrl+R", "Rename agent", (Key.R.WithCtrl, window => window.RenameAgent())),
         new("Ctrl+Delete", "Delete agent", (Key.Delete.WithCtrl, window => window.DeleteAgent())),

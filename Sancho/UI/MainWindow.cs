@@ -126,7 +126,7 @@ internal sealed class MainWindow : Window
         }
     }
 
-    internal void ChooseDevices()
+    internal void ChooseMicrophone()
     {
         using var dialog = new DevicePickerDialog(_app, _audio);
         _app.Run(dialog);
@@ -191,7 +191,7 @@ internal sealed class MainWindow : Window
     {
         if (_audio.NeedsDevicePicker)
         {
-            ChooseDevices();
+            ChooseMicrophone();
         }
 
         // A double Ctrl+C during the picker has quit Sancho, so nothing more starts.

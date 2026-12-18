@@ -68,14 +68,16 @@ This ticket only needs ticket 02's code, but it changes the same Agent list and 
    ```powershell
    .\scripts\install.ps1
    ```
-3. Open a new terminal and run `sancho`. Your `~/.sancho/config.json` is in the old format, so the device picker opens first. Choose your headset's microphone with ↑/↓ and Enter, then your headset as the playback device with Enter.
+3. Open a new terminal and run `sancho`. Your `~/.sancho/config.json` is in the old format, so the microphone picker opens first (one step, microphone only). Choose the built-in microphone array (for example `Microphone Array (AMD Audio Device)`), not a Bluetooth headset's `Headset (…)` microphone, which switches the headset into communication mode and changes the sound. Choose it with ↑/↓ and Enter.
 4. Select an Agent whose row has no ` ⊘`, and speak. The `Me on` meter on the status line follows your voice. If it stays empty, check Settings › Privacy & security › Microphone › Let desktop apps access your microphone, and whether the microphone is muted.
 5. Press F3. The row gets ` ♫` and the status line shows `Others on`. Play a video with sound: the Others meter follows it, and empties when you pause the video.
 6. Press F2. The row gets ` ⊘` and the status line shows `Me Muted`. Press F2 again to undo it. Press F3 again: ` ♫` goes away and `Others Muted` shows.
 7. With Me on (and Others on, to see both), unplug the headset or switch it off. The status line shows `microphone lost` (and `playback device lost`) in red. Plug it back in or switch it on: the meters come back and follow your voice and the video again.
-8. Press F4. The picker marks your devices ` (current)`; Esc twice closes it without changes.
+8. Press F4. The picker marks your microphone ` (current)`; Esc closes it without changes.
 9. Quit with Ctrl+Q and run `sancho` again. The picker doesn't open, and the markers are as you left them.
 
 When it all works, tick the manual box.
 
 **2026-12-17, decision.** The user kept the Windows-only guard: `Program.cs` exits on anything but Windows, the three WASAPI classes keep `[SupportedOSPlatform("windows")]`, and the projects stay on `net10.0`.
+
+**2026-12-18, decision.** On the user's first live test, the playback picker was dropped: Others now always captures the Windows default playback device (the Multimedia-role default render endpoint, as master's `WasapiLoopbackCapture` did) and follows default-device changes; `config.json` keeps only `microphone` and `speechModel`, and an old `playback` value is ignored and dropped on the next save. F4 now chooses only the microphone. The sound change the user heard came from the microphone choice: the Bluetooth headset's `Headset (…)` microphone is its hands-free (HFP) communication endpoint, and opening it switches the headset out of audio (A2DP) mode. master used the built-in microphone array; choose that in F4 (not a `Headset (…)` microphone) to keep the headset in audio mode.

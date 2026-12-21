@@ -18,7 +18,7 @@ Agents on Cursor Agent work the same way as Agents on Claude Code.
 - [x] Adapter tests feed recorded stream-json lines and check the Turn events, including a failed `result`. (The lines are samples written from Cursor Agent's code, not recordings: its login had lapsed. See Comments.)
 - [x] A test checks the arguments with and without `--force` and `--resume`.
 - [x] A Turn longer than the command-line limit fails with a clear error, without starting the process.
-- [ ] Manual, with a real Cursor Agent: it remembers the previous Turn, Tool calls show, Esc stops a Turn, and a restart resumes the Conversation. A Turn in a folder Cursor Agent has never opened also works, with `--trust` added if Cursor needed it.
+- [x] Manual, with a real Cursor Agent: it remembers the previous Turn, Tool calls show, Esc stops a Turn, and a restart resumes the Conversation. A Turn in a folder Cursor Agent has never opened also works, with `--trust` added if Cursor needed it.
 
 ## Comments
 
@@ -86,3 +86,5 @@ Agents on Cursor Agent work the same way as Agents on Claude Code.
 9. Press Ctrl+Q, then run `sancho` again in the same folder. Select the first Agent, the `Default` one without ` 2`, and type `what was the first thing I asked you?`. The answer still quotes the first question, and no new `New conversation` line appears.
 
 When it all works, tick the manual box.
+
+**2026-12-21, manual checks.** The user reported that the manual checks are done, so every box is ticked.

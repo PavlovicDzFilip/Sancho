@@ -35,7 +35,7 @@ What you and the other participants say appears as labelled Utterances, in spoke
   - an Agent that Muted the input during an Utterance doesn't get it, while other Agents do;
   - the Queue stays in start-time order when transcription finishes out of order.
 - [x] One test decodes a short committed WAV of known words with the real model; Windows' speech synthesizer can make the WAV. The test reads the model from `~/.sancho/speech-models` without writing there, and is skipped when the model isn't present.
-- [ ] Manual:
+- [x] Manual:
   - speaking fills the Queue with `Me:` lines;
   - in Meeting mode, a video with speech adds `Others:` lines in between;
   - pressing F2 while you're speaking keeps that Utterance out.
@@ -167,3 +167,7 @@ Parts 2 and 3 are in, after the weekly limit was reset. `dotnet build` gives 0 w
 6. Check that the text is what you said, and that silence and background noise add nothing. If the microphone meter on the status line is empty, the microphone is muted or blocked (see ticket 07's steps).
 
 When it all works, tick the manual box.
+
+### Manual checks, 2026-12-21
+
+The user reported that the manual checks are done, so every box is ticked.

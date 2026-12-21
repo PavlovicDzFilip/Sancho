@@ -17,7 +17,7 @@ Agents on Codex work the same way as Agents on Claude Code.
 
 - [x] Adapter tests feed recorded `--json` lines and check the Turn events, including `turn.failed`.
 - [x] A test checks the arguments for each permission option, on a first Turn and on a later one, where the permission flag comes before `resume`.
-- [ ] Manual, with a real Codex Agent: it remembers the previous Turn, Tool calls show, Esc stops a Turn, and a restart resumes the Conversation.
+- [x] Manual, with a real Codex Agent: it remembers the previous Turn, Tool calls show, Esc stops a Turn, and a restart resumes the Conversation.
 
 ## Comments
 
@@ -106,3 +106,5 @@ Agents on Codex work the same way as Agents on Claude Code.
 When it all works, tick the manual box.
 
 **2026-12-17, decision.** The user kept the code's handling of `error`: an `error` fails the Turn only when the output ends without `turn.completed`, and otherwise it is only logged. The spec's *Codex* section now says so.
+
+**2026-12-21, manual checks.** The user reported that the manual checks are done, so every box is ticked.

@@ -26,7 +26,7 @@ This ticket only needs ticket 02's code, but it changes the same Agent list and 
   - the picker opens when a saved device is missing;
   - an old-format `config.json`, with `agent`, `model` and `microphonePriority` fields, loads with no devices chosen, so the picker opens.
 - [x] A test converts 48 kHz stereo samples to 16 kHz mono.
-- [ ] Manual, on your own hardware:
+- [x] Manual, on your own hardware:
   - the meters follow your voice and a video;
   - F2 and F3 change the markers and the status line;
   - unplugging the headset shows the lost device, and plugging it back in resumes capture.
@@ -81,3 +81,5 @@ When it all works, tick the manual box.
 **2026-12-17, decision.** The user kept the Windows-only guard: `Program.cs` exits on anything but Windows, the three WASAPI classes keep `[SupportedOSPlatform("windows")]`, and the projects stay on `net10.0`.
 
 **2026-12-18, decision.** On the user's first live test, the playback picker was dropped: Others now always captures the Windows default playback device (the Multimedia-role default render endpoint, as master's `WasapiLoopbackCapture` did) and follows default-device changes; `config.json` keeps only `microphone` and `speechModel`, and an old `playback` value is ignored and dropped on the next save. F4 now chooses only the microphone. The sound change the user heard came from the microphone choice: the Bluetooth headset's `Headset (…)` microphone is its hands-free (HFP) communication endpoint, and opening it switches the headset out of audio (A2DP) mode. master used the built-in microphone array; choose that in F4 (not a `Headset (…)` microphone) to keep the headset in audio mode.
+
+**2026-12-21, manual checks.** The user reported that the manual checks are done, so every box is ticked.
